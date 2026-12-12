@@ -1749,7 +1749,12 @@ void UMaterial::PostLoad()
 #if UE3_RETAIL_TD
 	if (UE3::RetailMaterialInterchange::Exporting) return;
 	const EShaderPlatform Platform = (GCookingTarget & UE3::PLATFORM_Windows) ? SP_PCD3D_SM3 : GRHIShaderPlatform;
-	CacheResourceShaders(Platform, FALSE);
+	// The PC cooker needs the saved compiler result before translation replaces it.
+	if (!GIsCooking || GCookingTarget != UE3::PLATFORM_Windows || bUsedAsSpecialEngineMaterial
+		|| !MaterialResources[MSQ_HIGH])
+	{
+		CacheResourceShaders(Platform, FALSE);
+	}
 	if (FallbackMaterial)
 	{
 		MaterialResources[MSQ_LOW]->ClearDroppedFallbackComponents();

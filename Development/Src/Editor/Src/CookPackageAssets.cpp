@@ -447,10 +447,26 @@ void PreparePCMaterialShaders(UObject& Object)
 		// PC base resources render on SM3. Static permutations, including instances
 		// with empty override arrays, are authored on all three retail PC profiles.
 		const EShaderPlatform Platform = SP_PCD3D_SM3;
-		FMaterialResource* Resource = Material->GetMaterialResource(RetailMaterialResourceSlot(Platform));
+		const EMaterialShaderQuality Slot = RetailMaterialResourceSlot(Platform);
+		FMaterialResource* Resource = Material->GetMaterialResource(Slot);
 		if (Resource && (!Resource->GetShaderMap() || Resource->GetShaderMap()->GetShaderPlatform() != Platform))
 		{
-			Resource->InitShaderMap(Platform, RetailMaterialResourceSlot(Platform));
+			const TArray<FString> SavedErrors = Resource->GetId().IsValid() ? Resource->GetCompileErrors() : TArray<FString>();
+			if (!Resource->InitShaderMap(Platform, Slot) && SavedErrors.Num()
+				&& Resource->GetCompileErrors() == SavedErrors && !Resource->IsSpecialEngineMaterial()
+				&& GEngine->DefaultMaterial && Material != GEngine->DefaultMaterial)
+			{
+				// A failed base resource has no cache entry. FDefaultMaterialInstance
+				// renders the engine default under its own key.
+				for (INT Index = 0; Index < SavedErrors.Num(); ++Index)
+				{
+					debugf(TEXT("%s (%s) retains saved compile error: %s. Rendering with %s."),
+						*Material->GetPathName(), ShaderPlatformToText(Platform), *SavedErrors(Index),
+						*GEngine->DefaultMaterial->GetPathName());
+				}
+				IncludePCShaderMap(*GEngine->DefaultMaterial, GEngine->DefaultMaterial->GetMaterialResource(Slot), Platform);
+				return;
+			}
 		}
 		IncludePCShaderMap(Object, Resource, Platform);
 	}
