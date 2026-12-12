@@ -4,3 +4,9 @@
 [submodule "FCollada"]
     path = Development/External/FCollada/Source
     url = https://github.com/tyen901/fcollada.git
+[submodule "PhysX"]
+	path = Development/External/PhysX
+	url = https://github.com/tyen901/physx-sdk2.8.0-win.git
+[submodule "DirtySDK"]
+	path = Development/External/DirtySDK/Source
+	url = https://github.com/kitsilanosoftware/DirtySDK.git
