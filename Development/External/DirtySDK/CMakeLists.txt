@@ -1,26 +1,28 @@
+find_program(UE3_DIRTYSDK_MSBUILD NAMES MSBuild.exe REQUIRED)
 set(dirtysdk "${CMAKE_CURRENT_SOURCE_DIR}/Source")
-add_library(UE3DirtySDK STATIC
-    "${dirtysdk}/core/source/crypt/cryptarc4.c"
-    "${dirtysdk}/core/source/crypt/cryptmd2.c"
-    "${dirtysdk}/core/source/crypt/cryptmd5.c"
-    "${dirtysdk}/core/source/crypt/cryptrsa.c"
-    "${dirtysdk}/core/source/crypt/cryptsha1.c"
-    "${dirtysdk}/core/source/dirtysock/dirtylib.c"
-    "${dirtysdk}/core/source/dirtysock/dirtymem.c"
-    "${dirtysdk}/core/source/dirtysock/dirtynet.c"
-    "${dirtysdk}/core/source/dirtysock/platformsocketapi.c"
-    "${dirtysdk}/core/source/dirtysock/pc/dirtylibwin.c"
-    "${dirtysdk}/core/source/dirtysock/pc/dirtynetwin.c"
-    "${dirtysdk}/core/source/proto/protohttp.c"
-    "${dirtysdk}/core/source/proto/protohttpmanager.c"
-    "${dirtysdk}/core/source/proto/protossl.c"
-    "${dirtysdk}/core/source/util/lobbybase64.c"
-    "${dirtysdk}/platform/plat-str.c"
-    "${dirtysdk}/platform/plat-time.c")
-target_include_directories(UE3DirtySDK SYSTEM PUBLIC
-    "${dirtysdk}/core/include" "${dirtysdk}/platform")
-target_compile_definitions(UE3DirtySDK PRIVATE
-    _CRT_SECURE_NO_WARNINGS _WIN32_WINNT=0x0502 _WIN32_IE=0x0502 WINVER=0x0502
-    DIRTYCODE_PLATFORM=3 DS_PLATFORM WINSOCK_API_LINKAGE=)
-target_link_libraries(UE3DirtySDK PRIVATE ws2_32 winmm)
+set(dirtysdk_build "${CMAKE_CURRENT_BINARY_DIR}/work")
+set(dirtysdk_project "${dirtysdk_build}/dirtysock.vcxproj")
+set(dirtysdk_library "${dirtysdk_build}/Release/lib/dirtysock.lib")
+string(REGEX MATCH "^[0-9.]+" dirtysdk_windows_sdk "$ENV{WindowsSDKVersion}")
+file(GLOB_RECURSE dirtysdk_sources CONFIGURE_DEPENDS LIST_DIRECTORIES FALSE
+    "${dirtysdk}/core/*" "${dirtysdk}/platform/*")
+
+add_custom_command(OUTPUT "${dirtysdk_library}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${dirtysdk_build}"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${dirtysdk}/core" "${dirtysdk_build}/core"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${dirtysdk}/platform" "${dirtysdk_build}/platform"
+    COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${dirtysdk}/dirtysock.vcxproj" "${dirtysdk_project}"
+    COMMAND "${UE3_DIRTYSDK_MSBUILD}" "${dirtysdk_project}" /nologo /v:minimal
+        /p:Configuration=Release /p:Platform=Win32 /p:PlatformToolset=v143
+        "/p:WindowsTargetPlatformVersion=${dirtysdk_windows_sdk}"
+    DEPENDS "${dirtysdk}/dirtysock.vcxproj" ${dirtysdk_sources}
+    VERBATIM)
+add_custom_target(UE3DirtySDKBuild DEPENDS "${dirtysdk_library}")
+
+add_library(UE3DirtySDK STATIC IMPORTED GLOBAL)
+set_target_properties(UE3DirtySDK PROPERTIES
+    IMPORTED_LOCATION "${dirtysdk_library}"
+    INTERFACE_INCLUDE_DIRECTORIES "${dirtysdk}/core/include;${dirtysdk}/platform"
+    INTERFACE_LINK_LIBRARIES "ws2_32;winmm")
+add_dependencies(UE3DirtySDK UE3DirtySDKBuild)
 add_library(UE3::DirtySDK ALIAS UE3DirtySDK)
