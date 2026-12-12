@@ -3,17 +3,23 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "../Inc/Editor.h"
+#include "EngineMaterialClasses.h"
+#include "../Inc/RetailEditorModes.h"
+#include "../Inc/UnEdBrushFactories.h"
+#include "UnFracturedStaticMesh.h"
+#else
 #include "UnrealEd.h"
 #include "Factories.h"
 #include "UnTextureLayout.h"
 #include "UnFracturedStaticMesh.h"
+#endif
+#include "../Inc/StaticMeshFactory.h"
 #include "EnginePhysicsClasses.h"
 #include "BSPOps.h"
 
 UBOOL GBuildStaticMeshCollision = 1;
-
-/** Compare function used to sort non-indexed triangles by texture/polyflags. */
-IMPLEMENT_COMPARE_CONSTREF( FStaticMeshTriangle, UnStaticMeshEdit, { return (A.MaterialIndex - B.MaterialIndex); } )
 
 static FLOAT MeshToPrimTolerance = 0.001f;
 
@@ -259,47 +265,85 @@ void AddConvexGeomFromVertices( const TArray<FVector>& Verts, FKAggregateGeom* A
 	}
 }
 
-/**
- * Creates a static mesh object from raw triangle data.
- */
-UStaticMesh* CreateStaticMesh(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMeshElement>& Materials,UObject* InOuter,FName InName)
+#if UE3_RETAIL_TD
+void MergeStaticMesh(UStaticMesh* DestMesh, UStaticMesh* SourceMesh, const FVector& Offset, FLOAT Scale, const FVector& Scale3D)
 {
-	const UPackage* Package = InOuter->GetOutermost();
-	if ( Package->PackageFlags & PKG_Cooked )
+	UFracturedStaticMesh* FracturedMesh = Cast<UFracturedStaticMesh>(DestMesh);
+	FStaticMeshComponentReattachContext Reattach(DestMesh);
+	const INT CoreIndex = FracturedMesh ? FracturedMesh->GetNumFragments() : INDEX_NONE;
+	const FVector VertexScale = Scale * Scale3D;
+
+	for (INT LODIndex = 0; LODIndex < SourceMesh->LODModels.Num(); ++LODIndex)
 	{
-		appMsgf( AMT_OK, *LocalizeUnrealEd("Error_OperationDisallowedOnCookedContent") );
-		return NULL;
+		FStaticMeshRenderData& Source = SourceMesh->LODModels(LODIndex);
+		if (LODIndex == DestMesh->LODModels.Num())
+		{
+			DestMesh->LODModels.AddRawItem(new FStaticMeshRenderData);
+			DestMesh->LODInfo.AddZeroed();
+		}
+		FStaticMeshRenderData& Dest = DestMesh->LODModels(LODIndex);
+		const INT OriginalTriangles = Dest.RawTriangles.GetElementCount();
+		const INT AddedTriangles = Source.RawTriangles.GetElementCount();
+		const INT MaterialBase = Dest.Elements.Num();
+
+		TArray<FStaticMeshTriangle> Triangles;
+		Triangles.Add(AddedTriangles);
+		if (AddedTriangles != 0)
+		{
+			const void* SourceTriangles = Source.RawTriangles.Lock(LOCK_READ_ONLY);
+			appMemcpy(Triangles.GetData(), SourceTriangles, AddedTriangles * sizeof(FStaticMeshTriangle));
+			Source.RawTriangles.Unlock();
+
+			for (INT Index = 0; Index < AddedTriangles; ++Index)
+			{
+				FStaticMeshTriangle& Triangle = Triangles(Index);
+				Triangle.MaterialIndex += MaterialBase;
+				for (INT Vertex = 0; Vertex < ARRAY_COUNT(Triangle.Vertices); ++Vertex)
+				{
+					Triangle.Vertices[Vertex] = Triangle.Vertices[Vertex] * VertexScale + Offset;
+				}
+				if (FracturedMesh)
+				{
+					Triangle.FragmentIndex = CoreIndex;
+				}
+			}
+
+			Dest.RawTriangles.Lock(LOCK_READ_WRITE);
+			FStaticMeshTriangle* DestTriangles = static_cast<FStaticMeshTriangle*>(
+				Dest.RawTriangles.Realloc(OriginalTriangles + AddedTriangles));
+			appMemcpy(DestTriangles + OriginalTriangles, Triangles.GetData(), AddedTriangles * sizeof(FStaticMeshTriangle));
+			Dest.RawTriangles.Unlock();
+		}
+
+		for (INT Section = 0; Section < Source.Elements.Num(); ++Section)
+		{
+			FStaticMeshElement* Element = new(Dest.Elements) FStaticMeshElement(
+				Source.Elements(Section).Material, MaterialBase + Section);
+			if (FracturedMesh)
+			{
+				Element->Fragments.AddZeroed(CoreIndex + 1);
+			}
+		}
+		DestMesh->LODInfo(LODIndex).Elements.Append(SourceMesh->LODInfo(LODIndex).Elements);
 	}
 
-	// Create the UStaticMesh object.
-	FStaticMeshComponentReattachContext	ComponentReattachContext(FindObject<UStaticMesh>(InOuter,*InName.ToString()));
-	UStaticMesh*						StaticMesh = new(InOuter,InName,RF_Public|RF_Standalone) UStaticMesh;
-
-	// Add one LOD for the base mesh
-	new(StaticMesh->LODModels) FStaticMeshRenderData();
-	StaticMesh->LODInfo.AddItem(FStaticMeshLODInfo());
-
-	Sort<USE_COMPARE_CONSTREF(FStaticMeshTriangle,UnStaticMeshEdit)>(&Triangles(0),Triangles.Num());
-
-	StaticMesh->LODModels(0).RawTriangles.RemoveBulkData();
-	StaticMesh->LODModels(0).RawTriangles.Lock(LOCK_READ_WRITE);
-	void* RawTriangleData = StaticMesh->LODModels(0).RawTriangles.Realloc(Triangles.Num());
-	check( StaticMesh->LODModels(0).RawTriangles.GetBulkDataSize() == Triangles.Num() * Triangles.GetTypeSize() );
-	appMemcpy( RawTriangleData, Triangles.GetData(), StaticMesh->LODModels(0).RawTriangles.GetBulkDataSize() );
-	StaticMesh->LODModels(0).RawTriangles.Unlock();
-
-	for(UINT MaterialIndex = 0;MaterialIndex < (UINT)Materials.Num();MaterialIndex++)
+	if (FracturedMesh)
 	{
-		new(StaticMesh->LODModels(0).Elements) FStaticMeshElement(Materials(MaterialIndex));
+		FKConvexElem CoreHull;
+		appMemzero(&CoreHull, sizeof(CoreHull));
+		FracturedMesh->CoreFragmentIndex = CoreIndex;
+		new(FracturedMesh->Fragments) FFragmentInfo(SourceMesh->Bounds.Origin, CoreHull,
+			TArray<BYTE>(), TArray<FLOAT>(), FALSE, FALSE, FVector(0));
+		FracturedMesh->SourceCoreMesh = SourceMesh;
+		FracturedMesh->CoreMeshScale = Scale;
+		FracturedMesh->CoreMeshScale3D = Scale3D;
+		FracturedMesh->CoreMeshOffset = Offset;
 	}
 
-	StaticMesh->Build();
-	StaticMesh->MarkPackageDirty();
-	return StaticMesh;
-
+	DestMesh->Build();
+	DestMesh->MarkPackageDirty();
 }
-
-
+#else
 /**
  *Constructor, setting all values to usable defaults 
  */
@@ -530,6 +574,8 @@ void MergeStaticMesh(UStaticMesh* DestMesh, UStaticMesh* SourceMesh, const FMerg
 	DestMesh->MarkPackageDirty();
 }
 
+#endif
+
 //
 //	FVerticesEqual
 //
@@ -576,7 +622,7 @@ void GetBrushTriangles(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMesh
 
 	FMatrix	LocalToWorld = Brush ? Brush->LocalToWorld() : FMatrix::Identity;
 	UBOOL	ReverseVertices = 0;
-	FVector4	PostSub = Brush ? Brush->Location : FVector4(0,0,0,0);
+	FVector4	PostSub = Brush ? FVector4(Brush->Location) : FVector4(0,0,0,0);
 
 
 	INT NumPolys = Model->Polys->Element.Num();
@@ -605,6 +651,9 @@ void GetBrushTriangles(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMesh
 			// Create a triangle for the vertex.
 
 			FStaticMeshTriangle*	Triangle = new(Triangles) FStaticMeshTriangle;
+#if UE3_RETAIL_TD
+			appMemzero(Triangle, sizeof(*Triangle));
+#endif
 
 			Triangle->MaterialIndex = MaterialIndex;
 			Triangle->FragmentIndex = 0;
@@ -628,6 +677,7 @@ void GetBrushTriangles(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMesh
 			Triangle->UVs[ReverseVertices ? 2 : 0][0].Y = (Triangle->Vertices[ReverseVertices ? 2 : 0] - TextureBase) | TextureY;
 			Triangle->Colors[2] = FColor(255,255,255,255);
 		
+#if !UE3_RETAIL_TD
 			Triangle->bOverrideTangentBasis = FALSE;
 			Triangle->bExplicitNormals = FALSE;
 			for( INT NormalIndex = 0; NormalIndex < 3; ++NormalIndex )
@@ -636,6 +686,7 @@ void GetBrushTriangles(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMesh
 				Triangle->TangentY[ NormalIndex ] = FVector( 0.0f, 0.0f, 0.0f );
 				Triangle->TangentZ[ NormalIndex ] = FVector( 0.0f, 0.0f, 0.0f );
 			}
+#endif
 		}
 	}
 
@@ -687,7 +738,11 @@ UStaticMesh* CreateStaticMeshFromBrush(UObject* Outer,FName Name,ABrush* Brush,U
 	// is the brushes location. 
 	if (MoveToLocalSpace && !Brush)
 	{
+#if UE3_RETAIL_TD
+		const FVector PivotLocation(UE3::RetailUnrealEd::GEditorModeTools().PivotLocation);
+#else
 		const FVector PivotLocation(GEditorModeTools().PivotLocation);
+#endif
 		for( INT x = 0 ; x < Triangles.Num() ; ++x )
 		{
 			FStaticMeshTriangle* Tri = &Triangles(x);
@@ -754,11 +809,13 @@ void UStaticMeshFactory::StaticConstructor()
 	new(GetClass(),TEXT("Roll"),RF_Public) UIntProperty(CPP_PROPERTY(Roll),TEXT("Import"),0);
 	new(GetClass(),TEXT("Yaw"),RF_Public) UIntProperty(CPP_PROPERTY(Yaw),TEXT("Import"),0);
 	new(GetClass(),TEXT("bOneConvexPerUCXObject"),RF_Public) UBoolProperty(CPP_PROPERTY(bOneConvexPerUCXObject),TEXT(""),CPF_Edit);
+#if !UE3_RETAIL_TD
 	new(GetClass(),TEXT("bSingleSmoothGroupSingleTangent"),RF_Public) UBoolProperty(CPP_PROPERTY(bSingleSmoothGroupSingleTangent),TEXT(""),CPF_Edit);
 	new(GetClass(),TEXT("bReplaceExistingVertexColors"), RF_Public) UBoolProperty(CPP_PROPERTY(bReplaceVertexColors),TEXT(""),CPF_Edit);
 
 	// Hide the object category
 	new(GetClass()->HideCategories) FName(NAME_Object);
+#endif
 }
 
 /**
@@ -769,7 +826,7 @@ void UStaticMeshFactory::InitializeIntrinsicPropertyValues()
 {
 	SupportedClass = UStaticMesh::StaticClass();
 	new(Formats)FString(TEXT("t3d;Static Mesh"));
-#if WITH_ACTORX
+#if UE3_RETAIL_TD || WITH_ACTORX
 	new(Formats)FString(TEXT("ase;Static Mesh"));
 #endif
 	bCreateNew = 0;
@@ -806,7 +863,7 @@ struct FASEMaterialInfo
 		UTiling = VTiling = 1;
 		Material = NULL;
 	}
-	FASEMaterialInfo( TCHAR* InName, INT InWidth, INT InHeight, FLOAT InUTiling, FLOAT InVTiling, UMaterialInterface* InMaterial )
+	FASEMaterialInfo( const TCHAR* InName, INT InWidth, INT InHeight, FLOAT InUTiling, FLOAT InVTiling, UMaterialInterface* InMaterial )
 	{
 		appStrncpy( Name, InName, MAX_NAME_LEN );
 		Width = InWidth;
@@ -1034,6 +1091,84 @@ enum EGeomObjType
 	GOT_Sphere
 };
 
+#if UE3_RETAIL_TD
+struct ExistingStaticMeshData
+{
+	TArray<UMaterialInterface*> Materials;
+	TArray<UBOOL> Collision;
+	UBOOL UseSimpleLineCollision;
+	UBOOL UseSimpleBoxCollision;
+	UBOOL UseSimpleRigidBodyCollision;
+	UBOOL ForceDoubleSidedShadowVolumes;
+	UBOOL UseFullPrecisionUVs;
+	INT LightMapResolution;
+	INT LightMapCoordinateIndex;
+	FRotator ThumbnailAngle;
+	FLOAT ThumbnailDistance;
+	URB_BodySetup* BodySetup;
+
+	void Save(UStaticMesh& Mesh)
+	{
+		const TArray<FStaticMeshElement>& Elements = Mesh.LODModels(0).Elements;
+		Materials.Reserve(Elements.Num());
+		Collision.Reserve(Elements.Num());
+		for (INT Index = 0; Index < Elements.Num(); ++Index)
+		{
+			Materials.AddItem(Elements(Index).Material);
+			Collision.AddItem(Elements(Index).EnableCollision);
+		}
+		UseSimpleLineCollision = Mesh.UseSimpleLineCollision;
+		UseSimpleBoxCollision = Mesh.UseSimpleBoxCollision;
+		UseSimpleRigidBodyCollision = Mesh.UseSimpleRigidBodyCollision;
+		ForceDoubleSidedShadowVolumes = Mesh.ForceDoubleSidedShadowVolumes;
+		UseFullPrecisionUVs = Mesh.UseFullPrecisionUVs;
+		LightMapResolution = Mesh.LightMapResolution;
+		LightMapCoordinateIndex = Mesh.LightMapCoordinateIndex;
+		ThumbnailAngle = Mesh.ThumbnailAngle;
+		ThumbnailDistance = Mesh.ThumbnailDistance;
+		BodySetup = Mesh.BodySetup;
+	}
+
+	void Restore(UStaticMesh& Mesh) const
+	{
+		TArray<FStaticMeshElement>& Elements = Mesh.LODModels(0).Elements;
+		for (INT Index = 0; Index < Min(Elements.Num(), Materials.Num()); ++Index)
+		{
+			Elements(Index).Material = Materials(Index);
+			Elements(Index).EnableCollision = Collision(Index);
+		}
+		Mesh.UseSimpleLineCollision = UseSimpleLineCollision;
+		Mesh.UseSimpleBoxCollision = UseSimpleBoxCollision;
+		Mesh.UseSimpleRigidBodyCollision = UseSimpleRigidBodyCollision;
+		Mesh.ForceDoubleSidedShadowVolumes = ForceDoubleSidedShadowVolumes;
+		Mesh.UseFullPrecisionUVs = UseFullPrecisionUVs;
+		Mesh.LightMapResolution = LightMapResolution;
+		Mesh.LightMapCoordinateIndex = LightMapCoordinateIndex;
+		Mesh.ThumbnailAngle = ThumbnailAngle;
+		Mesh.ThumbnailDistance = ThumbnailDistance;
+		if (!BodySetup)
+			return;
+
+		if (!Mesh.BodySetup || !appMsgf(AMT_YesNo, *LocalizeUnrealEd("OverwriteCollisionData")))
+		{
+			Mesh.BodySetup = BodySetup;
+			return;
+		}
+
+		URB_BodySetup& Dest = *Mesh.BodySetup;
+		Dest.bAlwaysFullAnimWeight = BodySetup->bAlwaysFullAnimWeight;
+		Dest.bBlockNonZeroExtent = BodySetup->bBlockNonZeroExtent;
+		Dest.bEnableContinuousCollisionDetection = BodySetup->bEnableContinuousCollisionDetection;
+		Dest.bFixed = BodySetup->bFixed;
+		Dest.bNoCollision = BodySetup->bNoCollision;
+		Dest.BoneName = BodySetup->BoneName;
+		Dest.COMNudge = BodySetup->COMNudge;
+		Dest.MassScale = BodySetup->MassScale;
+		Dest.PhysMaterial = BodySetup->PhysMaterial;
+		Dest.PreCachedPhysScale = BodySetup->PreCachedPhysScale;
+	}
+};
+#else
 struct ExistingStaticMeshData
 {
 	TArray<UMaterialInterface*>	ExistingElementMaterial;
@@ -1067,6 +1202,8 @@ struct ExistingStaticMeshData
 	// A mapping of vertex positions to their color in the existing static mesh
 	TMap<FVector, FColor>		ExistingVertexColorData;
 };
+
+#endif
 
 void DecomposeUCXMesh( const TArray<FVector>& CollisionVertices, const TArray<INT>& CollisionFaceIdx, FKAggregateGeom& AggGeom )
 {
@@ -1135,6 +1272,7 @@ void DecomposeUCXMesh( const TArray<FVector>& CollisionVertices, const TArray<IN
 
 	
 
+#if !UE3_RETAIL_TD
 ExistingStaticMeshData* SaveExistingStaticMeshData(UStaticMesh* ExistingMesh)
 {
 	struct ExistingStaticMeshData* ExistingMeshDataPtr = NULL;
@@ -1277,6 +1415,8 @@ void RestoreExistingMeshData(struct ExistingStaticMeshData* ExistingMeshDataPtr,
 	}
 }
 
+#endif
+
 UObject* UStaticMeshFactory::FactoryCreateText
 (
 	UClass*				Class,
@@ -1300,7 +1440,16 @@ UObject* UStaticMeshFactory::FactoryCreateText
 
 	if(appStricmp(Type,TEXT("ASE")) == 0 )
 	{
-#if WITH_ACTORX
+#if UE3_RETAIL_TD || WITH_ACTORX
+		UStaticMesh* ExistingMesh = FindObject<UStaticMesh>(InParent, *Name.ToString());
+#if UE3_RETAIL_TD
+		ExistingStaticMeshData ExistingMeshData;
+		if (ExistingMesh)
+		{
+			ExistingMesh->PreEditChange(NULL);
+			ExistingMeshData.Save(*ExistingMesh);
+		}
+#else
 		FLOAT ImportVertexCountWarningPercentage = 25.0f;
 		GConfig->GetFloat(TEXT("ASEImporter"), TEXT("ImportVertexCountWarningPercentage"), ImportVertexCountWarningPercentage, GEditorIni);
 		ImportVertexCountWarningPercentage = ImportVertexCountWarningPercentage / 100.0f;
@@ -1309,8 +1458,6 @@ UObject* UStaticMeshFactory::FactoryCreateText
 		UBOOL bSingleSmoothingGroup = FALSE;
 
 		// Before importing the new static mesh - see if it already exists, and if so copy any data out we don't want to lose.
-		UStaticMesh* ExistingMesh = FindObject<UStaticMesh>( InParent, *Name.ToString() );
-
 		UBOOL	bRestoreExistingData = FALSE;
 		struct ExistingStaticMeshData* ExistingMeshDataPtr = NULL;
 
@@ -1345,7 +1492,10 @@ UObject* UStaticMeshFactory::FactoryCreateText
 			bGetVertexColors = TRUE;
 		}
 
+#endif
+
 		UStaticMesh*	StaticMesh = new(InParent,Name,Flags|RF_Public) UStaticMesh;
+#if !UE3_RETAIL_TD
 		StaticMesh->SourceFilePath = GFileManager->ConvertToRelativePath(*CurrentFilename);
 
 		FFileManager::FTimeStamp Timestamp;
@@ -1354,6 +1504,8 @@ UObject* UStaticMeshFactory::FactoryCreateText
 			FFileManager::FTimeStamp::TimestampToFString(Timestamp, /*out*/ StaticMesh->SourceFileTimestamp);
 		}
 
+#endif
+
 		if(!StaticMesh->LODModels.Num())
 		{
 			// Add one LOD for the base mesh
@@ -1361,12 +1513,14 @@ UObject* UStaticMeshFactory::FactoryCreateText
 			StaticMesh->LODInfo.AddItem(FStaticMeshLODInfo());
 		}
 
+#if !UE3_RETAIL_TD
 		// make sure it has a new lighting guid
 		StaticMesh->LightingGuid = appCreateGuid();
 
 		// Set it to use textured lightmaps. Note that Build Lighting will do the error-checking (texcoordindex exists for all LODs, etc).
 		StaticMesh->LightMapResolution = 32;
 		StaticMesh->LightMapCoordinateIndex = 1;
+#endif
 
 		FString StrLine, ExtraLine;
 		while( ParseLine( &Buffer, StrLine ) )
@@ -1457,7 +1611,10 @@ UObject* UStaticMeshFactory::FactoryCreateText
 								// Add the material to the material list before leaving
 
 								check(ASEMaterialHeaders.Num());
-								new( ASEMaterialHeaders(ASEMaterialHeaders.Num()-1).Materials )FASEMaterialInfo( (TCHAR*)*CurrentMaterialName, CurrentMaterial->GetWidth(), CurrentMaterial->GetHeight(), UTiling, VTiling, CurrentMaterial );
+								new(ASEMaterialHeaders.Last().Materials) FASEMaterialInfo(*CurrentMaterialName,
+									CurrentMaterial ? CurrentMaterial->GetWidth() : 256,
+									CurrentMaterial ? CurrentMaterial->GetHeight() : 256,
+									UTiling, VTiling, CurrentMaterial);
 
 								break;
 							}
@@ -1725,8 +1882,9 @@ UObject* UStaticMeshFactory::FactoryCreateText
 										if( GeomObjType == GOT_Graphics )
 										{
 											new(Vertex)FVector(vtx);
-											// Collision vertices should not count towards the imported vertex count...
+#if !UE3_RETAIL_TD
 											ImportedVertexCount++;
+#endif
 										}
 										else
 										{
@@ -1791,9 +1949,9 @@ UObject* UStaticMeshFactory::FactoryCreateText
 													{
 														INT	Length = SmoothingString.InStr(TEXT(",")), SmoothingGroup = (Length != -1) ? appAtoi(*SmoothingString.Left(Length)) : appAtoi(*SmoothingString);
 
-														if(SmoothingGroup <= 32)
+														if(SmoothingGroup >= 1 && SmoothingGroup <= 32)
 														{
-															SmoothingMask |= (1 << (SmoothingGroup - 1));
+															SmoothingMask |= (1u << (SmoothingGroup - 1));
 														}
 
 														SmoothingString = (Length != -1) ? SmoothingString.Right(SmoothingString.Len() - Length - 1) : TEXT("");
@@ -1984,6 +2142,9 @@ UObject* UStaticMeshFactory::FactoryCreateText
 						for( int x = 0 ; x < FaceIdx.Num() ; x += 3 )
 						{
 							FStaticMeshTriangle*	Triangle = (RawTriangleData++);
+#if UE3_RETAIL_TD
+							appMemzero(Triangle, sizeof(*Triangle));
+#endif
 							
 							Triangle->Vertices[0] = Vertex( FaceIdx(x) );
 							Triangle->Vertices[1] = Vertex( FaceIdx(x+1) );
@@ -2001,9 +2162,9 @@ UObject* UStaticMeshFactory::FactoryCreateText
 								Triangle->MaterialIndex = 0;
 							}
 
-							// @todo: Support fragments
 							Triangle->FragmentIndex = 0;
 
+#if !UE3_RETAIL_TD
 							Triangle->bOverrideTangentBasis = FALSE;
 							Triangle->bExplicitNormals = FALSE;
 							for( INT NormalIndex = 0; NormalIndex < 3; ++NormalIndex )
@@ -2012,6 +2173,7 @@ UObject* UStaticMeshFactory::FactoryCreateText
 								Triangle->TangentY[ NormalIndex ] = FVector( 0.0f, 0.0f, 0.0f );
 								Triangle->TangentZ[ NormalIndex ] = bExplicitNormals ? Normals( x+NormalIndex ) : FVector( 0.0f, 0.0f, 0.0f );
 							}
+#endif
 
 							if( ASEMaterialRef != -1 )
 							{
@@ -2060,6 +2222,13 @@ UObject* UStaticMeshFactory::FactoryCreateText
 
 							Triangle->NumUVs = Min(MappingChannels.Num(),8);
 
+#if UE3_RETAIL_TD
+							for (INT Index = 0; Index < 3; ++Index)
+							{
+								Triangle->Colors[Index] = FaceColorIdx.Num() == FaceIdx.Num()
+									? Colors(FaceColorIdx(x + Index)) : FColor(255, 255, 255, 255);
+							}
+#else
 							if( FaceColorIdx.Num() == FaceIdx.Num() )
 							{
 								// Set up the triangles with the color data that was imported
@@ -2109,13 +2278,16 @@ UObject* UStaticMeshFactory::FactoryCreateText
 									}
 								}
 							}
+#endif
 
 						}
 						StaticMesh->LODModels(0).RawTriangles.Unlock();
 					}
 				}
 
+#if !UE3_RETAIL_TD
 				bSingleSmoothingGroup = (MappingChannels.Num() == 1) ? TRUE : FALSE;
+#endif
 
 				// Compress the materials array by removing any duplicates.
 				for(int k=0;k<StaticMesh->LODModels.Num();k++)
@@ -2155,9 +2327,16 @@ UObject* UStaticMeshFactory::FactoryCreateText
 						StaticMesh->LODModels(k).RawTriangles.Unlock();
 					}
 				}
+#if UE3_RETAIL_TD
+				StaticMesh->Build();
+#endif
 			}
 		}
 
+#if UE3_RETAIL_TD
+		if (ExistingMesh)
+			ExistingMeshData.Restore(*StaticMesh);
+#else
 		// Restore existing information if desired.
 		if(bRestoreExistingData)
 		{
@@ -2208,42 +2387,35 @@ UObject* UStaticMeshFactory::FactoryCreateText
 			// Build it again...
 			StaticMesh->Build(bSingleTangentSet, TRUE);
 		}
+#endif
 		return StaticMesh;
 #else
 		appMsgf( AMT_OK, *LocalizeUnrealEd("Error_ActorXDeprecated") );
 		return NULL;
-#endif // WITH_ACTORX
+#endif // UE3_RETAIL_TD || WITH_ACTORX
 	}
 	else if(appStricmp(Type,TEXT("T3D")) == 0)
 	{
 		if(GetBEGIN(&BufferTemp,TEXT("PolyList")))
 		{
-			UModelFactory*	ModelFactory = new UModelFactory;
-			UModel*			Model = (UModel*) ModelFactory->FactoryCreateText(UModel::StaticClass(),InParent,NAME_None,0,NULL,TEXT("T3D"),Buffer,BufferEnd,Warn);
-
-			TransformPolys(Model->Polys,Transform);
-
-			if(Model)
-			{
-				UStaticMesh *StaticMesh =  CreateStaticMeshFromBrush(InParent,Name,NULL,Model);
-
-				if(StaticMesh)
-				{
-					StaticMesh->SourceFilePath = GFileManager->ConvertToRelativePath(*CurrentFilename);
-
-					FFileManager::FTimeStamp Timestamp;
-					if (GFileManager->GetTimestamp( *CurrentFilename, Timestamp ))
-					{
-						FFileManager::FTimeStamp::TimestampToFString(Timestamp, /*out*/ StaticMesh->SourceFileTimestamp);
-					}
-				}
-
-				return StaticMesh;
-			}
-			else
-			{
+			UModelFactory* ModelFactory = new UModelFactory;
+			UModel* Model = (UModel*)ModelFactory->FactoryCreateText(UModel::StaticClass(),
+				InParent, NAME_None, 0, NULL, TEXT("T3D"), Buffer, BufferEnd, Warn);
+			if (!Model)
 				return NULL;
+
+			TransformPolys(Model->Polys, Transform);
+			UStaticMesh* StaticMesh = CreateStaticMeshFromBrush(InParent, Name, NULL, Model);
+#if !UE3_RETAIL_TD
+			if (StaticMesh)
+			{
+				StaticMesh->SourceFilePath = GFileManager->ConvertToRelativePath(*CurrentFilename);
+				FFileManager::FTimeStamp Timestamp;
+				if (GFileManager->GetTimestamp(*CurrentFilename, Timestamp))
+					FFileManager::FTimeStamp::TimestampToFString(Timestamp, StaticMesh->SourceFileTimestamp);
 			}
+#endif
+			return StaticMesh;
 		}
 		else
 		{
@@ -2256,6 +2428,7 @@ UObject* UStaticMeshFactory::FactoryCreateText
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  *	Initializes the given staticmesh from the SMData text block supplied.
  *	The SMData text block is assumed to have been generated by the UStaticMeshExporterT3D.
@@ -2619,4 +2792,21 @@ UBOOL UStaticMeshFactory::InitializeFromT3DSMDataText(UStaticMesh* InStaticMesh,
 	return TRUE;
 }
 
+#endif
+
 IMPLEMENT_CLASS(UStaticMeshFactory);
+
+#if UE3_RETAIL_TD
+#if _WIN32 && !_WIN64
+static_assert(sizeof(UStaticMeshFactory) == 0x80);
+static_assert(offsetof(UStaticMeshFactory, Pitch) == 0x70);
+static_assert(offsetof(UStaticMeshFactory, Roll) == 0x74);
+static_assert(offsetof(UStaticMeshFactory, Yaw) == 0x78);
+static_assert(offsetof(UStaticMeshFactory, bOneConvexPerUCXObject) == 0x7c);
+#endif
+
+namespace UE3::RetailEditor
+{
+	UClass* StaticClassStaticMeshFactory() { return UStaticMeshFactory::StaticClass(); }
+}
+#endif
