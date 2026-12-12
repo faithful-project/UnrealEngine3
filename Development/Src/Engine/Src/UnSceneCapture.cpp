@@ -8,6 +8,997 @@
 #include "EngineAnimClasses.h"
 #include "ScenePrivate.h"
 
+static const FLOAT MAX_FAR_PLANE = FLT_MAX;
+static const FLOAT MIN_NEAR_PLANE = 1.f;
+
+namespace
+{
+FMatrix MakeCubeFaceViewMatrix(ECubeFace Face, const FVector& WorldLocation, UBOOL bSpecialLayout)
+{
+	const FVector XAxis(1.f, 0.f, 0.f);
+	const FVector YAxis(0.f, 1.f, 0.f);
+	const FVector ZAxis(0.f, 0.f, 1.f);
+	FVector Up = bSpecialLayout ? -ZAxis : YAxis;
+	FVector Direction;
+	switch (Face)
+	{
+	case CubeFace_PosX: Direction = XAxis; break;
+	case CubeFace_NegX: Direction = -XAxis; break;
+	case CubeFace_PosY:
+		Direction = bSpecialLayout ? -ZAxis : YAxis;
+		Up = bSpecialLayout ? -YAxis : -ZAxis;
+		break;
+	case CubeFace_NegY:
+		Direction = bSpecialLayout ? ZAxis : -YAxis;
+		Up = bSpecialLayout ? YAxis : ZAxis;
+		break;
+	case CubeFace_PosZ: Direction = bSpecialLayout ? YAxis : ZAxis; break;
+	case CubeFace_NegZ: Direction = bSpecialLayout ? -YAxis : -ZAxis; break;
+	default: checkNoEntry(); return FMatrix::Identity;
+	}
+	return FBasisVectorMatrix(Up ^ Direction, Up, Direction, -WorldLocation);
+}
+}
+
+#if UE3_RETAIL_TD
+
+#include "SceneFilterRendering.h"
+#include "UnCoreNative.h"
+
+IMPLEMENT_CLASS(USceneCaptureComponent);
+IMPLEMENT_CLASS(USceneCapture2DComponent);
+IMPLEMENT_CLASS(USceneCaptureCubeMapComponent);
+IMPLEMENT_CLASS(ASceneCapture2DActor);
+IMPLEMENT_CLASS(ASceneCaptureCubeMapActor);
+IMPLEMENT_CLASS(USceneCaptureCharacterComponent);
+IMPLEMENT_CLASS(USceneCaptureReflectComponent);
+IMPLEMENT_CLASS(USceneCapturePortalComponent);
+IMPLEMENT_CLASS(ASceneCaptureActor);
+IMPLEMENT_CLASS(ASceneCaptureReflectActor);
+IMPLEMENT_CLASS(ASceneCapturePortalActor);
+
+static_assert(sizeof(FSceneCaptureProbe) == 0x40);
+static_assert(sizeof(USceneCaptureComponent) == 0x80);
+static_assert(sizeof(USceneCapture2DComponent) == 0x120);
+static_assert(offsetof(USceneCapture2DComponent, TextureTarget) == 0x80);
+static_assert(offsetof(USceneCapture2DComponent, ViewMatrix) == 0xa0);
+static_assert(offsetof(USceneCapture2DComponent, ProjMatrix) == 0xe0);
+static_assert(sizeof(ASceneCapture2DActor) == 0x1c8);
+static_assert(sizeof(ASceneCaptureCubeMapActor) == 0x1cc);
+static_assert(offsetof(ASceneCaptureCubeMapActor, StaticMesh) == 0x1c4);
+static_assert(offsetof(ASceneCaptureCubeMapActor, CubeMaterialInst) == 0x1c8);
+static_assert(sizeof(USceneCaptureCubeMapComponent) == 0x9c);
+static_assert(offsetof(USceneCaptureCubeMapComponent, TextureTarget) == 0x80);
+static_assert(offsetof(USceneCaptureCubeMapComponent, NearPlane) == 0x84);
+static_assert(offsetof(USceneCaptureCubeMapComponent, FarPlane) == 0x88);
+static_assert(offsetof(USceneCaptureCubeMapComponent, WorldLocation) == 0x90);
+static_assert(sizeof(USceneCaptureReflectComponent) == 0x90);
+static_assert(offsetof(USceneCaptureReflectComponent, FarCullingDistance) == 0x88);
+static_assert(sizeof(USceneCapturePortalComponent) == 0x8c);
+static_assert(offsetof(USceneCapturePortalComponent, ViewDestination) == 0x88);
+static_assert(sizeof(ASceneCaptureActor) == 0x1c4);
+static_assert(sizeof(ASceneCaptureReflectActor) == 0x1d0);
+static_assert(offsetof(ASceneCaptureReflectActor, ReflectionVolume) == 0x1cc);
+static_assert(sizeof(ASceneCapturePortalActor) == 0x1d0);
+static_assert(offsetof(USceneCaptureComponent, ViewState) == 0x7c);
+static_assert(sizeof(USceneCaptureCharacterComponent) == 0x130);
+static_assert(offsetof(USceneCaptureCharacterComponent, LastRenderTime) == 0x9c);
+static_assert(offsetof(USceneCaptureCharacterComponent, ViewMatrix) == 0xb0);
+static_assert(offsetof(USceneCaptureCharacterComponent, ProjMatrix) == 0xf0);
+
+namespace
+{
+	constexpr QWORD CharacterCaptureShowMask = 0x0000214200003000ULL;
+	constexpr FLOAT CharacterCaptureInterval = 1.0f;
+	constexpr FLOAT CharacterCaptureMovementSquared = 60000.0f;
+	constexpr FLOAT CharacterCaptureBlendDuration = 0.5f;
+
+	const FMatrix& CaptureAxisPermutation()
+	{
+		static const FMatrix Axis(
+			FPlane(0, 0, 1, 0), FPlane(1, 0, 0, 0),
+			FPlane(0, 1, 0, 0), FPlane(0, 0, 0, 1));
+		return Axis;
+	}
+
+	FSceneViewStateInterface* GetCaptureViewState(USceneCaptureComponent& Component)
+	{
+		if (!Component.ViewState)
+		{
+			Component.ViewState = AllocateViewState();
+		}
+		return Component.ViewState;
+	}
+
+	const Native* FindSceneCaptureComponentNative(const TCHAR* Name)
+	{
+		static const Native SetFrameRate = static_cast<Native>(&USceneCaptureComponent::execSetFrameRate);
+		return appStrcmp(Name, TEXT("intUSceneCaptureComponentexecSetFrameRate")) == 0 ? &SetFrameRate : NULL;
+	}
+
+	const Native* FindSceneCaptureCharacterComponentNative(const TCHAR* Name)
+	{
+		struct FEntry
+		{
+			const TCHAR* Name;
+			Native Function;
+		};
+		static const FEntry Entries[] =
+		{
+			{ TEXT("intUSceneCaptureCharacterComponentexecSetView"), static_cast<Native>(&USceneCaptureCharacterComponent::execSetView) },
+			{ TEXT("intUSceneCaptureCharacterComponentexecSetCaptureParameters"), static_cast<Native>(&USceneCaptureCharacterComponent::execSetCaptureParameters) },
+		};
+		for (const FEntry& Entry : Entries)
+		{
+			if (appStrcmp(Name, Entry.Name) == 0)
+			{
+				return &Entry.Function;
+			}
+		}
+		return NULL;
+	}
+
+	class FTdInterpolateVertexShader : public FGlobalShader
+	{
+		DECLARE_SHADER_TYPE(FTdInterpolateVertexShader, Global);
+
+	public:
+		FTdInterpolateVertexShader() {}
+		explicit FTdInterpolateVertexShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer)
+			: FGlobalShader(Initializer)
+		{
+			SceneCoordinateScaleBias.Bind(Initializer.ParameterMap, TEXT("SceneCoordinateScaleBias"), TRUE);
+		}
+
+		static UBOOL ShouldCache(EShaderPlatform Platform) { return TRUE; }
+
+		UBOOL Serialize(FArchive& Ar) override
+		{
+			const UBOOL bOutdated = FGlobalShader::Serialize(Ar);
+			Ar << SceneCoordinateScaleBias;
+			return bOutdated;
+		}
+
+	private:
+		FShaderParameter SceneCoordinateScaleBias;
+	};
+
+	class FTdInterpolatePixelShader : public FGlobalShader
+	{
+		DECLARE_SHADER_TYPE(FTdInterpolatePixelShader, Global);
+
+	public:
+		FTdInterpolatePixelShader() {}
+		explicit FTdInterpolatePixelShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer)
+			: FGlobalShader(Initializer)
+		{
+			TextureA.Bind(Initializer.ParameterMap, TEXT("TextureA"), TRUE);
+			TextureB.Bind(Initializer.ParameterMap, TEXT("TextureB"), TRUE);
+			InterpolationTime.Bind(Initializer.ParameterMap, TEXT("iT"), TRUE);
+		}
+
+		static UBOOL ShouldCache(EShaderPlatform Platform) { return TRUE; }
+
+		UBOOL Serialize(FArchive& Ar) override
+		{
+			const UBOOL bOutdated = FGlobalShader::Serialize(Ar);
+			Ar << TextureA << TextureB << InterpolationTime;
+			return bOutdated;
+		}
+
+		void SetParameters(const FTextureRHIRef& NewSample, const FTextureRHIRef& PreviousSample, FLOAT Time)
+		{
+			const FSamplerStateRHIRef Sampler = TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			SetTextureParameterDirectly(GetPixelShader(), TextureA, Sampler, NewSample);
+			SetTextureParameterDirectly(GetPixelShader(), TextureB, Sampler, PreviousSample);
+			SetPixelShaderValue(GetPixelShader(), InterpolationTime, Time);
+		}
+
+	private:
+		FShaderResourceParameter TextureA;
+		FShaderResourceParameter TextureB;
+		FShaderParameter InterpolationTime;
+	};
+
+	IMPLEMENT_SHADER_TYPE(, FTdInterpolateVertexShader, TEXT("TdInterpolateVertexShader"), TEXT("Main"), SF_Vertex, 502, 40);
+	IMPLEMENT_SHADER_TYPE(, FTdInterpolatePixelShader, TEXT("TdInterpolatePixelShader"), TEXT("Main"), SF_Pixel, 502, 40);
+
+	class FCharacterLightingRenderTarget : public FRenderTarget
+	{
+	public:
+		const FSurfaceRHIRef& GetRenderTargetSurface() const override
+		{
+			return GSceneRenderTargets.GetCharacterLightingSurface();
+		}
+		UINT GetSizeX() const override { return FSceneRenderTargets::CharacterLightingSize; }
+		UINT GetSizeY() const override { return FSceneRenderTargets::CharacterLightingSize; }
+		FLOAT GetDisplayGamma() const override { return 1.0f; }
+	};
+
+	void BindCharacterLightingTarget(const FTextureRenderTargetResource& Target)
+	{
+		RHISetRasterizerState(TStaticRasterizerState<FM_Solid, CM_None>::GetRHI());
+		RHISetDepthState(TStaticDepthState<FALSE, CF_Always>::GetRHI());
+		RHISetBlendState(TStaticBlendState<>::GetRHI());
+		RHISetRenderTarget(Target.GetRenderTargetSurface(), FSurfaceRHIRef());
+	}
+
+	void DownsampleCharacterLighting(const FCharacterLightingRenderTarget& Source, FTextureRenderTargetResource& Target)
+	{
+		const UINT Width = Target.GetSizeX();
+		const UINT Height = Target.GetSizeY();
+		const UINT SourceWidth = Source.GetSizeX();
+		const UINT SourceHeight = Source.GetSizeY();
+		const INT Side = Clamp(appRound(FLOAT(SourceWidth) / Width), 1, 4);
+		FVector2D Offsets[16];
+		FLinearColor Weights[16];
+		const FLinearColor SampleWeight = FLinearColor::White / Square(Side);
+		for (INT Y = 0; Y != Side; ++Y)
+		{
+			for (INT X = 0; X != Side; ++X)
+			{
+				const INT Index = Y * Side + X;
+				Offsets[Index] = FVector2D((X - 0.5f * Side) / SourceWidth, (Y - 0.5f * Side) / SourceHeight);
+				Weights[Index] = SampleWeight;
+			}
+		}
+
+		BindCharacterLightingTarget(Target);
+		SetFilterShaders(TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI(),
+			GSceneRenderTargets.GetCharacterLightingTexture(), Offsets, Weights, Side * Side);
+		DrawDenormalizedQuad(0, 0, Width, Height, 0, 0, SourceWidth, SourceHeight,
+			Width, Height, SourceWidth, SourceHeight);
+		RHICopyToResolveTarget(Target.GetRenderTargetSurface(), TRUE, FResolveParams());
+	}
+
+	class FSceneCaptureCharacterProbe : public FSceneCaptureProbe
+	{
+	public:
+		FSceneCaptureCharacterProbe(const USceneCaptureCharacterComponent& Component, const AActor* InOwner)
+			: FSceneCaptureProbe(InOwner, Component.TextureTarget, MakeRetailShowFlags(CharacterCaptureShowMask),
+				FLinearColor(Component.ClearColor), Component.FrameRate, Component.PostProcess,
+				Component.ViewState, Component.bSkipUpdateIfOwnerOccluded,
+				Component.MaxUpdateDist, Component.MaxStreamingUpdateDist)
+			, ViewMatrix(Component.ViewMatrix)
+			, ProjectionMatrix(Component.ProjMatrix)
+			, SampleTarget(Component.RenderTarget1)
+			, PreviousTarget(Component.RenderTarget2)
+			, bHadPreviousCapture(Component.bHasEverCaptured)
+		{}
+
+		void CaptureScene(FSceneRenderer* MainRenderer) override
+		{
+			if (bCaptureComplete && bBlendComplete)
+			{
+				return;
+			}
+
+			const FSceneViewFamily& ParentFamily = MainRenderer->ViewFamily;
+			FTextureRenderTargetResource* Sample = SampleTarget ? SampleTarget->GetRenderTargetResource() : NULL;
+			if (Sample && MainRenderer->Views.Num() && !bCaptureComplete)
+			{
+				LastCaptureTime = ParentFamily.CurrentWorldTime;
+
+				FCharacterLightingRenderTarget Target;
+				FSceneViewFamilyContext Family(&Target, MainRenderer->Scene, ShowFlags, ParentFamily.CurrentWorldTime,
+					ParentFamily.DeltaWorldTime, ParentFamily.CurrentRealTime);
+				const FMatrix CaptureRotation = FRotationMatrix(FRotator(0, -16384, 0)) *
+					FRotationMatrix(FRotator(-16384, 0, 0));
+				Family.Views.AddItem(new FSceneView(&Family, ViewState, INDEX_NONE, &ParentFamily,
+					NULL, ViewActor, PostProcess, NULL, NULL, 0, 0, Target.GetSizeX(), Target.GetSizeY(),
+					ViewMatrix * CaptureRotation, ProjectionMatrix, BackgroundColor,
+					FLinearColor(0, 0, 0, 0), FLinearColor::White, TArray<FPrimitiveSceneInfo*>(),
+					1.0f, 0.0f, FALSE, FALSE));
+				FSceneRenderer Renderer(&Family, NULL, MainRenderer->CanvasTransform, TRUE, FALSE);
+				Renderer.Render();
+				RHICopyToResolveTarget(Target.GetRenderTargetSurface(), TRUE, FResolveParams());
+				DownsampleCharacterLighting(Target, *Sample);
+				bCaptureComplete = ++CaptureFrameCount >= GNumActiveGPUsForRendering;
+			}
+
+			if (!bCaptureComplete || bBlendComplete)
+			{
+				return;
+			}
+
+			FTextureRenderTargetResource* Previous = PreviousTarget ? PreviousTarget->GetRenderTargetResource() : NULL;
+			FTextureRenderTargetResource* Output = TextureTarget->GetRenderTargetResource();
+			if (!Sample || !Previous || !Output)
+			{
+				return;
+			}
+			const FLOAT Elapsed = ParentFamily.CurrentWorldTime - LastCaptureTime;
+			const FLOAT BlendTime = bHadPreviousCapture ? Clamp(Elapsed, 0.0f, CharacterCaptureBlendDuration)
+				: CharacterCaptureBlendDuration;
+
+			BindCharacterLightingTarget(*Output);
+			TShaderMapRef<FTdInterpolateVertexShader> VertexShader(GetGlobalShaderMap());
+			TShaderMapRef<FTdInterpolatePixelShader> PixelShader(GetGlobalShaderMap());
+			static FGlobalBoundShaderState BoundShaderState;
+			SetGlobalBoundShaderState(BoundShaderState, GFilterVertexDeclaration.VertexDeclarationRHI,
+				*VertexShader, *PixelShader, sizeof(FFilterVertex));
+			PixelShader->SetParameters(Sample->TextureRHI, Previous->TextureRHI, BlendTime);
+			// The native filter uses a normalized 4x4 interpolation quad on the bound output viewport.
+			DrawDenormalizedQuad(0, 0, 4, 4, 0, 0, 4, 4, 4, 4, 4, 4);
+			RHICopyToResolveTarget(Output->GetRenderTargetSurface(), TRUE, FResolveParams());
+			bBlendComplete = BlendTime >= CharacterCaptureBlendDuration;
+		}
+
+	private:
+		FMatrix ViewMatrix;
+		FMatrix ProjectionMatrix;
+		UBOOL bCaptureComplete = FALSE;
+		UTextureRenderTarget2D* SampleTarget;
+		UTextureRenderTarget2D* PreviousTarget;
+		UBOOL bHadPreviousCapture;
+		UBOOL bBlendComplete = FALSE;
+		INT CaptureFrameCount = 0;
+	};
+	class FSceneCaptureProbeReflect : public FSceneCaptureProbe
+	{
+	public:
+		FSceneCaptureProbeReflect(USceneCaptureReflectComponent& Component, const AActor* Owner, const FPlane& Plane)
+			: FSceneCaptureProbe(Owner, Component.TextureTarget, Component.GetSceneShowFlags(),
+				FLinearColor(Component.ClearColor), Component.FrameRate, Component.PostProcess,
+				GetCaptureViewState(Component), Component.bSkipUpdateIfOwnerOccluded,
+				Component.MaxUpdateDist, Component.MaxStreamingUpdateDist)
+			, MirrorPlane(Plane)
+			, FarCullingDistanceSquared(Square(Component.FarCullingDistance))
+			, bLiteReflection(Component.bLiteReflection)
+		{}
+
+		void CaptureScene(FSceneRenderer* MainRenderer) override;
+	private:
+		FPlaneStorage MirrorPlane;
+		FLOAT FarCullingDistanceSquared;
+		UBOOL bLiteReflection;
+	};
+
+	class FSceneCaptureProbePortal : public FSceneCaptureProbe
+	{
+	public:
+		FSceneCaptureProbePortal(USceneCapturePortalComponent& Component, const AActor* Owner,
+			const FMatrix& Transform, const AActor* Destination, const FPlane& Plane)
+			: FSceneCaptureProbe(Owner, Component.TextureTarget, Component.GetSceneShowFlags(),
+				FLinearColor(Component.ClearColor), Component.FrameRate, Component.PostProcess,
+				GetCaptureViewState(Component), Component.bSkipUpdateIfOwnerOccluded,
+				Component.MaxUpdateDist, Component.MaxStreamingUpdateDist)
+			, SrcToDestChangeBasisM(Transform)
+			, DestViewActor(Destination)
+			, ClipPlane(Plane)
+		{}
+
+		void CaptureScene(FSceneRenderer* MainRenderer) override;
+		UBOOL GetViewActorLocation(FVector& Location) const override
+		{
+			if (!DestViewActor)
+			{
+				return FSceneCaptureProbe::GetViewActorLocation(Location);
+			}
+			Location = DestViewActor->Location;
+			return TRUE;
+		}
+	private:
+		FMatrix SrcToDestChangeBasisM;
+		const AActor* DestViewActor;
+		FPlaneStorage ClipPlane;
+	};
+
+	const Native* FindSceneCapturePortalComponentNative(const TCHAR* Name)
+	{
+		static const Native SetParameters = static_cast<Native>(&USceneCapturePortalComponent::execSetCaptureParameters);
+		return appStrcmp(Name, TEXT("intUSceneCapturePortalComponentexecSetCaptureParameters")) == 0 ? &SetParameters : NULL;
+	}
+
+	struct FCaptureRect
+	{
+		FLOAT X;
+		FLOAT Y;
+		FLOAT SizeX;
+		FLOAT SizeY;
+	};
+
+	FCaptureRect GetCaptureRect(const FSceneView& ParentView, const FTextureRenderTargetResource& Target)
+	{
+		const FLOAT SizeX = Target.GetSizeX();
+		const FLOAT SizeY = Target.GetSizeY();
+		const FLOAT RatioX = SizeX / GSceneRenderTargets.GetBufferSizeX();
+		const FLOAT RatioY = SizeY / GSceneRenderTargets.GetBufferSizeY();
+		return {
+			ParentView.RenderTargetX * RatioX,
+			ParentView.RenderTargetY * RatioY,
+			Min(ParentView.RenderTargetSizeX * RatioX, SizeX),
+			Min(ParentView.RenderTargetSizeY * RatioY, SizeY)
+		};
+	}
+
+
+}
+
+void InitializeRetailSceneCaptureComponentRegistrant(INT& Lookup)
+{
+	USceneCaptureComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSceneCaptureComponentNative);
+}
+
+void InitializeRetailSceneCaptureCharacterComponentRegistrant(INT& Lookup)
+{
+	USceneCaptureCharacterComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSceneCaptureCharacterComponentNative);
+}
+
+void InitializeRetailSceneCapturePortalComponentRegistrant(INT& Lookup)
+{
+	USceneCapturePortalComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSceneCapturePortalComponentNative);
+}
+
+USceneCaptureComponent::USceneCaptureComponent()
+{
+	bNeedsSceneUpdate = TRUE;
+}
+
+void USceneCaptureComponent::Attach()
+{
+	Super::Attach();
+	bNeedsSceneUpdate = TRUE;
+}
+
+void USceneCaptureComponent::Detach(UBOOL bWillReattach)
+{
+	if (Scene)
+	{
+		Scene->RemoveSceneCapture(this);
+	}
+	Super::Detach(bWillReattach);
+}
+
+void USceneCaptureComponent::SetParentToWorld(const FMatrix& ParentToWorld)
+{
+	if (Scene)
+	{
+		Scene->RemoveSceneCapture(this);
+		Scene->AddSceneCapture(this);
+	}
+}
+
+void USceneCaptureComponent::Tick(FLOAT DeltaTime)
+{
+	Super::Tick(DeltaTime);
+	if (Scene && bNeedsSceneUpdate && GSceneRenderTargets.IsInitialized()
+		&& GSceneRenderTargets.GetBufferSizeX() && GSceneRenderTargets.GetBufferSizeY())
+	{
+		Scene->RemoveSceneCapture(this);
+		Scene->AddSceneCapture(this);
+		bNeedsSceneUpdate = FALSE;
+	}
+}
+
+void USceneCaptureComponent::FinishDestroy()
+{
+	if (ViewState)
+	{
+		ViewState->Destroy();
+		ViewState = NULL;
+	}
+	Super::FinishDestroy();
+}
+
+void USceneCaptureComponent::SetFrameRate(FLOAT NewFrameRate)
+{
+	if (FrameRate != NewFrameRate)
+	{
+		FrameRate = NewFrameRate;
+		bNeedsSceneUpdate = TRUE;
+	}
+}
+
+EShowFlags USceneCaptureComponent::GetSceneShowFlags()
+{
+	QWORD Mask = 0x04023bc213003262ULL;
+	switch (ViewMode)
+	{
+	case SceneCapView_Unlit:
+		Mask = 0x04023bc213002262ULL;
+		break;
+	case SceneCapView_LitNoShadows:
+		Mask = 0x04023bc213003242ULL;
+		break;
+	case SceneCapView_Wire:
+		Mask = 0x040233c213000a22ULL;
+		break;
+	}
+
+	EShowFlags Flags = MakeRetailShowFlags(Mask);
+	if (!bEnableFog)
+	{
+		Flags &= ~SHOW_Fog;
+	}
+	if (!bEnablePostProcess)
+	{
+		Flags &= ~SHOW_PostProcess;
+	}
+	return Flags;
+}
+
+USceneCaptureCharacterComponent::USceneCaptureCharacterComponent()
+	: ViewMatrix(FMatrix::Identity)
+	, ProjMatrix(FMatrix::Identity)
+{}
+
+UBOOL USceneCaptureCharacterComponent::IsValidComponent() const
+{
+	return GEngine && GEngine->bCaptureCharacterLighting && Super::IsValidComponent();
+}
+
+namespace
+{
+void Clamp2DProjectionParameters(FLOAT& NearPlane, FLOAT& FarPlane, FLOAT& FieldOfView)
+{
+	NearPlane = Max(NearPlane, 1.0f);
+	if (FarPlane > 0.0f)
+	{
+		FarPlane = Clamp(FarPlane, NearPlane, FLT_MAX);
+	}
+	FieldOfView = Clamp(FieldOfView, 1.0f, 179.0f);
+}
+}
+
+void USceneCaptureCharacterComponent::ClampCaptureParameters()
+{
+	Clamp2DProjectionParameters(NearPlane, FarPlane, FieldOfView);
+}
+
+void USceneCaptureCharacterComponent::Attach()
+{
+	ClampCaptureParameters();
+	Super::Attach();
+}
+
+void USceneCaptureCharacterComponent::SetParentToWorld(const FMatrix& ParentToWorld)
+{
+	if (!GEngine || !GEngine->bCaptureCharacterLighting)
+	{
+		return;
+	}
+	if (bHasEverCaptured && (GWorld->GetTimeSeconds() - LastRenderTime < CharacterCaptureInterval
+		|| (LastRenderLocation - Owner->Location).SizeSquared() < CharacterCaptureMovementSquared))
+	{
+		return;
+	}
+	if (bUpdateMatrices)
+	{
+		ViewMatrix = ParentToWorld.Inverse();
+		ViewMatrix = ViewMatrix * FRotationMatrix(ViewMatrix.Rotator()).Inverse() * CaptureAxisPermutation();
+	}
+	Super::SetParentToWorld(ParentToWorld);
+}
+
+namespace
+{
+FMatrix MakeCapturePerspective(UTextureRenderTarget2D* TextureTarget, FLOAT FieldOfView, FLOAT NearPlane, FLOAT FarPlane)
+{
+	const FLOAT Width = TextureTarget ? TextureTarget->GetSurfaceWidth() : GSceneRenderTargets.GetBufferSizeX();
+	const FLOAT Height = TextureTarget ? TextureTarget->GetSurfaceHeight() : GSceneRenderTargets.GetBufferSizeY();
+	const FLOAT InvTangent = 1.0f / appTan(FieldOfView * (PI / 360.0f));
+	const FLOAT DepthScale = FarPlane > 0.0f ? FarPlane / (FarPlane - NearPlane) : 0.999f;
+	return FMatrix(FPlane(InvTangent, 0, 0, 0), FPlane(0, InvTangent / Height * Width, 0, 0),
+		FPlane(0, 0, DepthScale, 1), FPlane(0, 0, -NearPlane * DepthScale, 0));
+}
+
+class FSceneCaptureProbe2D : public FSceneCaptureProbe
+{
+public:
+	explicit FSceneCaptureProbe2D(USceneCapture2DComponent& Capture)
+		: FSceneCaptureProbe(Capture.GetOwner(), Capture.TextureTarget, Capture.GetSceneShowFlags(),
+			FLinearColor(Capture.ClearColor), Capture.FrameRate, Capture.PostProcess, GetCaptureViewState(Capture),
+			Capture.bSkipUpdateIfOwnerOccluded, Capture.MaxUpdateDist, Capture.MaxStreamingUpdateDist),
+		  View(Capture.ViewMatrix), Projection(Capture.ProjMatrix) {}
+
+	void CaptureScene(FSceneRenderer* Main) override
+	{
+		FTextureRenderTargetResource* Target = TextureTarget ? TextureTarget->GetRenderTargetResource() : NULL;
+		const FSceneViewFamily& Parent = Main->ViewFamily;
+		if (!Target || !Parent.Views.Num() || !UpdateRequired(Parent))
+		{
+			return;
+		}
+		LastCaptureTime = Parent.CurrentWorldTime;
+		FSceneViewFamilyContext Family(Target, Main->Scene, ShowFlags, Parent.CurrentWorldTime,
+			Parent.DeltaWorldTime, Parent.CurrentRealTime);
+		Family.Views.AddItem(new FSceneView(&Family, ViewState, INDEX_NONE, &Parent, NULL, ViewActor,
+			PostProcess, NULL, NULL, 0, 0, Target->GetSizeX(), Target->GetSizeY(), View, Projection,
+			BackgroundColor, FLinearColor(0, 0, 0, 0), FLinearColor::White, TArray<FPrimitiveSceneInfo*>(),
+			1.0f, 0.0f, FALSE, FALSE));
+		FSceneRenderer Renderer(&Family, NULL, Main->CanvasTransform, FALSE, FALSE);
+		Renderer.Render();
+		RHICopyToResolveTarget(Target->GetRenderTargetSurface(), FALSE, FResolveParams());
+	}
+private:
+	FMatrix View;
+	FMatrix Projection;
+};
+static_assert(sizeof(FSceneCaptureProbe2D) == 0xc0);
+
+class FSceneCaptureProbeCube : public FSceneCaptureProbe
+{
+public:
+	explicit FSceneCaptureProbeCube(USceneCaptureCubeMapComponent& Capture)
+		: FSceneCaptureProbe(Capture.GetOwner(), Capture.TextureTarget, Capture.GetSceneShowFlags(),
+			FLinearColor(Capture.ClearColor), Capture.FrameRate, Capture.PostProcess, GetCaptureViewState(Capture),
+			Capture.bSkipUpdateIfOwnerOccluded, Capture.MaxUpdateDist, Capture.MaxStreamingUpdateDist)
+		, WorldLocation(Capture.WorldLocation)
+		, NearPlane(Capture.NearPlane)
+		, FarPlane(Capture.FarPlane)
+		, bTdSpecialCubeMapLayout(Capture.bTdSpecialCubeMapLayout)
+	{}
+
+	void CaptureScene(FSceneRenderer* Main) override
+	{
+		FTextureRenderTargetResource* Resource = TextureTarget ? TextureTarget->GetRenderTargetResource() : NULL;
+		const FSceneViewFamily& Parent = Main->ViewFamily;
+		if (!Resource || !Parent.Views.Num() || !UpdateRequired(Parent))
+		{
+			return;
+		}
+
+		LastCaptureTime = Parent.CurrentWorldTime;
+		const FPerspectiveMatrix Projection(PI * 0.25f, Resource->GetSizeX(), Resource->GetSizeY(), NearPlane, FarPlane);
+		FTextureRenderTargetCubeResource* Target = Resource->GetTextureRenderTargetCubeResource();
+		check(Target);
+		const TArray<FPrimitiveSceneInfo*> HiddenPrimitives;
+
+		for (INT FaceIndex = CubeFace_PosX; FaceIndex < CubeFace_MAX; ++FaceIndex)
+		{
+			const ECubeFace Face = static_cast<ECubeFace>(FaceIndex);
+			Target->SetCurrentTargetFace(Face);
+			FSceneViewFamilyContext Family(Target, Main->Scene, ShowFlags, Parent.CurrentWorldTime,
+				Parent.DeltaWorldTime, Parent.CurrentRealTime);
+			const FMatrix View = MakeCubeFaceViewMatrix(Face, WorldLocation, bTdSpecialCubeMapLayout);
+			Family.Views.AddItem(new FSceneView(&Family, ViewState, INDEX_NONE, &Parent, NULL, ViewActor,
+				PostProcess, NULL, NULL, 0, 0, Resource->GetSizeX(), Resource->GetSizeY(), View, Projection,
+				BackgroundColor, FLinearColor(0, 0, 0, 0), FLinearColor::White, HiddenPrimitives));
+			FSceneRenderer Renderer(&Family, NULL, Main->CanvasTransform, FALSE, FALSE);
+			Renderer.Render();
+
+			FResolveParams Resolve;
+			Resolve.CubeFace = Face;
+			RHICopyToResolveTarget(Resource->GetRenderTargetSurface(), FALSE, Resolve);
+		}
+	}
+
+private:
+	FVector WorldLocation;
+	FLOAT NearPlane;
+	FLOAT FarPlane;
+	UBOOL bTdSpecialCubeMapLayout;
+};
+static_assert(sizeof(FSceneCaptureProbeCube) == 0x58);
+
+const Native* FindSceneCapture2DNative(const TCHAR* Name)
+{
+	static const Native SetView = static_cast<Native>(&USceneCapture2DComponent::execSetView);
+	static const Native SetParameters = static_cast<Native>(&USceneCapture2DComponent::execSetCaptureParameters);
+	if (!appStrcmp(Name, TEXT("intUSceneCapture2DComponentexecSetView"))) return &SetView;
+	if (!appStrcmp(Name, TEXT("intUSceneCapture2DComponentexecSetCaptureParameters"))) return &SetParameters;
+	return NULL;
+}
+}
+
+void InitializeRetailSceneCapture2DComponentRegistrant(INT& Lookup)
+{
+	USceneCapture2DComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSceneCapture2DNative);
+}
+
+void USceneCapture2DComponent::Attach()
+{
+	Clamp2DProjectionParameters(NearPlane, FarPlane, FieldOfView);
+	Super::Attach();
+}
+
+void USceneCapture2DComponent::SetParentToWorld(const FMatrix& ParentToWorld)
+{
+	if (bUpdateMatrices)
+	{
+		ViewMatrix = ParentToWorld.Inverse() * CaptureAxisPermutation();
+	}
+	Super::SetParentToWorld(ParentToWorld);
+}
+
+void USceneCapture2DComponent::SetView(FVector Location, FRotator Rotation)
+{
+	ViewMatrix = FRotationTranslationMatrix(Rotation, Location).Inverse() * CaptureAxisPermutation();
+	bNeedsSceneUpdate = TRUE;
+}
+
+void USceneCapture2DComponent::UpdateProjMatrix()
+{
+	if (bUpdateMatrices)
+	{
+		ProjMatrix = MakeCapturePerspective(TextureTarget, FieldOfView, NearPlane, FarPlane);
+	}
+}
+
+void USceneCapture2DComponent::execSetCaptureParameters(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT_OPTX(UTextureRenderTarget2D, NewTextureTarget, TextureTarget);
+	P_GET_FLOAT_OPTX(NewFOV, FieldOfView);
+	P_GET_FLOAT_OPTX(NewNearPlane, NearPlane);
+	P_GET_FLOAT_OPTX(NewFarPlane, FarPlane);
+	P_FINISH;
+	TextureTarget = NewTextureTarget;
+	FieldOfView = NewFOV;
+	NearPlane = NewNearPlane;
+	FarPlane = NewFarPlane;
+	Clamp2DProjectionParameters(NearPlane, FarPlane, FieldOfView);
+	const UBOOL WasUpdating = bUpdateMatrices;
+	bUpdateMatrices = TRUE;
+	UpdateProjMatrix();
+	bUpdateMatrices = WasUpdating;
+	if (ASceneCaptureActor* Actor = Cast<ASceneCaptureActor>(GetOwner()))
+	{
+		Actor->SyncComponents();
+	}
+	bNeedsSceneUpdate = TRUE;
+}
+
+FSceneCaptureProbe* USceneCapture2DComponent::CreateSceneCaptureProbe()
+{
+	UpdateProjMatrix();
+	return new FSceneCaptureProbe2D(*this);
+}
+
+FSceneCaptureProbe* USceneCaptureCubeMapComponent::CreateSceneCaptureProbe()
+{
+	return new FSceneCaptureProbeCube(*this);
+}
+
+void USceneCaptureCharacterComponent::UpdateProjection()
+{
+	if (bUpdateMatrices)
+	{
+		ProjMatrix = MakeCapturePerspective(TextureTarget, FieldOfView, NearPlane, FarPlane);
+	}
+}
+
+void USceneCaptureCharacterComponent::execSetView(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_STRUCT(FVector, NewLocation);
+	P_GET_STRUCT(FRotator, NewRotation);
+	P_FINISH;
+	ViewMatrix = FRotationTranslationMatrix(NewRotation, NewLocation).Inverse() * CaptureAxisPermutation();
+	bNeedsSceneUpdate = TRUE;
+}
+
+void USceneCaptureCharacterComponent::execSetCaptureParameters(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT_OPTX(UTextureRenderTarget2D, NewTextureTarget, TextureTarget);
+	P_GET_FLOAT_OPTX(NewFOV, FieldOfView);
+	P_GET_FLOAT_OPTX(NewNearPlane, NearPlane);
+	P_GET_FLOAT_OPTX(NewFarPlane, FarPlane);
+	P_FINISH;
+
+	TextureTarget = NewTextureTarget;
+	FieldOfView = NewFOV;
+	NearPlane = NewNearPlane;
+	FarPlane = NewFarPlane;
+	ClampCaptureParameters();
+
+	const UBOOL bWasUpdating = bUpdateMatrices;
+	bUpdateMatrices = TRUE;
+	UpdateProjection();
+	bUpdateMatrices = bWasUpdating;
+	if (APawn* Pawn = Cast<APawn>(Owner))
+	{
+		Pawn->InitializeVisualComponents();
+	}
+	bNeedsSceneUpdate = TRUE;
+}
+
+FSceneCaptureProbe* USceneCaptureCharacterComponent::CreateSceneCaptureProbe()
+{
+	if (!GEngine || !GEngine->bCaptureCharacterLighting)
+	{
+		return NULL;
+	}
+
+	UpdateProjection();
+	if (!TextureTarget)
+	{
+		return NULL;
+	}
+	LastRenderLocation = Owner->Location;
+	LastRenderTime = GWorld->GetTimeSeconds();
+	GetCaptureViewState(*this);
+	FSceneCaptureProbe* Probe = new FSceneCaptureCharacterProbe(*this, Owner);
+	bHasEverCaptured = TRUE;
+	Exchange(RenderTarget1, RenderTarget2);
+	return Probe;
+}
+
+FSceneCaptureProbe::~FSceneCaptureProbe() = default;
+
+UBOOL FSceneCaptureProbe::UpdateRequired(const FSceneViewFamily& Family)
+{
+	LastCaptureTime = Min(Family.CurrentWorldTime, LastCaptureTime);
+	if (ViewActor)
+	{
+		if (bSkipUpdateIfOwnerOccluded && Family.CurrentWorldTime - ViewActor->LastRenderTime > 1.0f)
+		{
+			return FALSE;
+		}
+		if (MaxUpdateDistSq > 0.0f)
+		{
+			UBOOL bInRange = FALSE;
+			for (INT Index = 0; Index < Family.Views.Num(); ++Index)
+			{
+				if ((ViewActor->Location - FVector(Family.Views(Index)->ViewOrigin)).SizeSquared() <= MaxUpdateDistSq)
+				{
+					bInRange = TRUE;
+					break;
+				}
+			}
+			if (!bInRange)
+			{
+				return FALSE;
+			}
+		}
+	}
+	return (TimeBetweenCaptures == 0.0f && LastCaptureTime == 0.0f)
+		|| (TimeBetweenCaptures > 0.0f && Family.CurrentWorldTime - LastCaptureTime >= TimeBetweenCaptures);
+}
+
+FVector FSceneCaptureProbe::GetProbeLocation() const
+{
+	return ViewActor ? ViewActor->Location : FVector(0.0f);
+}
+
+UBOOL FSceneCaptureProbe::GetViewActorLocation(FVector& Location) const
+{
+	if (ViewActor)
+	{
+		Location = ViewActor->Location;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+FSceneCaptureProbe* USceneCaptureReflectComponent::CreateSceneCaptureProbe()
+{
+	FVector Normal = Owner ? Owner->Rotation.Vector() : FVector(0, 0, 1);
+	Normal.Normalize();
+	return new FSceneCaptureProbeReflect(*this, Owner, FPlane(Owner ? Owner->Location : FVector(0, 0, 0), Normal));
+}
+
+void FSceneCaptureProbeReflect::CaptureScene(FSceneRenderer* MainSceneRenderer)
+{
+	static_assert(offsetof(FSceneCaptureProbeReflect, MirrorPlane) == 0x40);
+	static_assert(offsetof(FSceneCaptureProbeReflect, FarCullingDistanceSquared) == 0x50);
+
+	const FSceneViewFamily& ParentFamily = MainSceneRenderer->ViewFamily;
+	FTextureRenderTargetResource* Target = TextureTarget ? TextureTarget->GetRenderTargetResource() : NULL;
+	if (!Target || !ParentFamily.Views.Num() || !UpdateRequired(ParentFamily))
+	{
+		return;
+	}
+	LastCaptureTime = ParentFamily.CurrentWorldTime;
+	FSceneViewFamilyContext ViewFamily(Target, MainSceneRenderer->Scene, ShowFlags,
+		ParentFamily.CurrentWorldTime, ParentFamily.DeltaWorldTime, ParentFamily.CurrentRealTime);
+	const AVolume* ReflectionVolume = static_cast<const ASceneCaptureReflectActor*>(ViewActor)->ReflectionVolume;
+	const INT ViewCount = GIsEditor ? 1 : ParentFamily.Views.Num();
+	static const FLOAT MinMirrorPlaneDistance = -100.0f;
+	const FPlane Plane = MirrorPlane.ToPlane();
+	const TArray<FPrimitiveSceneInfo*> HiddenPrimitives;
+
+	for (INT Index = 0; Index < ViewCount; ++Index)
+	{
+		const FSceneView& ParentView = *ParentFamily.Views(Index);
+		if (Plane.PlaneDot(FVector(ParentView.ViewOrigin)) < MinMirrorPlaneDistance)
+		{
+			continue;
+		}
+		if (ReflectionVolume)
+		{
+			const FBox Bounds = ReflectionVolume->GetComponentsBoundingBox(TRUE);
+			if (!ParentView.ViewFrustum.IntersectBox(Bounds.GetCenter(), Bounds.GetExtent()))
+			{
+				continue;
+			}
+		}
+
+		const FMatrix ViewMatrix = FMirrorMatrix(Plane) * ParentView.ViewMatrix;
+		const FClipProjectionMatrix Projection(ParentView.ProjectionMatrix, Plane.TransformBy(ViewMatrix));
+		GSceneRenderTargets.Allocate(Target->GetSizeX(), Target->GetSizeY());
+		const FCaptureRect Rect = GetCaptureRect(ParentView, *Target);
+		ViewFamily.Views.AddItem(new FSceneView(&ViewFamily, ViewState, Index, &ParentFamily,
+			NULL, ViewActor, PostProcess, NULL, NULL, Rect.X, Rect.Y, Rect.SizeX, Rect.SizeY,
+			ViewMatrix, Projection, BackgroundColor, FLinearColor(0, 0, 0, 0), FLinearColor::White,
+			HiddenPrimitives, 1.0f, FarCullingDistanceSquared, bLiteReflection, TRUE));
+	}
+
+	if (ViewFamily.Views.Num())
+	{
+		FSceneRenderer CaptureRenderer(&ViewFamily, NULL, MainSceneRenderer->CanvasTransform, FALSE, TRUE);
+		CaptureRenderer.Render();
+	}
+	RHICopyToResolveTarget(Target->GetRenderTargetSurface(), FALSE, FResolveParams());
+}
+
+FSceneCaptureProbe* USceneCapturePortalComponent::CreateSceneCaptureProbe()
+{
+	const AActor* const Destination = ViewDestination ? ViewDestination : Owner;
+	const FVector Facing = Owner->Rotation.Vector();
+	const FMatrix DestinationWorldToLocal =
+		FTranslationMatrix(-Destination->Location) * FInverseRotationMatrix(Destination->Rotation.Vector().Rotation());
+	const FMatrix SourceLocalToWorld =
+		FRotationMatrix((-Facing).Rotation()) * FTranslationMatrix(Owner->Location);
+	const FPlane ClipPlane(Owner->Location, -Facing);
+	return new FSceneCaptureProbePortal(*this, Owner,
+		DestinationWorldToLocal * SourceLocalToWorld, Destination, ClipPlane);
+}
+
+void FSceneCaptureProbePortal::CaptureScene(FSceneRenderer* MainSceneRenderer)
+{
+	static_assert(offsetof(FSceneCaptureProbePortal, SrcToDestChangeBasisM) == 0x40);
+	static_assert(offsetof(FSceneCaptureProbePortal, DestViewActor) == 0x80);
+	static_assert(offsetof(FSceneCaptureProbePortal, ClipPlane) == 0x84);
+
+	const FSceneViewFamily& ParentFamily = MainSceneRenderer->ViewFamily;
+	FTextureRenderTargetResource* Target = TextureTarget ? TextureTarget->GetRenderTargetResource() : NULL;
+	if (!Target || !ParentFamily.Views.Num() || !UpdateRequired(ParentFamily))
+	{
+		return;
+	}
+	LastCaptureTime = ParentFamily.CurrentWorldTime;
+	FSceneViewFamilyContext ViewFamily(Target, MainSceneRenderer->Scene, ShowFlags,
+		ParentFamily.CurrentWorldTime, ParentFamily.DeltaWorldTime, ParentFamily.CurrentRealTime);
+	TArray<FPrimitiveSceneInfo*> HiddenPrimitives;
+	for (INT Index = 0; Index < DestViewActor->Components.Num(); ++Index)
+	{
+		const UPrimitiveComponent* Component = Cast<UPrimitiveComponent>(DestViewActor->Components(Index));
+		if (Component && Component->SceneInfo)
+		{
+			HiddenPrimitives.AddItem(Component->SceneInfo);
+		}
+	}
+	const INT ViewCount = GIsEditor ? 1 : ParentFamily.Views.Num();
+	for (INT Index = 0; Index < ViewCount; ++Index)
+	{
+		const FSceneView& ParentView = *ParentFamily.Views(Index);
+		const FMatrix ViewMatrix = SrcToDestChangeBasisM * ParentView.ViewMatrix;
+		const FClipProjectionMatrix Projection(ParentView.ProjectionMatrix, ClipPlane.ToPlane().TransformBy(ParentView.ViewMatrix));
+		GSceneRenderTargets.Allocate(Target->GetSizeX(), Target->GetSizeY());
+		const FCaptureRect Rect = GetCaptureRect(ParentView, *Target);
+		ViewFamily.Views.AddItem(new FSceneView(&ViewFamily, ViewState, Index, &ParentFamily,
+			NULL, ViewActor, PostProcess, NULL, NULL, Rect.X, Rect.Y, Rect.SizeX, Rect.SizeY,
+			ViewMatrix, Projection, BackgroundColor, FLinearColor(0, 0, 0, 0), FLinearColor::White,
+			HiddenPrimitives));
+	}
+
+	FSceneRenderer CaptureRenderer(&ViewFamily, NULL, MainSceneRenderer->CanvasTransform, FALSE, FALSE);
+	CaptureRenderer.Render();
+	RHICopyToResolveTarget(Target->GetRenderTargetSurface(), FALSE, FResolveParams());
+}
+void USceneCapturePortalComponent::execSetCaptureParameters(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT_OPTX(UTextureRenderTarget2D, NewTextureTarget, TextureTarget);
+	P_GET_FLOAT_OPTX(NewScaleFOV, ScaleFOV);
+	P_GET_OBJECT_OPTX(AActor, NewViewDest, ViewDestination);
+	P_FINISH;
+
+	TextureTarget = NewTextureTarget;
+	ScaleFOV = NewScaleFOV;
+	ViewDestination = NewViewDest;
+	if (ASceneCaptureReflectActor* Actor = Cast<ASceneCaptureReflectActor>(Owner))
+	{
+		Actor->SyncComponents();
+	}
+	bNeedsSceneUpdate = TRUE;
+}
+
+#else
+
 IMPLEMENT_CLASS(USceneCaptureComponent);
 IMPLEMENT_CLASS(USceneCapture2DComponent);
 IMPLEMENT_CLASS(USceneCapture2DHitMaskComponent);
@@ -19,12 +1010,7 @@ IMPLEMENT_CLASS(ASceneCapture2DActor);
 IMPLEMENT_CLASS(ASceneCaptureCubeMapActor);
 IMPLEMENT_CLASS(ASceneCaptureReflectActor);
 IMPLEMENT_CLASS(ASceneCapturePortalActor);
-IMPLEMENT_CLASS(APortalTeleporter);
  
-// arbitrary min/max
-static const FLOAT MAX_FAR_PLANE = FLT_MAX;
-static const FLOAT MIN_NEAR_PLANE = 1.f;
-
 // WRH - 2007/07/20 - Disable occlusion queries on capture probes on PS3.
 // They are only rendered once and just create stale queries that hang around forever.
 #if PS3
@@ -961,30 +1947,6 @@ USceneCaptureCubeMapComponent
 -----------------------------------------------------------------------------*/
 
 /**
-* Attach a new cube capture component
-*/
-void USceneCaptureCubeMapComponent::Attach()
-{
-    // clamp near/far cliip distances
-    NearPlane = Max( NearPlane, MIN_NEAR_PLANE );
-	FarPlane = Clamp<FLOAT>( FarPlane, NearPlane, MAX_FAR_PLANE );
-
-	Super::Attach();
-}
-
-/**
-* Sets the ParentToWorld transform the component is attached to.
-* @param ParentToWorld - The ParentToWorld transform the component is attached to.
-*/
-void USceneCaptureCubeMapComponent::SetParentToWorld(const FMatrix& ParentToWorld)
-{
-	// world location of component 
-	WorldLocation = ParentToWorld.GetOrigin();
-
-	Super::SetParentToWorld( ParentToWorld );
-}
-
-/**
 * Create a new probe with info needed to render the scene
 */
 FSceneCaptureProbe* USceneCaptureCubeMapComponent::CreateSceneCaptureProbe() 
@@ -1144,52 +2106,9 @@ void FSceneCaptureProbeCube::CaptureScene( FSceneRenderer* MainSceneRenderer )
 * @param	Face - enum for the cube face to use as the facing direction
 * @return	view matrix for the cube face direction
 */
-FMatrix FSceneCaptureProbeCube::CalcCubeFaceViewMatrix( ECubeFace Face )
+FMatrix FSceneCaptureProbeCube::CalcCubeFaceViewMatrix(ECubeFace Face)
 {
-	FMatrix Result(FMatrix::Identity);
-
-	static const FVector XAxis(1.f,0.f,0.f);
-	static const FVector YAxis(0.f,1.f,0.f);
-	static const FVector ZAxis(0.f,0.f,1.f);
-
-	// vectors we will need for our basis
-	FVector vUp(YAxis);
-	FVector vDir;
-
-	switch( Face )
-	{
-	case CubeFace_PosX:
-		//vUp = YAxis;
-		vDir = XAxis;
-		break;
-	case CubeFace_NegX:
-		//vUp = YAxis;
-		vDir = -XAxis;
-		break;
-	case CubeFace_PosY:
-		vUp = -ZAxis;
-		vDir = YAxis;
-		break;
-	case CubeFace_NegY:
-		vUp = ZAxis;
-		vDir = -YAxis;
-		break;
-	case CubeFace_PosZ:
-		//vUp = YAxis;
-		vDir = ZAxis;
-		break;
-	case CubeFace_NegZ:
-		//vUp = YAxis;
-		vDir = -ZAxis;
-		break;
-	}
-
-	// derive right vector
-	FVector vRight( vUp ^ vDir );
-	// create matrix from the 3 axes
-	Result = FBasisVectorMatrix( vRight, vUp, vDir, -WorldLocation );	
-
-	return Result;
+	return MakeCubeFaceViewMatrix(Face, WorldLocation, FALSE);
 }
 
 /*-----------------------------------------------------------------------------
@@ -1482,6 +2401,9 @@ void FSceneCaptureProbeReflect::CaptureScene( FSceneRenderer* MainSceneRenderer 
 			NULL,
 			MainSceneRenderer->CanvasTransform,
 			TRUE
+#if UE3_RETAIL_TD
+			, TRUE
+#endif
 			);
 		CaptureSceneRenderer->MaxViewDistanceSquaredOverride = (MaxViewDistanceOverrideSq > 0.0f) ? MaxViewDistanceOverrideSq : MAX_FLT;
 		CaptureSceneRenderer->bUseDepthOnlyPass = !bSkipRenderingDepthPrepass;
@@ -1749,10 +2671,161 @@ UBOOL FSceneCaptureProbePortal::GetViewActorLocation(FVector & ViewLocation) con
 }
 
 /*-----------------------------------------------------------------------------
-ASceneCaptureActor
+ASceneCapture2DActor
 -----------------------------------------------------------------------------*/
 
-/** synchronize components when a property changes */
+/**
+ * Sync updated properties
+ */
+/*-----------------------------------------------------------------------------
+ASceneCaptureReflectActor
+-----------------------------------------------------------------------------*/
+
+/*-----------------------------------------------------------------------------
+FSceneCaptureProxy
+-----------------------------------------------------------------------------*/
+
+/**
+* Constructor
+*
+* @param InViewport - parent viewport to use for rendering
+* @param InParentViewFamily - view family of parent needed for rendering a scene capture
+*/
+FSceneCaptureProxy::FSceneCaptureProxy(FViewport* InViewport, const FSceneViewFamily* InParentViewFamily)
+: Viewport(InViewport)
+, ParentViewFamily(InParentViewFamily)
+{	
+}
+
+/**
+* Render the scene capture probe without relying on regular viewport rendering of the scene
+* Note that this call will Begin/End frame without swapping
+*
+* @param CaptureProbe - the probe to render, will be deleted after rendering is completed on the render thread
+* @param bFlushRendering - TRUE if render commands should be flushed and block for it to finish
+*/
+void FSceneCaptureProxy::Render(FSceneCaptureProbe* CaptureProbe,UBOOL bFlushRendering)
+{
+	// create a temp parent scene renderer which will get deleted after we render the scene
+	FSceneRenderer* SceneRenderer = new FSceneRenderer(ParentViewFamily,NULL,FCanvas::CalcBaseTransform2D(Viewport->GetSizeX(),Viewport->GetSizeY()),TRUE);
+	
+	// parameters to use on ther render thread
+	struct FCaptureParams
+	{
+		FSceneCaptureProbe* CaptureProbe;
+		FViewport* Viewport;
+		FSceneRenderer*	SceneRenderer;	
+	};
+	
+	FCaptureParams CaptureParams =
+	{
+		CaptureProbe,
+		Viewport,
+		SceneRenderer,
+	};
+
+	// queue scene capture on render thread
+	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
+		SceneCaptureProxyRenderCommand,
+		FCaptureParams,Params,CaptureParams,
+	{
+		// render the scene capture probe 
+		Params.Viewport->BeginRenderFrame();
+		FMemMark MemStackMark(GRenderingThreadMemStack);
+		Params.CaptureProbe->CaptureScene(Params.SceneRenderer);
+		Params.Viewport->EndRenderFrame(FALSE,FALSE);
+
+		// delete the probe and the scene renderer on the render thread when finished
+		delete Params.CaptureProbe;
+		delete Params.SceneRenderer;			
+	});
+	// force flush if needed
+	if( bFlushRendering )
+	{
+		FlushRenderingCommands();
+	}
+}
+#endif // UE3_RETAIL_TD
+
+void USceneCaptureCubeMapComponent::Attach()
+{
+	NearPlane = Max(NearPlane, MIN_NEAR_PLANE);
+	FarPlane = Clamp(FarPlane, NearPlane, MAX_FAR_PLANE);
+	Super::Attach();
+}
+
+void USceneCaptureCubeMapComponent::SetParentToWorld(const FMatrix& ParentToWorld)
+{
+	WorldLocation = ParentToWorld.GetOrigin();
+	Super::SetParentToWorld(ParentToWorld);
+}
+
+void ASceneCaptureCubeMapActor::Init()
+{
+	if (GEngine->SceneCaptureCubeActorMaterial && !CubeMaterialInst)
+	{
+		CubeMaterialInst = ConstructObject<UMaterialInstanceConstant>(
+			UMaterialInstanceConstant::StaticClass(),
+#if UE3_RETAIL_TD
+			GetTransientPackage(),
+#else
+			INVALID_OBJECT,
+#endif
+			NAME_None, RF_Transient, NULL);
+		CubeMaterialInst->SetParent(GEngine->SceneCaptureCubeActorMaterial);
+	}
+
+	if (StaticMesh && CubeMaterialInst)
+	{
+		if (StaticMesh->Materials.Num() == 0)
+		{
+			StaticMesh->Materials.Add();
+		}
+		StaticMesh->Materials(0) = CubeMaterialInst;
+	}
+}
+
+void ASceneCaptureCubeMapActor::PostLoad()
+{
+	Super::PostLoad();
+	Init();
+	SyncComponents();
+}
+
+void ASceneCaptureCubeMapActor::Spawned()
+{
+	Super::Spawned();
+	Init();
+	SyncComponents();
+}
+
+void ASceneCaptureCubeMapActor::FinishDestroy()
+{
+	if (StaticMesh)
+	{
+		for (INT Index = 0; Index < StaticMesh->Materials.Num(); ++Index)
+		{
+			if (StaticMesh->Materials(Index) == CubeMaterialInst)
+			{
+				StaticMesh->Materials(Index) = NULL;
+			}
+		}
+	}
+	CubeMaterialInst = NULL;
+	Super::FinishDestroy();
+}
+
+void ASceneCaptureCubeMapActor::SyncComponents()
+{
+	if (USceneCaptureCubeMapComponent* Capture = Cast<USceneCaptureCubeMapComponent>(SceneCapture))
+	{
+		if (CubeMaterialInst)
+		{
+			CubeMaterialInst->SetTextureParameterValue(FName(TEXT("TexCube")), Capture->TextureTarget);
+		}
+	}
+}
+
 void ASceneCaptureActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	SyncComponents();
@@ -1766,160 +2839,23 @@ void ASceneCaptureActor::PostLoad()
 	SyncComponents();
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ASceneCaptureActor::CheckForErrors()
 {
 	Super::CheckForErrors();
 	if( SceneCapture == NULL )
 	{
+#if UE3_RETAIL_TD
+		GWarn->MapCheck_Add(MCTYPE_WARNING, this, *FString::Printf(
+			TEXT("%s : SceneCaptureActor has NULL SceneCapture property - please delete!"), *GetName()),
+			TEXT("SceneCaptureNull"));
+#else
 		GWarn->MapCheck_Add( MCTYPE_WARNING, this, *FString::Printf( LocalizeSecure( LocalizeUnrealEd( "MapCheck_Message_SceneCaptureNull" ), *GetName() ) ), TEXT( "SceneCaptureNull" ) );
+#endif
 	}
 }
 #endif
 
-/*-----------------------------------------------------------------------------
-ASceneCapture2DActor
------------------------------------------------------------------------------*/
-
-/**
- * Sync updated properties
- */
-void ASceneCapture2DActor::SyncComponents()
-{
-	USceneCapture2DComponent* SceneCapture2D = Cast<USceneCapture2DComponent>(SceneCapture);
-
-	// update the draw frustum component to match the scene capture settings
-	if( DrawFrustum &&
-		SceneCapture2D )
-	{
-		//@r2t todo - texture on near plane doesn't display ATM
-		// set texture to display on near plane
-        DrawFrustum->Texture = SceneCapture2D->TextureTarget;
-		// FOV
-		DrawFrustum->FrustumAngle = SceneCapture2D->FieldOfView;
-        // near/far plane
-		const FLOAT MIN_NEAR_DIST = 50.f;
-		const FLOAT MIN_FAR_DIST = 200.f;
-		DrawFrustum->FrustumStartDist = Max( SceneCapture2D->NearPlane, MIN_NEAR_DIST );
-		DrawFrustum->FrustumEndDist = Max( SceneCapture2D->FarPlane, MIN_FAR_DIST );
-		// update aspect ratio
-		if( SceneCapture2D->TextureTarget )
-		{
-			FLOAT fAspect = (FLOAT)SceneCapture2D->TextureTarget->SizeX / (FLOAT)SceneCapture2D->TextureTarget->SizeY;
-			DrawFrustum->FrustumAspectRatio = fAspect;
-		}
-	}
-}
-
-/*-----------------------------------------------------------------------------
-ASceneCaptureCubeMapActor
------------------------------------------------------------------------------*/
-
-/**
-* Init the helper components 
-*/
-void ASceneCaptureCubeMapActor::Init()
-{
-	if( GEngine->SceneCaptureCubeActorMaterial && !CubeMaterialInst )
-	{
-		// create new instance
-		// note that it has to be RF_Transient or the map won't save
-		CubeMaterialInst = ConstructObject<UMaterialInstanceConstant>( 
-			UMaterialInstanceConstant::StaticClass(),
-			INVALID_OBJECT, 
-			NAME_None, 
-			RF_Transient, 
-			NULL );
-
-		// init with the parent material
-		CubeMaterialInst->SetParent( GEngine->SceneCaptureCubeActorMaterial );
-	}
-
-	if( StaticMesh && CubeMaterialInst )
-	{
-		// assign the material instance to the static mesh plane
-		if( StaticMesh->Materials.Num() == 0 )
-		{
-			// add a slot if needed
-			StaticMesh->Materials.Add();
-		}
-		// only one material entry
-		StaticMesh->Materials(0) = CubeMaterialInst;
-	}
-}
-
-/**
-* Called when the actor is loaded
-*/
-void ASceneCaptureCubeMapActor::PostLoad()
-{
-	Super::PostLoad();
-
-	// initialize components
-	Init();	
-
-	// update
-	SyncComponents();
-}
-
-/**
-* Called when the actor is spawned
-*/
-void ASceneCaptureCubeMapActor::Spawned()
-{
-	Super::Spawned();
-
-	// initialize components
-	Init();	
-
-	// update
-	SyncComponents();
-}
-
-/**
-* Called when the actor is destroyed
-*/
-void ASceneCaptureCubeMapActor::FinishDestroy()
-{
-	// clear the references to the cube material instance
-	if( StaticMesh )
-	{
-		for( INT i=0; i < StaticMesh->Materials.Num(); i++ )
-		{
-			if( StaticMesh->Materials(i) == CubeMaterialInst ) {
-				StaticMesh->Materials(i) = NULL;
-			}
-		}
-	}
-	CubeMaterialInst = NULL;
-
-	Super::FinishDestroy();
-}
-
-/**
-* Sync updated properties
-*/
-void ASceneCaptureCubeMapActor::SyncComponents()
-{
-	USceneCaptureCubeMapComponent* SceneCaptureCube = Cast<USceneCaptureCubeMapComponent>(SceneCapture);
-
-	if( !SceneCaptureCube )
-		return;
-
-	if( CubeMaterialInst )
-	{
-		// update the material instance texture parameter
-		CubeMaterialInst->SetTextureParameterValue( FName(TEXT("TexCube")), SceneCaptureCube->TextureTarget );        
-	}
-}
-
-/*-----------------------------------------------------------------------------
-ASceneCaptureReflectActor
------------------------------------------------------------------------------*/
-
-/**
- * Init the helper components 
- */
 void ASceneCaptureReflectActor::Init()
 {
 	if( GEngine->SceneCaptureReflectActorMaterial && !ReflectMaterialInst )
@@ -1928,7 +2864,11 @@ void ASceneCaptureReflectActor::Init()
 		// note that it has to be RF_Transient or the map won't save
 		ReflectMaterialInst = ConstructObject<UMaterialInstanceConstant>( 
 			UMaterialInstanceConstant::StaticClass(),
-			INVALID_OBJECT, 
+#if UE3_RETAIL_TD
+			GetTransientPackage(),
+#else
+			INVALID_OBJECT,
+#endif
 			NAME_None, 
 			RF_Transient, 
 			NULL );
@@ -2036,344 +2976,42 @@ void ASceneCapturePortalActor::SyncComponents()
 	}
 }
 
-
-/*-----------------------------------------------------------------------------
-APortalTeleporter
------------------------------------------------------------------------------*/
-
-void APortalTeleporter::Spawned()
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
 {
-	// create a render to texture target for the portal
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	if (PortalComponent != NULL)
-	{
-		PortalComponent->TextureTarget = CreatePortalTexture();
-	}
-	Super::Spawned();
+UClass* StaticClassSceneCaptureReflectComponent() { return USceneCaptureReflectComponent::StaticClass(); }
+UClass* StaticClassSceneCaptureActor() { return ASceneCaptureActor::StaticClass(); }
+UClass* StaticClassSceneCapture2DActor() { return ASceneCapture2DActor::StaticClass(); }
+UClass* StaticClassSceneCaptureCubeMapActor() { return ASceneCaptureCubeMapActor::StaticClass(); }
+UClass* StaticClassSceneCaptureCubeMapComponent() { return USceneCaptureCubeMapComponent::StaticClass(); }
+UClass* StaticClassSceneCaptureReflectActor() { return ASceneCaptureReflectActor::StaticClass(); }
+UClass* StaticClassSceneCapturePortalActor() { return ASceneCapturePortalActor::StaticClass(); }
 }
+#endif
 
-void APortalTeleporter::PostLoad()
+void ASceneCapture2DActor::SyncComponents()
 {
-	// create a render to texture target for the portal
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	if (PortalComponent != NULL)
-	{
-		PortalComponent->TextureTarget = CreatePortalTexture();
-		// also make sure destination is correct
-		PortalComponent->ViewDestination = SisterPortal;
-	}
-	Super::PostLoad();
-}
+	USceneCapture2DComponent* SceneCapture2D = Cast<USceneCapture2DComponent>(SceneCapture);
 
-void APortalTeleporter::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	UProperty* PropertyThatChanged = PropertyChangedEvent.Property;
-	if (PropertyThatChanged != NULL)
+	// update the draw frustum component to match the scene capture settings
+	if( DrawFrustum &&
+		SceneCapture2D )
 	{
-		if (PropertyThatChanged->GetFName() == FName(TEXT("TextureResolutionX")) || PropertyThatChanged->GetFName() == FName(TEXT("TextureResolutionY")))
+		//@r2t todo - texture on near plane doesn't display ATM
+		// set texture to display on near plane
+        DrawFrustum->Texture = SceneCapture2D->TextureTarget;
+		// FOV
+		DrawFrustum->FrustumAngle = SceneCapture2D->FieldOfView;
+        // near/far plane
+		const FLOAT MIN_NEAR_DIST = 50.f;
+		const FLOAT MIN_FAR_DIST = 200.f;
+		DrawFrustum->FrustumStartDist = Max( SceneCapture2D->NearPlane, MIN_NEAR_DIST );
+		DrawFrustum->FrustumEndDist = Max( SceneCapture2D->FarPlane, MIN_FAR_DIST );
+		// update aspect ratio
+		if( SceneCapture2D->TextureTarget )
 		{
-			// enforce valid positive power of 2 values for resolution
-			if (TextureResolutionX <= 2)
-			{
-				TextureResolutionX = 2;
-			}
-			else
-			{
-				TextureResolutionX = appRoundUpToPowerOfTwo(TextureResolutionX);
-			}
-			if (TextureResolutionY <= 2)
-			{
-				TextureResolutionY = 2;
-			}
-			else
-			{
-				TextureResolutionY = appRoundUpToPowerOfTwo(TextureResolutionY);
-			}
-			if (PortalComponent != NULL)
-			{
-				if (PortalComponent->TextureTarget == NULL)
-				{
-					PortalComponent->TextureTarget = CreatePortalTexture();
-				}
-				else
-				{
-					// update the size of the texture
-					PortalComponent->TextureTarget->Init(
-						TextureResolutionX,TextureResolutionY,(EPixelFormat)PortalComponent->TextureTarget->Format);
-				}
-			}
+			FLOAT fAspect = (FLOAT)SceneCapture2D->TextureTarget->SizeX / (FLOAT)SceneCapture2D->TextureTarget->SizeY;
+			DrawFrustum->FrustumAspectRatio = fAspect;
 		}
-	}
-
-	// propagate bMovable
-	if (bMovablePortal != bMovable)
-	{
-		bMovable = bMovablePortal;
-		// bMovable affects static shadows, so lightning must be rebuilt if this flag is changed
-		GWorld->GetWorldInfo()->SetMapNeedsLightingFullyRebuilt( TRUE );
-	}
-
-	if (PortalComponent != NULL)
-	{
-		if(PropertyThatChanged)
-		{
-			// try to update the sister portal if the view destination was set
-			if (PropertyThatChanged->GetFName() == FName(TEXT("ViewDestination")))
-			{
-				SisterPortal = Cast<APortalTeleporter>(PortalComponent->ViewDestination);
-			}
-			// make sure the component has the proper view destination
-			if (PropertyThatChanged->GetFName() == FName(TEXT("SisterPortal")))
-			{
-				PortalComponent->ViewDestination = SisterPortal;
-			}
-		}
-	}
-
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-UTextureRenderTarget2D* APortalTeleporter::CreatePortalTexture()
-{
-	if (TextureResolutionX <= 2 || TextureResolutionY <= 2)
-	{
-		debugf(NAME_Warning, TEXT("%s cannot create portal texture because invalid resolution specified"), *GetName());
-		return NULL;
-	}
-	else
-	{
-		// make sure resolution is a power of 2
-		TextureResolutionX = appRoundUpToPowerOfTwo(TextureResolutionX);
-		TextureResolutionY = appRoundUpToPowerOfTwo(TextureResolutionY);
-		// create and initialize the texture
-		UTextureRenderTarget2D* PortalTexture = CastChecked<UTextureRenderTarget2D>(StaticConstructObject(UTextureRenderTarget2D::StaticClass(), GetOuter(), NAME_None, RF_Transient));
-		PortalTexture->Init(TextureResolutionX, TextureResolutionY, PF_A8R8G8B8);
-		return PortalTexture;
-	}
-}
-
-UBOOL APortalTeleporter::TransformActor(AActor* A)
-{
-	// if there's no destination or we're not allowed to teleport the actor, abort
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	if (SisterPortal == NULL || PortalComponent == NULL || !CanTeleport(A))
-	{
-		return FALSE;
-	}
-
-	FMatrix WorldToLocalM = WorldToLocal();
-	FMatrix SisterLocalToWorld = SisterPortal->LocalToWorld();
-
-	FVector LocalLocation = WorldToLocalM.TransformFVector(A->Location);
-	LocalLocation.X *= -1.f;
-	LocalLocation = SisterLocalToWorld.TransformFVector(LocalLocation);
-
-	if (!GWorld->FarMoveActor(A, LocalLocation, 0, 0, 0))
-	{
-		return FALSE;
-	}
-
-	FRotationMatrix SourceAxes(Rotation);
-	FVector SourceXAxis = SourceAxes.GetAxis(0);
-	FVector SourceYAxis = SourceAxes.GetAxis(1);
-	FVector SourceZAxis = SourceAxes.GetAxis(2);
-
-	FRotationMatrix DestAxes(SisterPortal->Rotation);
-	FVector DestXAxis = DestAxes.GetAxis(0);
-	FVector DestYAxis = DestAxes.GetAxis(1);
-	FVector DestZAxis = DestAxes.GetAxis(2);
-
-	// transform velocity
-	FVector LocalVelocity = A->Velocity;
-	FVector LocalVector;
-	LocalVector.X = SourceXAxis | LocalVelocity;
-	LocalVector.Y = SourceYAxis | LocalVelocity;
-	LocalVector.Z = SourceZAxis | LocalVelocity;
-	A->Velocity = LocalVector.X * DestXAxis + LocalVector.Y * DestYAxis + LocalVector.Z * DestZAxis;
-
-	// transform acceleration
-	FVector LocalAcceleration = A->Acceleration;
-	LocalVector.X = SourceXAxis | LocalAcceleration;
-	LocalVector.Y = SourceYAxis | LocalAcceleration;
-	LocalVector.Z = SourceZAxis | LocalAcceleration;
-	A->Acceleration = LocalVector.X * DestXAxis + LocalVector.Y * DestYAxis + LocalVector.Z * DestZAxis;
-
-	// transform rotation
-	INT SavedRoll = A->Rotation.Roll;
-	FVector RotDir = A->Rotation.Vector();
-	LocalVector.X = SourceXAxis | RotDir;
-	LocalVector.Y = SourceYAxis | RotDir;
-	LocalVector.Z = SourceZAxis | RotDir;
-	RotDir = LocalVector.X * DestXAxis + LocalVector.Y * DestYAxis + LocalVector.Z * DestZAxis;
-	FRotator NewRotation = RotDir.Rotation();
-	NewRotation.Roll = SavedRoll;
-	FCheckResult Hit(1.f);
-	GWorld->MoveActor(A, FVector(0,0,0), NewRotation, 0, Hit);
-
-	APawn* P = A->GetAPawn();
-	if (P != NULL && P->Controller != NULL)
-	{
-		// transform Controller rotation
-		SavedRoll = P->Controller->Rotation.Roll;
-		RotDir = P->Controller->Rotation.Vector();
-		LocalVector.X = SourceXAxis | RotDir;
-		LocalVector.Y = SourceYAxis | RotDir;
-		LocalVector.Z = SourceZAxis | RotDir;
-		RotDir = LocalVector.X * DestXAxis + LocalVector.Y * DestYAxis + LocalVector.Z * DestZAxis;
-		NewRotation = RotDir.Rotation();
-		NewRotation.Roll = SavedRoll;
-		GWorld->MoveActor(P->Controller, FVector(0,0,0), NewRotation, 0, Hit);
-
-		P->Anchor = MyMarker;
-		P->Controller->MoveTimer = -1.0f;
-	}
-
-	return TRUE;
-}
-
-FVector APortalTeleporter::TransformVectorDir(FVector V)
-{
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	if (!SisterPortal || PortalComponent == NULL)
-		return V;
-
-	FRotationMatrix SourceAxes(Rotation);
-	FVector SourceXAxis = SourceAxes.GetAxis(0);
-	FVector SourceYAxis = SourceAxes.GetAxis(1);
-	FVector SourceZAxis = SourceAxes.GetAxis(2);
-
-	FRotationMatrix DestAxes(SisterPortal->Rotation);
-	FVector DestXAxis = DestAxes.GetAxis(0);
-	FVector DestYAxis = DestAxes.GetAxis(1);
-	FVector DestZAxis = DestAxes.GetAxis(2);
-	FVector LocalVector;
-
-	// transform velocity
-	LocalVector.X = SourceXAxis | V;
-	LocalVector.Y = SourceYAxis | V;
-	LocalVector.Z = SourceZAxis | V;
-	return LocalVector.X * DestXAxis + LocalVector.Y * DestYAxis + LocalVector.Z * DestZAxis;
-}
-
-FVector APortalTeleporter::TransformHitLocation(FVector HitLocation)
-{
-	USceneCapturePortalComponent* PortalComponent = Cast<USceneCapturePortalComponent>(SceneCapture);
-	if (!SisterPortal || PortalComponent == NULL)
-		return HitLocation;
-
-	FMatrix WorldToLocalM = WorldToLocal();
-	FMatrix SisterLocalToWorld = SisterPortal->LocalToWorld();
-
-	FVector LocalLocation = WorldToLocalM.TransformFVector(HitLocation);
-	LocalLocation.X *= -1.f;
-	return SisterLocalToWorld.TransformFVector(LocalLocation);
-}
-
-void APortalTeleporter::TickSpecial(FLOAT DeltaTime)
-{
-	Super::TickSpecial(DeltaTime);
-
-	if (SisterPortal != NULL)
-	{
-		// update ourselves in Controllers' VisiblePortals array
-		FVisiblePortalInfo PortalInfo(this, SisterPortal);
-		for (AController* C = WorldInfo->ControllerList; C != NULL; C = C->NextController)
-		{
-			if (C->SightCounter < 0.0f)
-			{
-				FCheckResult Hit(1.0f);
-				if (GWorld->SingleLineCheck(Hit, this, Location, C->GetViewTarget()->Location, TRACE_World | TRACE_StopAtAnyHit | TRACE_ComplexCollision))
-				{
-					// we are visible to C
-					C->VisiblePortals.AddUniqueItem(PortalInfo);
-				}
-				else
-				{
-					C->VisiblePortals.RemoveItem(PortalInfo);
-				}
-			}
-		}
-	}
-}
-
-UBOOL APortalTeleporter::CanTeleport(AActor* A)
-{
-	if (A == NULL)
-	{
-		return FALSE;
-	}
-	else if (bAlwaysTeleportNonPawns && A->GetAPawn() == NULL)
-	{
-		return TRUE;
-	}
-	else
-	{
-		return (A->bCanTeleport && (bCanTeleportVehicles || Cast<AVehicle>(A) == NULL));
-	}
-}
-
-/*-----------------------------------------------------------------------------
-FSceneCaptureProxy
------------------------------------------------------------------------------*/
-
-/**
-* Constructor
-*
-* @param InViewport - parent viewport to use for rendering
-* @param InParentViewFamily - view family of parent needed for rendering a scene capture
-*/
-FSceneCaptureProxy::FSceneCaptureProxy(FViewport* InViewport, const FSceneViewFamily* InParentViewFamily)
-: Viewport(InViewport)
-, ParentViewFamily(InParentViewFamily)
-{	
-}
-
-/**
-* Render the scene capture probe without relying on regular viewport rendering of the scene
-* Note that this call will Begin/End frame without swapping
-*
-* @param CaptureProbe - the probe to render, will be deleted after rendering is completed on the render thread
-* @param bFlushRendering - TRUE if render commands should be flushed and block for it to finish
-*/
-void FSceneCaptureProxy::Render(FSceneCaptureProbe* CaptureProbe,UBOOL bFlushRendering)
-{
-	// create a temp parent scene renderer which will get deleted after we render the scene
-	FSceneRenderer* SceneRenderer = new FSceneRenderer(ParentViewFamily,NULL,FCanvas::CalcBaseTransform2D(Viewport->GetSizeX(),Viewport->GetSizeY()),TRUE);
-	
-	// parameters to use on ther render thread
-	struct FCaptureParams
-	{
-		FSceneCaptureProbe* CaptureProbe;
-		FViewport* Viewport;
-		FSceneRenderer*	SceneRenderer;	
-	};
-	
-	FCaptureParams CaptureParams =
-	{
-		CaptureProbe,
-		Viewport,
-		SceneRenderer,
-	};
-
-	// queue scene capture on render thread
-	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
-		SceneCaptureProxyRenderCommand,
-		FCaptureParams,Params,CaptureParams,
-	{
-		// render the scene capture probe 
-		Params.Viewport->BeginRenderFrame();
-		FMemMark MemStackMark(GRenderingThreadMemStack);
-		Params.CaptureProbe->CaptureScene(Params.SceneRenderer);
-		Params.Viewport->EndRenderFrame(FALSE,FALSE);
-
-		// delete the probe and the scene renderer on the render thread when finished
-		delete Params.CaptureProbe;
-		delete Params.SceneRenderer;			
-	});
-	// force flush if needed
-	if( bFlushRendering )
-	{
-		FlushRenderingCommands();
 	}
 }

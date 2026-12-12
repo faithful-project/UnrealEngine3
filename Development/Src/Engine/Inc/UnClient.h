@@ -186,6 +186,10 @@ public:
 	 **/
 	virtual UBOOL IsControllerTiltActive( INT ControllerID ) const { return FALSE; }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void SetControllerTiltDesiredIfAvailable(INT ControllerID, UBOOL bActive) {}
+#endif
+
 	/**
 	 * sets whether or not the Tilt functionality is turned on
 	 **/
@@ -690,6 +694,10 @@ public:
 
 	/** The gamma value of the display device. */
 	FLOAT		DisplayGamma;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FLOAT		Contrast;
+#endif
 
 	/** The time (in seconds) before the initial IE_Repeat event is generated for a button that is held down */
 	FLOAT		InitialButtonRepeatDelay;

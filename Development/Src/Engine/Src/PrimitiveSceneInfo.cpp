@@ -75,6 +75,14 @@ private:
 	TRefCountPtr<HHitProxy> CurrentHitProxy;
 };
 
+static void GatherStaticMeshes(FPrimitiveSceneInfo& Primitive)
+{
+	FBatchingSPDI BatchingSPDI(&Primitive);
+	BatchingSPDI.SetHitProxy(Primitive.DefaultDynamicHitProxy);
+	Primitive.Proxy->DrawStaticElements(&BatchingSPDI);
+	Primitive.StaticMeshes.Shrink();
+}
+
 void FPrimitiveSceneInfoCompact::Init(FPrimitiveSceneInfo* InPrimitiveSceneInfo)
 {
 	PrimitiveSceneInfo = InPrimitiveSceneInfo;
@@ -82,7 +90,9 @@ void FPrimitiveSceneInfoCompact::Init(FPrimitiveSceneInfo* InPrimitiveSceneInfo)
 	Component = PrimitiveSceneInfo->Component;
 	LightEnvironment = PrimitiveSceneInfo->LightEnvironment;
 	Bounds = PrimitiveSceneInfo->Bounds;
+#if !UE3_RETAIL_TD
 	MinDrawDistanceSquared = Square(PrimitiveSceneInfo->MinDrawDistance);
+#endif
 	MaxDrawDistanceSquared = Square(PrimitiveSceneInfo->MaxDrawDistance);
 	LightingChannels = PrimitiveSceneInfo->LightingChannels;
 #if USE_MASSIVE_LOD
@@ -92,16 +102,24 @@ void FPrimitiveSceneInfoCompact::Init(FPrimitiveSceneInfo* InPrimitiveSceneInfo)
 	STAT(bHasBeenAdded = FALSE);
 #endif
 
+#if !UE3_RETAIL_TD
 	VisibilityId = PrimitiveSceneInfo->VisibilityId;
+#endif
 
 	bAllowApproximateOcclusion = PrimitiveSceneInfo->bAllowApproximateOcclusion;
+#if !UE3_RETAIL_TD
 	bFirstFrameOcclusion = PrimitiveSceneInfo->bFirstFrameOcclusion;
+#endif
 	bAcceptsLights = PrimitiveSceneInfo->bAcceptsLights;
 	bHasViewDependentDPG = Proxy->HasViewDependentDPG();
 	bStaticShadowing = PrimitiveSceneInfo->bStaticShadowing;
 	bCastDynamicShadow = PrimitiveSceneInfo->bCastDynamicShadow;
+#if !UE3_RETAIL_TD
 	bLightEnvironmentForceNonCompositeDynamicLights = PrimitiveSceneInfo->bLightEnvironmentForceNonCompositeDynamicLights;
+#endif
+#if !UE3_RETAIL_TD
 	bIgnoreNearPlaneIntersection = PrimitiveSceneInfo->bIgnoreNearPlaneIntersection;
+#endif
 	
 	StaticDepthPriorityGroup = bHasViewDependentDPG ? 0 : Proxy->GetStaticDepthPriorityGroup();
 
@@ -189,36 +207,65 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 	Component(InComponent),
 	Owner(InComponent->GetOwner()),
 	Id(INDEX_NONE),
+#if UE3_RETAIL_TD
+	TranslucencySortPriority(InComponent->TranslucencySortPriority),
+#else
 	TranslucencySortPriority(Clamp(InComponent->TranslucencySortPriority, SHRT_MIN, SHRT_MAX)),
+#endif
 	NumAffectingDominantLights(0),
+#if !UE3_RETAIL_TD
 	VisibilityId(InComponent->VisibilityId),
+#endif
 	StaticMeshId(INDEX_NONE),
 	bStaticShadowing(InComponent->HasStaticShadowing()),
-	// Disable dynamic shadow casting if the primitive only casts indirect shadows, since dynamic shadows are always shadowing direct lighting
+#if UE3_RETAIL_TD
+	bCastDynamicShadow(InComponent->bCastDynamicShadow && InComponent->CastShadow),
+#else
 	bCastDynamicShadow(InComponent->bCastDynamicShadow && InComponent->CastShadow && !InComponent->GetShadowIndirectOnly()),
 	bSelfShadowOnly(InComponent->bSelfShadowOnly),
 	bNoModSelfShadow(InComponent->bNoModSelfShadow),
 	bAcceptsDynamicDominantLightShadows(InComponent->bAcceptsDynamicDominantLightShadows),
+#endif
+#if UE3_RETAIL_TD
+	bCastStaticShadow(InComponent->CastShadow),
+#else
 	bCastStaticShadow(InComponent->CastShadow && InComponent->bCastStaticShadow),
+#endif
 	bCastHiddenShadow(InComponent->bCastHiddenShadow),
+#if !UE3_RETAIL_TD
 	bCastShadowAsTwoSided(InComponent->bCastShadowAsTwoSided),
+#endif
+#if !UE3_RETAIL_TD
 	bAllowPreShadow((InComponent->LightEnvironment && InComponent->LightEnvironment->IsEnabled()) ?
 		InComponent->LightEnvironment->AllowPreShadow() :
 		TRUE),
+#endif
 	bAcceptsLights(InComponent->bAcceptsLights),
 	bAcceptsDynamicLights(InComponent->bAcceptsDynamicLights),
+#if UE3_RETAIL_TD
+	bOnlyAcceptStaticLightingFromSameLevel((InComponent->GetOutermost()->PackageFlags & PKG_OnlyAffectSameLevelStaticLighting) != 0),
+#endif
+#if !UE3_RETAIL_TD
 	bUseOnePassLightingOnTranslucency(InComponent->bUseOnePassLightingOnTranslucency && !InComponent->HasStaticShadowing()),
+#endif
 	bUseAsOccluder(InComponent->bUseAsOccluder),
 	bAllowApproximateOcclusion(InComponent->bAllowApproximateOcclusion),
+#if !UE3_RETAIL_TD
 	bFirstFrameOcclusion(InComponent->bFirstFrameOcclusion),
 	bIgnoreNearPlaneIntersection(InComponent->bIgnoreNearPlaneIntersection),
 	bSelectable(InComponent->bSelectable),
+#endif
 	bMovable(InProxy->IsMovable()),
 	bNeedsStaticMeshUpdate(FALSE),
 	bRenderSHLightInBasePass(FALSE),
+#if !UE3_RETAIL_TD
 	bLightEnvironmentForceNonCompositeDynamicLights(InComponent->LightEnvironment ? InComponent->LightEnvironment->bForceNonCompositeDynamicLights : TRUE),
+#endif
 	bHasCustomOcclusionBounds(InProxy->HasCustomOcclusionBounds()),
+#if !UE3_RETAIL_TD
 	bAllowShadowFade(InComponent->bAllowShadowFade),
+#endif
+#if !UE3_RETAIL_TD
 	bAllowDominantLightInfluence(
 		!InComponent->LightEnvironment 
 		|| !InComponent->LightEnvironment->IsEnabled() 
@@ -229,16 +276,21 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 	bTranslucencyShadowed((InComponent->LightEnvironment && InComponent->LightEnvironment->IsEnabled()) ?
 		InComponent->LightEnvironment->IsTranslucencyShadowed() :
 		FALSE),
+#endif
 	bHasVelocity(FALSE),
 	bVelocityIsSupressed(FALSE),
 	bDrawsAtAllDistances(FALSE),
 	bStaticMeshCastShadow(FALSE),
 	bStaticMeshUseAsOccluder(FALSE),
+#if !UE3_RETAIL_TD
 	bHasPerInstanceHitProxies(InComponent->bUsePerInstanceHitProxies),
 	PreviewEnvironmentShadowing(InComponent->PreviewEnvironmentShadowing),
+#endif
 	Bounds(InComponent->Bounds),
 	MaxDrawDistance(InComponent->CachedMaxDrawDistance),
+#if !UE3_RETAIL_TD
 	MinDrawDistance(InComponent->MinDrawDistance),
+#endif
 	MotionBlurInstanceScale(InComponent->MotionBlurInstanceScale),
 	DefaultDynamicHitProxy(NULL),
 	LightingChannels(InComponent->LightingChannels),
@@ -247,24 +299,33 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 			InComponent->LightEnvironment :
 			NULL
 		),
+#if !UE3_RETAIL_TD
 	AffectingDominantLight(
 		(InComponent->LightEnvironment && InComponent->LightEnvironment->IsEnabled()) ?
 			InComponent->LightEnvironment->GetAffectingDominantLight() :
 			NULL
 		),
+#endif
+#if !UE3_RETAIL_TD
 	OverrideLightComponent(InComponent->OverrideLightComponent),
+#endif
 	LevelName(InComponent->GetOutermost()->GetFName()),
 	LightList(NULL),
+#if UE3_RETAIL_TD
+	ModulatedShadows(NULL),
+#endif
 	UpperSkyLightColor(FLinearColor::Black),
 	LowerSkyLightColor(FLinearColor::Black),
 	DynamicLightSceneInfo(NULL),
 	SHLightSceneInfo(NULL),
+#if !UE3_RETAIL_TD
 	DominantShadowFactor(
 		(InComponent->LightEnvironment && InComponent->LightEnvironment->IsEnabled()) ?
 			InComponent->LightEnvironment->GetDominantShadowFactor() :
 			1.0f
 		),
 	BrightestDominantLightSceneInfo(NULL),
+#endif
 	ShadowParent(InComponent->ShadowParent),
 	FogVolumeSceneInfo(NULL),
 	LastRenderTime(-FLT_MAX),
@@ -281,6 +342,7 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 	{
 		bVelocityIsSupressed = TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else
 	{
 		const USkeletalMeshComponent* SkeletalMeshComponent = ConstCast<USkeletalMeshComponent>(InComponent);
@@ -293,11 +355,15 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 			}
 		}
 	}
+#endif
 
-	// Replace 0 MaxDrawDistance with FLT_MAX so we don't have to add any special case handling later.
 	if( MaxDrawDistance == 0 )
 	{
+#if UE3_RETAIL_TD
+		MaxDrawDistance = WORLD_MAX;
+#else
 		MaxDrawDistance = FLT_MAX;
+#endif
 	}
 
 #if USE_MASSIVE_LOD
@@ -328,6 +394,10 @@ FPrimitiveSceneInfo::FPrimitiveSceneInfo(UPrimitiveComponent* InComponent,FPrimi
 #endif
 	}
 
+#if UE3_RETAIL_TD
+	GatherStaticMeshes(*this);
+#endif
+
 	// If there is only one static mesh then this primitive has no LODs. We can cache some information to speed up visibility calculations later.
 	if ( StaticMeshes.Num() == 1 )
 	{
@@ -351,11 +421,9 @@ void FPrimitiveSceneInfo::AddToScene()
 {
 	check(IsInRenderingThread());
 
-	// Cache the primitive's static mesh elements.
-	FBatchingSPDI BatchingSPDI(this);
-	BatchingSPDI.SetHitProxy(DefaultDynamicHitProxy);
-	Proxy->DrawStaticElements(&BatchingSPDI);
-	StaticMeshes.Shrink();
+#if !UE3_RETAIL_TD
+	GatherStaticMeshes(*this);
+#endif
 
 	for(INT MeshIndex = 0;MeshIndex < StaticMeshes.Num();MeshIndex++)
 	{
@@ -434,6 +502,26 @@ void FPrimitiveSceneInfo::AddToScene()
 
 	if(bAcceptsLights)
 	{
+#if UE3_RETAIL_TD
+		if (LightEnvironment)
+		{
+			FLightEnvironmentSceneInfo& EnvironmentSceneInfo = Scene->GetLightEnvironmentSceneInfo(LightEnvironment);
+			for (INT Index = 0; Index < EnvironmentSceneInfo.Lights.Num(); ++Index)
+			{
+				FLightSceneInfo* Light = EnvironmentSceneInfo.Lights(Index);
+				Light->CreateLightPrimitiveInteraction(FLightSceneInfoCompact(Light), *CompactPrimitiveSceneInfo);
+			}
+		}
+
+		for (TSparseArray<FLightSceneInfoCompact>::TConstIterator It(Scene->Lights); It; ++It)
+		{
+			const FLightSceneInfoCompact& Light = *It;
+			if (!LightEnvironment || (!Light.LightEnvironment && !Light.bStaticShadowing && !GSystemSettings.bUseCompositeDynamicLights))
+			{
+				Light.LightSceneInfo->CreateLightPrimitiveInteraction(Light, *CompactPrimitiveSceneInfo);
+			}
+		}
+#else
 		if(LightEnvironment)
 		{
 			// For primitives in a light environment, attach it to lights which are in the same light environment.
@@ -464,7 +552,7 @@ void FPrimitiveSceneInfo::AddToScene()
 				}
 			}
 		}
-	
+#endif
 	}
 
 	INC_MEMORY_STAT_BY(STAT_PrimitiveInfoMemory, sizeof(*this) + StaticMeshes.GetAllocatedSize() + Proxy->GetMemoryFootprint());
@@ -479,7 +567,13 @@ void FPrimitiveSceneInfo::RemoveFromScene()
 	{
 		FLightPrimitiveInteraction::Destroy(LightList);
 	}
-	
+#if UE3_RETAIL_TD
+	while (ModulatedShadows)
+	{
+		delete ModulatedShadows;
+	}
+#endif
+
 #if USE_MASSIVE_LOD
 	// find the path to ourself
 	FPathToCompact* PathToSelf = PrimitiveToCompactMap.Find(Component);
@@ -558,6 +652,7 @@ void FPrimitiveSceneInfo::ConditionalUpdateStaticMeshes()
 			StaticMeshes(MeshIndex).AddToDrawLists(Scene);
 		}
 
+#if !UE3_RETAIL_TD
 		// Also re-add the primitive's decal static mesh elements to draw lists
 		for(INT DecalIdx = 0; DecalIdx < Proxy->Decals[FPrimitiveSceneProxy::STATIC_DECALS].Num(); DecalIdx++)
 		{
@@ -568,6 +663,7 @@ void FPrimitiveSceneInfo::ConditionalUpdateStaticMeshes()
 				Decal->DecalStaticMesh->AddToDrawLists(Scene);
 			}
 		}
+#endif
 	}
 }
 
@@ -619,7 +715,9 @@ UINT FPrimitiveSceneInfo::GetMemoryFootprint()
 	return( sizeof( *this ) + HitProxies.GetAllocatedSize() + StaticMeshes.GetAllocatedSize() );
 }
 
+#if !UE3_RETAIL_TD
 FLinearColor FPrimitiveSceneInfo::GetPreviewSkyLightColor() const
 {
 	return Scene->PreviewSkyLightColor * Min(2.0f * Square(PreviewEnvironmentShadowing / 255.0f), 1.0f);
 }
+#endif

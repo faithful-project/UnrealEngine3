@@ -7,120 +7,74 @@ Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 #include "EngineFogVolumeClasses.h"
 
 
-/*-----------------------------------------------------------------------------
-FFogVolumeShaderParameters
------------------------------------------------------------------------------*/
-
-/** Binds the parameters */
-void FFogVolumeShaderParameters::Bind(const FShaderParameterMap& ParameterMap)
-{
-	FirstDensityFunctionParameter.Bind(ParameterMap,TEXT("FirstDensityFunctionParameters"),TRUE);
-	SecondDensityFunctionParameter.Bind(ParameterMap,TEXT("SecondDensityFunctionParameters"),TRUE);
-	StartDistanceParameter.Bind(ParameterMap,TEXT("StartDistance"),TRUE);
-	FogVolumeBoxMinParameter.Bind(ParameterMap,TEXT("FogVolumeBoxMin"),TRUE);
-	FogVolumeBoxMaxParameter.Bind(ParameterMap,TEXT("FogVolumeBoxMax"),TRUE);
-	ApproxFogColorParameter.Bind(ParameterMap,TEXT("ApproxFogColor"),TRUE);
-}
-
-/** Sets the parameters on the input VertexShader, using fog volume data from the input DensitySceneInfo. */
-void FFogVolumeShaderParameters::SetVertexShader(
-	const FSceneView& View,
-	const FMaterialRenderProxy* MaterialRenderProxy, 
-	FShader* VertexShader, 
-	const FFogVolumeDensitySceneInfo* FogVolumeSceneInfo
-	) const
-{
-	Set(View, MaterialRenderProxy, VertexShader->GetVertexShader(), FogVolumeSceneInfo);
-}
-
-#if WITH_D3D11_TESSELLATION
-/** Sets the parameters on the input DomainShader, using fog volume data from the input DensitySceneInfo. */
-void FFogVolumeShaderParameters::SetDomainShader(
-	const FSceneView& View,
-	const FMaterialRenderProxy* MaterialRenderProxy, 
-	FShader* DomainShader, 
-	const FFogVolumeDensitySceneInfo* FogVolumeSceneInfo
-	) const
-{
-	Set(View, MaterialRenderProxy, DomainShader->GetDomainShader(), FogVolumeSceneInfo);
-}
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(FFogVolumeDensitySceneInfo) == 0x38);
+static_assert(offsetof(FFogVolumeDensitySceneInfo, Component) == 4);
+static_assert(offsetof(FFogVolumeDensitySceneInfo, ApproxFogColor) == 8);
+static_assert(offsetof(FFogVolumeDensitySceneInfo, VolumeBounds) == 0x18);
+static_assert(offsetof(FFogVolumeDensitySceneInfo, StartDistance) == 0x34);
+static_assert(sizeof(FFogVolumeConstantDensitySceneInfo) == 0x3c);
+static_assert(sizeof(FFogVolumeLinearHalfspaceDensitySceneInfo) == 0x4c);
+static_assert(sizeof(FFogVolumeSphericalDensitySceneInfo) == 0x4c);
+static_assert(sizeof(FFogVolumeConeDensitySceneInfo) == 0x5c);
 #endif
-
-/** Sets the parameters on the input Shader, using fog volume data from the input DensitySceneInfo. */
-template<typename ShaderRHIParamRef>
-void FFogVolumeShaderParameters::Set(
-	const FSceneView& View,
-	const FMaterialRenderProxy* MaterialRenderProxy, 
-	ShaderRHIParamRef Shader, 
-	const FFogVolumeDensitySceneInfo* FogVolumeSceneInfo
-	) const
-{
-	if (FogVolumeSceneInfo)
-	{
-		SetShaderValue( Shader, FirstDensityFunctionParameter, FogVolumeSceneInfo->GetFirstDensityFunctionParameters(View));
-		SetShaderValue( Shader, SecondDensityFunctionParameter, FogVolumeSceneInfo->GetSecondDensityFunctionParameters(View));
-		SetShaderValue( Shader, StartDistanceParameter, FogVolumeSceneInfo->StartDistance);
-		SetShaderValue( Shader, ApproxFogColorParameter, FogVolumeSceneInfo->ApproxFogColor);
-		SetShaderValue( Shader, FogVolumeBoxMinParameter, FogVolumeSceneInfo->VolumeBounds.Min + View.PreViewTranslation);
-		SetShaderValue( Shader, FogVolumeBoxMaxParameter, FogVolumeSceneInfo->VolumeBounds.Max + View.PreViewTranslation);
-	}
-	else
-	{
-		SetShaderValue( Shader, FirstDensityFunctionParameter, FVector4(0.0f, 0.0f, 0.0f, 0.0f));
-		SetShaderValue( Shader, SecondDensityFunctionParameter, FVector4(0.0f, 0.0f, 0.0f, 0.0f));
-		SetShaderValue( Shader, StartDistanceParameter, 0.0f);
-		SetShaderValue( Shader, ApproxFogColorParameter, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f));
-		SetShaderValue( Shader, FogVolumeBoxMinParameter, FVector(0.0f, 0.0f, 0.0f));
-		SetShaderValue( Shader, FogVolumeBoxMaxParameter, FVector(0.0f, 0.0f, 0.0f));
-	}
-}
-
-/** Serializer */
-FArchive& operator<<(FArchive& Ar,FFogVolumeShaderParameters& Parameters)
-{
-	Ar << Parameters.FirstDensityFunctionParameter;
-	Ar << Parameters.SecondDensityFunctionParameter;
-	Ar << Parameters.StartDistanceParameter;
-	Ar << Parameters.FogVolumeBoxMinParameter;
-	Ar << Parameters.FogVolumeBoxMaxParameter;
-	Ar << Parameters.ApproxFogColorParameter;
-	return Ar;
-}
 
 /*-----------------------------------------------------------------------------
 FFogVolumeDensitySceneInfo
 -----------------------------------------------------------------------------*/
-FFogVolumeDensitySceneInfo::FFogVolumeDensitySceneInfo(const UFogVolumeDensityComponent* InComponent, const FBox &InVolumeBounds, UINT InDPGIndex) : 
+FFogVolumeDensitySceneInfo::FFogVolumeDensitySceneInfo(const UFogVolumeDensityComponent* InComponent, const FBox& InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, UINT InDPGIndex
+#endif
+	) : 
 	Component(InComponent),
-	VolumeBounds(InVolumeBounds),
-	DPGIndex(InDPGIndex)
+	VolumeBounds(InVolumeBounds)
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, DPGIndex(InDPGIndex)
+#endif
 {
 	if (InComponent == NULL)
 	{
 		// InComponent can be NULL when the fog volume is being rendered in thumbnails, so set reasonable defaults.
 		StartDistance = 0.0f;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		MaxDistance = 65535.0f;
 		bAffectsTranslucency = TRUE;
 		bOnlyAffectsTranslucency = FALSE;
+#endif
 		ApproxFogColor = FLinearColor::Black;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		OwnerName = NAME_None;
+#endif
 	}
 	else
 	{
 		StartDistance = InComponent->StartDistance;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		MaxDistance = InComponent->MaxDistance;
 		bAffectsTranslucency = InComponent->bAffectsTranslucency;
 		bOnlyAffectsTranslucency = InComponent->bOnlyAffectsTranslucency;
+#endif
 		ApproxFogColor = InComponent->ApproxFogLightColor;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		OwnerName = InComponent->GetOwner() ? InComponent->GetOwner()->GetFName() : NAME_None;
+#endif
 	}
 }
 
 /*-----------------------------------------------------------------------------
 FFogVolumeConstantDensitySceneInfo
 -----------------------------------------------------------------------------*/
-FFogVolumeConstantDensitySceneInfo::FFogVolumeConstantDensitySceneInfo(const UFogVolumeConstantDensityComponent* InComponent, const FBox &InVolumeBounds, UINT InDPGIndex):
-	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds, InDPGIndex),
+FFogVolumeConstantDensitySceneInfo::FFogVolumeConstantDensitySceneInfo(const UFogVolumeConstantDensityComponent* InComponent, const FBox& InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, UINT InDPGIndex
+#endif
+	):
+	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, InDPGIndex
+#endif
+		),
 	Density(InComponent->Density)
 {}
 
@@ -135,11 +89,13 @@ UBOOL FFogVolumeConstantDensitySceneInfo::DrawDynamicMesh(
 	return TFogIntegralDrawingPolicyFactory<FConstantDensityPolicy>::DrawDynamicMesh( View, Mesh, bBackFace, bPreFog, PrimitiveSceneInfo, HitProxyId, this);
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UINT FFogVolumeConstantDensitySceneInfo::GetNumIntegralShaderInstructions(const FMaterial* MaterialResource, const FVertexFactory* InVertexFactory) const
 {
 	const FShader* IntegralPixelShader = MaterialResource->GetShader<TFogIntegralPixelShader<FConstantDensityPolicy> >(InVertexFactory->GetType());
 	return IntegralPixelShader->GetNumInstructions();
 }
+#endif
 
 FVector4 FFogVolumeConstantDensitySceneInfo::GetFirstDensityFunctionParameters(const FSceneView& View) const
 {
@@ -154,10 +110,23 @@ FLOAT FFogVolumeConstantDensitySceneInfo::GetMaxIntegral() const
 /*-----------------------------------------------------------------------------
 FFogVolumeLinearHalfspaceDensitySceneInfo
 -----------------------------------------------------------------------------*/
-FFogVolumeLinearHalfspaceDensitySceneInfo::FFogVolumeLinearHalfspaceDensitySceneInfo(const UFogVolumeLinearHalfspaceDensityComponent* InComponent, const FBox &InVolumeBounds, UINT InDPGIndex):
-	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds, InDPGIndex),
+FFogVolumeLinearHalfspaceDensitySceneInfo::FFogVolumeLinearHalfspaceDensitySceneInfo(const UFogVolumeLinearHalfspaceDensityComponent* InComponent, const FBox& InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, UINT InDPGIndex
+#endif
+	):
+	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, InDPGIndex
+#endif
+		),
 	PlaneDistanceFactor(InComponent->PlaneDistanceFactor),
+#if UE3_RETAIL_NATIVE_LOOKUP
+	HalfspaceNormal(InComponent->HalfspacePlane),
+	HalfspaceDistance(InComponent->HalfspacePlane.W)
+#else
 	HalfspacePlane(InComponent->HalfspacePlane)
+#endif
 {}
 
 UBOOL FFogVolumeLinearHalfspaceDensitySceneInfo::DrawDynamicMesh(
@@ -171,11 +140,13 @@ UBOOL FFogVolumeLinearHalfspaceDensitySceneInfo::DrawDynamicMesh(
 	return TFogIntegralDrawingPolicyFactory<FLinearHalfspaceDensityPolicy>::DrawDynamicMesh( View, Mesh, bBackFace, bPreFog, PrimitiveSceneInfo, HitProxyId, this);
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UINT FFogVolumeLinearHalfspaceDensitySceneInfo::GetNumIntegralShaderInstructions(const FMaterial* MaterialResource, const FVertexFactory* InVertexFactory) const
 {
 	const FShader* IntegralPixelShader = MaterialResource->GetShader<TFogIntegralPixelShader<FLinearHalfspaceDensityPolicy> >(InVertexFactory->GetType());
 	return IntegralPixelShader->GetNumInstructions();
 }
+#endif
 
 FVector4 FFogVolumeLinearHalfspaceDensitySceneInfo::GetFirstDensityFunctionParameters(const FSceneView& View) const
 {
@@ -184,12 +155,12 @@ FVector4 FFogVolumeLinearHalfspaceDensitySceneInfo::GetFirstDensityFunctionParam
 
 FVector4 FFogVolumeLinearHalfspaceDensitySceneInfo::GetSecondDensityFunctionParameters(const FSceneView& View) const
 {
-	return FVector4(
-		HalfspacePlane.X,
-		HalfspacePlane.Y,
-		HalfspacePlane.Z,
-		HalfspacePlane.W - (View.PreViewTranslation | FVector(HalfspacePlane))
-		);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return FVector4(HalfspaceNormal, HalfspaceDistance);
+#else
+	return FVector4(HalfspacePlane.X, HalfspacePlane.Y, HalfspacePlane.Z,
+		HalfspacePlane.W - (View.PreViewTranslation | FVector(HalfspacePlane)));
+#endif
 }
 
 FLOAT FFogVolumeLinearHalfspaceDensitySceneInfo::GetMaxIntegral() const
@@ -200,8 +171,16 @@ FLOAT FFogVolumeLinearHalfspaceDensitySceneInfo::GetMaxIntegral() const
 /*-----------------------------------------------------------------------------
 FFogVolumeSphericalDensitySceneInfo
 -----------------------------------------------------------------------------*/
-FFogVolumeSphericalDensitySceneInfo::FFogVolumeSphericalDensitySceneInfo(const UFogVolumeSphericalDensityComponent* InComponent, const FBox &InVolumeBounds, UINT InDPGIndex):
-	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds, InDPGIndex),
+FFogVolumeSphericalDensitySceneInfo::FFogVolumeSphericalDensitySceneInfo(const UFogVolumeSphericalDensityComponent* InComponent, const FBox& InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, UINT InDPGIndex
+#endif
+	):
+	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, InDPGIndex
+#endif
+		),
 	MaxDensity(InComponent->MaxDensity),
 	Sphere(FSphere(InComponent->SphereCenter, InComponent->SphereRadius))
 {}
@@ -217,11 +196,13 @@ UBOOL FFogVolumeSphericalDensitySceneInfo::DrawDynamicMesh(
 	return TFogIntegralDrawingPolicyFactory<FSphereDensityPolicy>::DrawDynamicMesh( View, Mesh, bBackFace, bPreFog, PrimitiveSceneInfo, HitProxyId, this);
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UINT FFogVolumeSphericalDensitySceneInfo::GetNumIntegralShaderInstructions(const FMaterial* MaterialResource, const FVertexFactory* InVertexFactory) const
 {
 	const FShader* IntegralPixelShader = MaterialResource->GetShader<TFogIntegralPixelShader<FSphereDensityPolicy> >(InVertexFactory->GetType());
 	return IntegralPixelShader->GetNumInstructions();
 }
+#endif
 
 FVector4 FFogVolumeSphericalDensitySceneInfo::GetFirstDensityFunctionParameters(const FSceneView& View) const
 {
@@ -230,7 +211,11 @@ FVector4 FFogVolumeSphericalDensitySceneInfo::GetFirstDensityFunctionParameters(
 
 FVector4 FFogVolumeSphericalDensitySceneInfo::GetSecondDensityFunctionParameters(const FSceneView& View) const
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return FVector4(Sphere.Center, Sphere.W);
+#else
 	return FVector4(Sphere.Center + View.PreViewTranslation, Sphere.W);
+#endif
 }
 
 FLOAT FFogVolumeSphericalDensitySceneInfo::GetMaxIntegral() const
@@ -241,8 +226,16 @@ FLOAT FFogVolumeSphericalDensitySceneInfo::GetMaxIntegral() const
 /*-----------------------------------------------------------------------------
 FFogVolumeConeDensitySceneInfo
 -----------------------------------------------------------------------------*/
-FFogVolumeConeDensitySceneInfo::FFogVolumeConeDensitySceneInfo(const UFogVolumeConeDensityComponent* InComponent, const FBox &InVolumeBounds, UINT InDPGIndex):
-	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds, InDPGIndex),
+FFogVolumeConeDensitySceneInfo::FFogVolumeConeDensitySceneInfo(const UFogVolumeConeDensityComponent* InComponent, const FBox& InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, UINT InDPGIndex
+#endif
+	):
+	FFogVolumeDensitySceneInfo(InComponent, InVolumeBounds
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, InDPGIndex
+#endif
+		),
 	MaxDensity(InComponent->MaxDensity),
 	ConeVertex(InComponent->ConeVertex),
 	ConeRadius(InComponent->ConeRadius),
@@ -261,15 +254,21 @@ UBOOL FFogVolumeConeDensitySceneInfo::DrawDynamicMesh(
 	return TFogIntegralDrawingPolicyFactory<FConeDensityPolicy>::DrawDynamicMesh( View, Mesh, bBackFace, bPreFog, PrimitiveSceneInfo, HitProxyId, this);
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UINT FFogVolumeConeDensitySceneInfo::GetNumIntegralShaderInstructions(const FMaterial* MaterialResource, const FVertexFactory* InVertexFactory) const
 {
 	const FShader* IntegralPixelShader = MaterialResource->GetShader<TFogIntegralPixelShader<FConeDensityPolicy> >(InVertexFactory->GetType());
 	return IntegralPixelShader->GetNumInstructions();
 }
+#endif
 
 FVector4 FFogVolumeConeDensitySceneInfo::GetFirstDensityFunctionParameters(const FSceneView& View) const
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return FVector4(ConeVertex, MaxDensity);
+#else
 	return FVector4(ConeVertex + View.PreViewTranslation, MaxDensity);
+#endif
 }
 
 FVector4 FFogVolumeConeDensitySceneInfo::GetSecondDensityFunctionParameters(const FSceneView& View) const
@@ -283,6 +282,31 @@ FLOAT FFogVolumeConeDensitySceneInfo::GetMaxIntegral() const
 }
 
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace
+{
+constexpr INT RetailFogVolumeShaderMinLicenseeVersion = 40;
+}
+
+#define IMPLEMENT_RETAIL_FOG_SHADER(Template, ShaderType, Filename, Entry, Frequency) \
+	Template FMeshMaterialShaderType ShaderType::StaticType(\
+		TEXT(#ShaderType), TEXT(Filename), TEXT(Entry), Frequency, \
+		VER_DIFFUSEPOWER_DEFAULT, RetailFogVolumeShaderMinLicenseeVersion, \
+		ShaderType::ConstructSerializedInstance, ShaderType::ConstructCompiledInstance, \
+		ShaderType::ModifyCompilationEnvironment, ShaderType::ShouldCache);
+
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralVertexShader<FConstantDensityPolicy>, "FogIntegralVertexShader", "Main", SF_Vertex)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralPixelShader<FConstantDensityPolicy>, "FogIntegralPixelShader", "ConstantDensityMain", SF_Pixel)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralVertexShader<FLinearHalfspaceDensityPolicy>, "FogIntegralVertexShader", "Main", SF_Vertex)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralPixelShader<FLinearHalfspaceDensityPolicy>, "FogIntegralPixelShader", "LinearHalfspaceDensityMain", SF_Pixel)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralVertexShader<FSphereDensityPolicy>, "FogIntegralVertexShader", "Main", SF_Vertex)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralPixelShader<FSphereDensityPolicy>, "FogIntegralPixelShader", "SphericalDensityMain", SF_Pixel)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralVertexShader<FConeDensityPolicy>, "FogIntegralVertexShader", "Main", SF_Vertex)
+IMPLEMENT_RETAIL_FOG_SHADER(template<>, TFogIntegralPixelShader<FConeDensityPolicy>, "FogIntegralPixelShader", "ConeDensityMain", SF_Pixel)
+IMPLEMENT_RETAIL_FOG_SHADER(, FFogVolumeApplyVertexShader, "FogVolumeApplyVertexShader", "Main", SF_Vertex)
+IMPLEMENT_RETAIL_FOG_SHADER(, FFogVolumeApplyPixelShader, "FogVolumeApplyPixelShader", "Main", SF_Pixel)
+#undef IMPLEMENT_RETAIL_FOG_SHADER
+#else
 IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TFogIntegralVertexShader<FConstantDensityPolicy>,TEXT("FogIntegralVertexShader"),TEXT("Main"),SF_Vertex,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
 IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TFogIntegralPixelShader<FConstantDensityPolicy>,TEXT("FogIntegralPixelShader"),TEXT("ConstantDensityMain"),SF_Pixel,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
 
@@ -297,6 +321,7 @@ IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TFogIntegralPixelShader<FConeDensityPo
 
 IMPLEMENT_MATERIAL_SHADER_TYPE(,FFogVolumeApplyVertexShader,TEXT("FogVolumeApplyVertexShader"),TEXT("Main"),SF_Vertex,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
 IMPLEMENT_MATERIAL_SHADER_TYPE(,FFogVolumeApplyPixelShader,TEXT("FogVolumeApplyPixelShader"),TEXT("Main"),SF_Pixel,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
+#endif
 
 
 template<class DensityFunctionPolicy>
@@ -415,7 +440,7 @@ FFogVolumeApplyDrawingPolicy::FFogVolumeApplyDrawingPolicy(
 	VertexShader = InMaterialResource.GetShader<FFogVolumeApplyVertexShader>(InVertexFactory->GetType());
 	PixelShader = InMaterialResource.GetShader<FFogVolumeApplyPixelShader>(InVertexFactory->GetType());
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	if (bInOverrideWithShaderComplexity)
 	{
 		// Get the density function specific number of instructions
@@ -452,7 +477,7 @@ void FFogVolumeApplyDrawingPolicy::DrawShared(
 	// Set the translucent shader parameters for the material instance
 	VertexShader->SetParameters(VertexFactory,MaterialRenderProxy,*View);
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	if (bOverrideWithShaderComplexity)
 	{
 		// Add complexity to existing
@@ -500,7 +525,7 @@ FBoundShaderStateRHIRef FFogVolumeApplyDrawingPolicy::CreateBoundShaderState(DWO
 
 	FPixelShaderRHIParamRef PixelShaderRHIRef = PixelShader->GetPixelShader();
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	if (bOverrideWithShaderComplexity)
 	{
 		TShaderMapRef<FShaderComplexityAccumulatePixelShader> ShaderComplexityAccumulatePixelShader(GetGlobalShaderMap());
@@ -531,7 +556,7 @@ void FFogVolumeApplyDrawingPolicy::SetMeshRenderState(
 	// Set transforms
 	VertexShader->SetMesh(PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	// Don't set pixel shader constants if we are overriding with the shader complexity pixel shader
 	if (!bOverrideWithShaderComplexity)
 #endif
@@ -572,7 +597,11 @@ UBOOL FFogVolumeApplyDrawingPolicyFactory::DrawDynamicMesh(
 		Mesh.MaterialRenderProxy,
 		*Mesh.MaterialRenderProxy->GetMaterial(),
 		DensitySceneInfo,
+#if UE3_RETAIL_NATIVE_LOOKUP
+		FALSE
+#else
 		(View.Family->ShowFlags & SHOW_ShaderComplexity) != 0
+#endif
 		);
 	DrawingPolicy.DrawShared(&View,DrawingPolicy.CreateBoundShaderState(Mesh.GetDynamicVertexStride()), DensitySceneInfo);
 	for( INT BatchElementIndex=0; BatchElementIndex < Mesh.Elements.Num(); BatchElementIndex++ )
@@ -697,16 +726,26 @@ UBOOL RenderFogVolume(
 
 	//find the density function information associated with this primitive
 	FFogVolumeDensitySceneInfo** FogDensityInfoRef = PrimitiveSceneInfo->Scene->FogVolumes.Find(PrimitiveSceneInfo->Component);
+#if UE3_RETAIL_TD
+	if (GetRetailRenderSettings().bAllowFogVolumes
+#else
 	if (GSystemSettings.bAllowFogVolumes 
+#endif
 		&& FogDensityInfoRef 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		&& (View->Family->ShowFlags & SHOW_Fog))
+#else
 		&& !(*FogDensityInfoRef)->bOnlyAffectsTranslucency
 		// Render fog volumes in shader complexity mode
 		// SHOW_Fog will not be defined in shader complexity mode, because other types of fog do not work correctly, but fog volumes do
 		&& (ShouldRenderFog(View->Family->ShowFlags) || (View->Family->ShowFlags & SHOW_ShaderComplexity)))
+#endif
 	{
 		FFogVolumeDensitySceneInfo* FogDensityInfo = *FogDensityInfoRef;
 		check(FogDensityInfo);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		SCOPED_CONDITIONAL_DRAW_EVENT(FogEvent,FogDensityInfo->OwnerName != NAME_None)(DEC_SCENE_ITEMS, FogDensityInfo->OwnerName.IsValid() ? *FogDensityInfo->OwnerName.ToString() : TEXT(""));
+#endif
 
 		//calculate the dimensions of the integral accumulation buffers based on the fog downsample factor
 		const UINT FogAccumulationDownsampleFactor = GSceneRenderTargets.GetFogAccumulationDownsampleFactor();
@@ -715,12 +754,15 @@ UBOOL RenderFogVolume(
 		const UINT FogAccumulationBufferSizeX = View->RenderTargetSizeX / FogAccumulationDownsampleFactor;
 		const UINT FogAccumulationBufferSizeY = View->RenderTargetSizeY / FogAccumulationDownsampleFactor;
 
-		//on sm3 and PS3 this will accumulate the integral for both faces
-		//on Xenon this will accumulate the integral for back faces only
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bSplitIntegral = GSceneRenderTargets.UsesSplitFogVolumeIntegral();
+#endif
 		GSceneRenderTargets.BeginRenderingFogBackfacesIntegralAccumulation();
 		RHISetViewport(FogAccumulationBufferX, FogAccumulationBufferY, 0.0f, FogAccumulationBufferX + FogAccumulationBufferSizeX, FogAccumulationBufferY + FogAccumulationBufferSizeY, 1.0f);
 		RHISetViewParameters(*View);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		RHISetMobileHeightFogParams(View->HeightFogParams);
+#endif
 
 		//clear all channels to 0 so we start with no integral
 		RHIClear(TRUE, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), FALSE, 0, FALSE, 0);
@@ -731,9 +773,13 @@ UBOOL RenderFogVolume(
 		//additive blending for all 4 channels
 		RHISetBlendState(TStaticBlendState<BO_Add,BF_One,BF_One,BO_Add,BF_One,BF_One>::GetRHI());
 
-#if !XBOX
-		//try to save some bandwidth with FP blending implementation, since we are only using the red channel
-		RHISetColorWriteMask( CW_RED);
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (!bSplitIntegral)
+		{
+			RHISetColorWriteMask(CW_RED);
+		}
+#elif !XBOX
+		RHISetColorWriteMask(CW_RED);
 #endif
 
 		//render fog volume backfaces, calculating the integral from the camera to the backface (or an intersecting opaque object)
@@ -746,13 +792,32 @@ UBOOL RenderFogVolume(
 			PrimitiveSceneInfo,
 			HitProxyId);
 
-#if XBOX
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (bSplitIntegral)
+		{
+			GSceneRenderTargets.FinishRenderingFogBackfacesIntegralAccumulation();
+			GSceneRenderTargets.BeginRenderingFogFrontfacesIntegralAccumulation();
+			RHIClear(TRUE, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), FALSE, 0, FALSE, 0);
+		}
+
+		bDirty |= FogDensityInfo->DrawDynamicMesh(*View, Mesh, FALSE, bPreFog, PrimitiveSceneInfo, HitProxyId);
+		if (bSplitIntegral)
+		{
+			GSceneRenderTargets.FinishRenderingFogFrontfacesIntegralAccumulation();
+		}
+		else
+		{
+			GSceneRenderTargets.FinishRenderingFogBackfacesIntegralAccumulation();
+		}
+#elif XBOX
 		GSceneRenderTargets.FinishRenderingFogBackfacesIntegralAccumulation();
 
 		GSceneRenderTargets.BeginRenderingFogFrontfacesIntegralAccumulation();
 		RHISetViewport(FogAccumulationBufferX, FogAccumulationBufferY, 0.0f, FogAccumulationBufferX + FogAccumulationBufferSizeX, FogAccumulationBufferY + FogAccumulationBufferSizeY, 1.0f);
 		RHISetViewParameters(*View);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		RHISetMobileHeightFogParams(View->HeightFogParams);
+#endif
 		//clear all channels to 0 so we start with no integral
 		RHIClear( TRUE, FLinearColor(0.0f, 0.0f, 0.0f, 0.0f), FALSE, 0, FALSE, 0 );
 
@@ -789,14 +854,18 @@ UBOOL RenderFogVolume(
 
 		RHISetViewport(View->RenderTargetX,View->RenderTargetY,0.0f,View->RenderTargetX + View->RenderTargetSizeX,View->RenderTargetY + View->RenderTargetSizeY,1.0f);
 		RHISetViewParameters(*View);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		RHISetMobileHeightFogParams(View->HeightFogParams);
+#endif
 
 		RHISetColorWriteMask(CW_RGBA);
 
 		if (bDirty)
 		{
 			// Disable the 'write once' stencil mask when shader complexity is enabled, so that overdraw will be factored in
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			if (!(View->Family->ShowFlags & SHOW_ShaderComplexity))
+#endif
 			{
 				//we need to only apply the fog to each pixel within the fog volume ONCE
 				//this is done with the stencil buffer

@@ -8,15 +8,21 @@
 
 void FLocalVertexFactoryShaderParameters::Bind(const FShaderParameterMap& ParameterMap)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	LocalToWorldParameter.Bind(ParameterMap,TEXT("LocalToWorld"));
+#else
 	LocalToWorldParameter.Bind(ParameterMap,TEXT("LocalToWorld"),TRUE); // optional as instanced meshes don't need it
 	LocalToWorldRotDeterminantFlipParameter.Bind(ParameterMap,TEXT("LocalToWorldRotDeterminantFlip"),TRUE);
+#endif
 	WorldToLocalParameter.Bind(ParameterMap,TEXT("WorldToLocal"),TRUE);
 }
 
 void FLocalVertexFactoryShaderParameters::Serialize(FArchive& Ar)
 {
 	Ar << LocalToWorldParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Ar << LocalToWorldRotDeterminantFlipParameter;
+#endif
 	Ar << WorldToLocalParameter;
 	
 	// set parameter names for platforms that need them
@@ -30,6 +36,9 @@ void FLocalVertexFactoryShaderParameters::Set(FShader* Shader,const FVertexFacto
 void FLocalVertexFactoryShaderParameters::SetMesh(FShader* Shader, const FMeshBatch& Mesh, INT BatchElementIndex, const FSceneView& View) const
 {
 	const FMeshBatchElement& BatchElement = Mesh.Elements(BatchElementIndex);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	SetVertexShaderValue(Shader->GetVertexShader(),LocalToWorldParameter,BatchElement.LocalToWorld);
+#else
 	SetVertexShaderValue(
 		Shader->GetVertexShader(),
 		LocalToWorldParameter,
@@ -47,6 +56,7 @@ void FLocalVertexFactoryShaderParameters::SetMesh(FShader* Shader, const FMeshBa
 			appFloatSelect(LocalToWorldRotDeterminant, 1, -1)
 			);
 	}
+#endif
 
 	// We don't bother removing the view translation from the world-to-local transform because the shader doesn't use it to transform points.
 	SetVertexShaderValue(Shader->GetVertexShader(),WorldToLocalParameter,BatchElement.WorldToLocal);

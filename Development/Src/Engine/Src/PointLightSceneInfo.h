@@ -93,6 +93,17 @@ public:
 	/** multiplied by the radius of object's bounding sphere, default - 1.1*/
 	FLOAT ShadowRadiusMultiplier;
 
+#if UE3_RETAIL_TD
+	explicit FPointLightSceneInfoBase(const UPointLightComponent* Component)
+		: FLightSceneInfo(Component)
+		, Radius(GWorld->GetWorldInfo()->PointLightRadiusGlobalModifyer * Component->Radius)
+		, InvRadius(1.0f / Radius)
+		, FalloffExponent(Component->FalloffExponent)
+		, ShadowFalloffExponent(Component->ShadowFalloffExponent)
+		, ShadowRadiusMultiplier(Component->ShadowRadiusMultiplier)
+	{
+	}
+#else
 	/** A scale that's applied to the light's shadow falloff distance. */
 	FLOAT ShadowFalloffScale;
 
@@ -117,6 +128,8 @@ public:
 	* the light's radius changes.
 	*/
 	void UpdateRadius_GameThread(UPointLightComponent* Component);
+
+#endif
 
 	// FLightSceneInfo interface.
 
@@ -145,6 +158,39 @@ public:
 		return TRUE;
 	}
 
+#if UE3_RETAIL_TD
+	virtual UBOOL GetProjectedShadowInitializer(const FSphere& Subject, FProjectedShadowInitializer& OutInitializer) const
+	{
+		FVector LightPosition = LightToWorld.GetOrigin();
+		FVector LightVector = Subject.Center - LightPosition;
+		FLOAT LightDistance = LightVector.Size();
+		FLOAT SilhouetteRadius = 0.0f;
+		if (LightDistance > Subject.W)
+		{
+			SilhouetteRadius = Subject.W * appInvSqrt((LightDistance - Subject.W) * (LightDistance + Subject.W));
+		}
+
+		const FLOAT AdjustedDistance = Subject.W * ShadowRadiusMultiplier;
+		if (LightDistance <= AdjustedDistance)
+		{
+			LightVector = LightVector.SafeNormal() * Subject.W * ShadowRadiusMultiplier;
+			LightPosition = Subject.Center - LightVector;
+			LightDistance = AdjustedDistance;
+			SilhouetteRadius = 1.0f;
+		}
+		else
+		{
+			SilhouetteRadius = Min(SilhouetteRadius, 1.0f);
+		}
+
+		OutInitializer.CalcObjectShadowTransforms(
+			FTranslationMatrix(-LightPosition) *
+				FInverseRotationMatrix((LightVector / LightDistance).Rotation()) *
+				FScaleMatrix(FVector(1.0f, 1.0f / SilhouetteRadius, 1.0f / SilhouetteRadius)),
+			FVector(1, 0, 0), Subject, FVector4(0, 0, 1, 0), 0.1f, Radius, FALSE);
+		return TRUE;
+	}
+#else
 	virtual UBOOL GetProjectedShadowInitializer(const FBoxSphereBounds& SubjectBounds,FProjectedShadowInitializer& OutInitializer) const
 	{
 		// For point lights, use a perspective projection looking at the primitive from the light position.
@@ -193,6 +239,7 @@ public:
 			FALSE
 			);
 	}
+#endif
 
 	virtual void SetDepthBounds(const FSceneView* View) const
 	{
@@ -265,6 +312,7 @@ public:
 		}
 	}
 
+#if !UE3_RETAIL_TD
 private:
 
 	/** Updates the light scene info's radius from the component. */
@@ -275,6 +323,8 @@ private:
 		ShadowFalloffScale = 1.0f / Max(DELTA,1.0f - ComponentMinShadowFalloffRadius / ComponentRadius);
 		ShadowFalloffBias = -ComponentMinShadowFalloffRadius / (ComponentRadius - ComponentMinShadowFalloffRadius);
 	}
+#endif
+
 };
 
 /**
@@ -296,13 +346,13 @@ public:
 
 	virtual const FLightSceneDPGInfoInterface* GetDPGInfo(UINT DPGIndex) const
 	{
-		check(DPGIndex < SDPG_MAX_SceneRender);
+		check(DPGIndex < LightSceneDPGCount);
 		return &DPGInfos[DPGIndex];
 	}
 
 	virtual FLightSceneDPGInfoInterface* GetDPGInfo(UINT DPGIndex)
 	{
-		check(DPGIndex < SDPG_MAX_SceneRender);
+		check(DPGIndex < LightSceneDPGCount);
 		return &DPGInfos[DPGIndex];
 	}
 
@@ -324,6 +374,28 @@ public:
 		return FALSE;
 	}
 
+#if UE3_RETAIL_TD
+	virtual FShadowProjectionPixelShaderInterface* GetModShadowProjPixelShader() const
+	{
+		return GetRetailModulatedProjectionShader<LightPolicyType::RetailLightKind>(ShadowFilterQuality);
+	}
+
+	virtual FBranchingPCFProjectionPixelShaderInterface* GetBranchingPCFModProjPixelShader() const
+	{
+		return GetRetailBranchingModulatedProjectionShader<LightPolicyType::RetailLightKind>(ShadowFilterQuality);
+	}
+
+	virtual FGlobalBoundShaderState* GetModShadowProjBoundShaderState() const
+	{
+		const BYTE Quality = GetRetailEffectiveShadowQuality(ShadowFilterQuality);
+		return &ModShadowProjBoundShaderStates[Quality];
+	}
+
+	virtual FGlobalBoundShaderState* GetBranchingPCFModProjBoundShaderState() const
+	{
+		return &ModBranchingPCFBoundShaderStates[GetRetailEffectiveShadowQuality(ShadowFilterQuality)];
+	}
+#else
 	/**
 	* @return modulated shadow projection pixel shader for this light type
 	*/
@@ -359,11 +431,12 @@ public:
 
 		return CurrentBPCFBoundShaderState;
 	}
+#endif
 
 private:
 
 	/** The DPG info for the point light. */
-	TLightSceneDPGInfo<LightPolicyType> DPGInfos[SDPG_MAX_SceneRender];
+	TLightSceneDPGInfo<LightPolicyType> DPGInfos[LightSceneDPGCount];
 };
 
 #endif

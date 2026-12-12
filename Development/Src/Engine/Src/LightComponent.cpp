@@ -10,6 +10,143 @@
 IMPLEMENT_CLASS(ULightComponent);
 IMPLEMENT_CLASS(ULightFunction);
 
+#if UE3_RETAIL_TD
+IMPLEMENT_CLASS(ALightVolume);
+
+#if defined(_WIN32) && !defined(_WIN64)
+static_assert(sizeof(FLightingChannelContainer) == sizeof(DWORD));
+static_assert(sizeof(ULightComponent) == 0x190);
+static_assert(offsetof(ULightComponent, WorldToLight) == 0x60);
+static_assert(offsetof(ULightComponent, OtherLevelsToAffect) == 0x114);
+static_assert(offsetof(ULightComponent, LightingChannels) == 0x120);
+static_assert(offsetof(ULightComponent, InclusionVolumes) == 0x128);
+static_assert(offsetof(ULightComponent, ExclusionVolumes) == 0x134);
+static_assert(offsetof(ULightComponent, InclusionConvexVolumes) == 0x140);
+static_assert(offsetof(ULightComponent, ExclusionConvexVolumes) == 0x14c);
+static_assert(offsetof(ULightComponent, LightShadowMode) == 0x159);
+static_assert(offsetof(ULightComponent, ShadowProjectionTechnique) == 0x178);
+static_assert(offsetof(ULightComponent, MaxShadowResolution) == 0x180);
+static_assert(sizeof(ULightFunction) == 0x4c);
+static_assert(sizeof(ALightVolume) == 0x1fc);
+static_assert(offsetof(UWorld, bUseTurtleLighting) == 0x164);
+#endif
+
+static void ClearCrossPackageLightVolumeReferences(TArrayNoInit<ABrush*>& Volumes, const UPackage* Package)
+{
+	for (INT VolumeIndex = 0; VolumeIndex < Volumes.Num(); ++VolumeIndex)
+	{
+		ABrush*& Volume = Volumes(VolumeIndex);
+		if (Volume && Volume->GetOutermost() != Package)
+		{
+			Volume = NULL;
+		}
+	}
+}
+
+static void BuildLightConvexVolumes(TArray<FConvexVolume>& ConvexVolumes, const TArrayNoInit<ABrush*>& Volumes)
+{
+	ConvexVolumes.Empty();
+	for (INT VolumeIndex = 0; VolumeIndex < Volumes.Num(); ++VolumeIndex)
+	{
+		const ABrush* Volume = Volumes(VolumeIndex);
+		const UBrushComponent* Brush = Volume ? Volume->BrushComponent : NULL;
+		if (Brush)
+		{
+			const FMatrix& LocalToWorld = Brush->LocalToWorld;
+			const FMatrix Adjoint = LocalToWorld.TransposeAdjoint();
+			const FLOAT Determinant = LocalToWorld.Determinant();
+			for (INT ConvexIndex = 0; ConvexIndex < Brush->BrushAggGeom.ConvexElems.Num(); ++ConvexIndex)
+			{
+				const TArrayNoInit<FPlane>& BrushPlanes = Brush->BrushAggGeom.ConvexElems(ConvexIndex).FacePlaneData;
+				FConvexVolume& Result = *new(ConvexVolumes) FConvexVolume;
+				Result.Planes.Empty(BrushPlanes.Num());
+				for (INT PlaneIndex = 0; PlaneIndex < BrushPlanes.Num(); ++PlaneIndex)
+				{
+					Result.Planes.AddItem(BrushPlanes(PlaneIndex).TransformByUsingAdjointT(LocalToWorld, Determinant, Adjoint));
+				}
+				Result.Init();
+			}
+		}
+	}
+}
+
+void ULightComponent::UpdateLightVolumes()
+{
+	const UPackage* Package = GetOutermost();
+	ClearCrossPackageLightVolumeReferences(ExclusionVolumes, Package);
+	ClearCrossPackageLightVolumeReferences(InclusionVolumes, Package);
+	BuildLightConvexVolumes(ExclusionConvexVolumes, ExclusionVolumes);
+	BuildLightConvexVolumes(InclusionConvexVolumes, InclusionVolumes);
+}
+
+void ALightVolume::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
+{
+	for (TObjectIterator<ULightComponent> It; It; ++It)
+	{
+		It->UpdateLightVolumes();
+	}
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+}
+
+UBOOL ULightComponent::AffectsLevel(const UPackage* PrimitivePackage) const
+{
+	const UPackage* LightPackage = GetOutermost();
+	if ((PrimitivePackage->PackageFlags & PKG_OnlyAffectSameLevelStaticLighting) &&
+		LightPackage != PrimitivePackage && HasStaticShadowing())
+	{
+		return FALSE;
+	}
+
+	const FName LevelName = PrimitivePackage->GetFName();
+	return !bOnlyAffectSameAndSpecifiedLevels || LightPackage->GetFName() == LevelName || OtherLevelsToAffect.ContainsItem(LevelName);
+}
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassLightFunction()
+{
+	return ULightFunction::StaticClass();
+}
+
+UClass* StaticClassLightVolume()
+{
+	return ALightVolume::StaticClass();
+}
+}
+
+namespace
+{
+const Native* FindLightComponentNative(const TCHAR* Name)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Function;
+	} Bindings[] = {
+		{ TEXT("intULightComponentexecUpdateColorAndBrightness"), static_cast<Native>(&ULightComponent::execUpdateColorAndBrightness) },
+		{ TEXT("intULightComponentexecGetDirection"), static_cast<Native>(&ULightComponent::execGetDirection) },
+		{ TEXT("intULightComponentexecGetOrigin"), static_cast<Native>(&ULightComponent::execGetOrigin) },
+		{ TEXT("intULightComponentexecSetLightProperties"), static_cast<Native>(&ULightComponent::execSetLightProperties) },
+		{ TEXT("intULightComponentexecSetEnabled"), static_cast<Native>(&ULightComponent::execSetEnabled) },
+	};
+	for (const auto& Binding : Bindings)
+	{
+		if (appStrcmp(Name, Binding.Name) == 0)
+		{
+			return &Binding.Function;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailLightComponentRegistrant(INT& Lookup)
+{
+	ULightComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindLightComponentNative);
+}
+#endif
+
 /**
  * Updates/ resets light GUIDs.
  */
@@ -63,6 +200,10 @@ UBOOL ULightComponent::AffectsPrimitive(const UPrimitiveComponent* Primitive, UB
 		return FALSE;
 	}
 
+#if UE3_RETAIL_TD
+	return GWorld->bUseTurtleLighting ||
+		(AffectsBounds(Primitive->Bounds) && AffectsLevel(Primitive->GetOutermost()));
+#else
 	// If the primitive has an OverrideLightComponent specified, only that light can affect it
 	if (Primitive->OverrideLightComponent && Primitive->OverrideLightComponent != this
 		|| !Primitive->OverrideLightComponent && bExplicitlyAssignedLight)
@@ -72,6 +213,7 @@ UBOOL ULightComponent::AffectsPrimitive(const UPrimitiveComponent* Primitive, UB
 
 	// Check whether the light affects the primitive's bounding volume.
 	return AffectsBounds(Primitive->Bounds);
+#endif
 }
 
 UBOOL ULightComponent::AffectsBounds(const FBoxSphereBounds& Bounds) const
@@ -248,6 +390,12 @@ void ULightComponent::PostLoad()
 {
 	Super::PostLoad();
 
+#if UE3_RETAIL_TD
+	if (ShadowProjectionTechnique == ShadowProjTech_VSM)
+	{
+		ShadowProjectionTechnique = ShadowProjTech_Default;
+	}
+#else
 	if (IsDominantLightType(GetLightType()))
 	{
 		// Not supported for dominant lights as the shaders required to handle a lightmapped object and a dynamic light in the base pass are not compiled
@@ -260,6 +408,7 @@ void ULightComponent::PostLoad()
 	{
 		LightShadowMode = LightShadow_Modulate;
 	}
+#endif
 
 	if ( Function != NULL && Function->GetOuter() != this && !IsTemplate() )
 	{
@@ -310,11 +459,19 @@ void ULightComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 	MinShadowResolution = Max(MinShadowResolution,0);
 	MaxShadowResolution = Max(MaxShadowResolution,0);
 
+#if !UE3_RETAIL_TD
 	OcclusionDepthRange = Max(OcclusionDepthRange, 1.0f);
 	BloomScale = Clamp(BloomScale, 0.0f, 100.0f);
 	RadialBlurPercent = Clamp(RadialBlurPercent, 15.0f, 100.0f);
 	OcclusionMaskDarkness = Clamp(OcclusionMaskDarkness, 0.0f, 1.0f);
+#endif
 
+#if UE3_RETAIL_TD
+	if (ShadowProjectionTechnique == ShadowProjTech_VSM)
+	{
+		ShadowProjectionTechnique = ShadowProjTech_Default;
+	}
+#else
 	if (IsDominantLightType(GetLightType()))
 	{
 		// Not supported for dominant lights as the shaders required to handle a lightmapped object and a dynamic light in the base pass are not compiled
@@ -328,6 +485,7 @@ void ULightComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 	{
 		LightShadowMode = LightShadow_Modulate;
 	}
+#endif
 
 	// Light functions are only allowed on lights that render their direct lighting dynamically
 	if (UseDirectLightMap)
@@ -404,6 +562,9 @@ void ULightComponent::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 		}
 	}
 
+#if UE3_RETAIL_TD
+	UpdateLightVolumes();
+#endif
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 }
 
@@ -414,6 +575,10 @@ void ULightComponent::Serialize(FArchive& Ar)
 {
 	Super::Serialize( Ar );
 
+#if UE3_RETAIL_TD
+	Ar << InclusionConvexVolumes;
+	Ar << ExclusionConvexVolumes;
+#else
 	if (Ar.Ver() < VER_REMOVE_UNUSED_LIGHTING_PROPERTIES)
 	{
 		TArray<FConvexVolume> Dummy;
@@ -421,6 +586,7 @@ void ULightComponent::Serialize(FArchive& Ar)
 		TArray<FConvexVolume> Dummy2;
 		Ar << Dummy2;
 	}
+#endif
 }
 
 /**
@@ -511,6 +677,7 @@ void ULightComponent::AddToLightList()
 	// Add the light to the world's light set.
 	if( World )
 	{
+#if !UE3_RETAIL_TD
 		UBOOL bMarkLightEnvironmentsDirty = TRUE;
 		if (GetLightType() == LightType_DominantDirectional)
 		{
@@ -524,17 +691,25 @@ void ULightComponent::AddToLightList()
 		{
 			SetStaticLightListIndex(World->DominantSpotLights.AddItem(CastChecked<UDominantSpotLightComponent>(this)));
 		}
-		// Insert the light into the correct list
-		else if( HasStaticLighting() )
+		else
+#endif
+#if UE3_RETAIL_TD
+		if (HasStaticShadowing())
+#else
+		if (HasStaticLighting())
+#endif
 		{
 			SetStaticLightListIndex( World->StaticLightList.AddItem(this) );
 		}
 		else
 		{
+#if !UE3_RETAIL_TD
 			bMarkLightEnvironmentsDirty = FALSE;
+#endif
 			SetDynamicLightListIndex( World->DynamicLightList.AddItem(this) );
 		}
 
+#if !UE3_RETAIL_TD
 		if (bMarkLightEnvironmentsDirty)
 		{
 			// If we have just added a static light type, mark all light environments as needing a static update, 
@@ -548,6 +723,7 @@ void ULightComponent::AddToLightList()
 				}
 			}
 		}
+#endif
 	}
 }
 
@@ -558,7 +734,11 @@ void ULightComponent::Attach()
 
 	Super::Attach();
 
-	if (bEnabled && (!GetOwner() || !GetOwner()->bHiddenEdLevel))
+	if (bEnabled
+#if !UE3_RETAIL_TD
+		&& (!GetOwner() || !GetOwner()->bHiddenEdLevel)
+#endif
+		)
 	{
 		// Add the light to the scene.
 		Scene->AddLight(this);
@@ -569,16 +749,22 @@ void ULightComponent::Attach()
 			AddToLightList();
 			
 			// In the editor, update light environments to include the changed static lighting.
+#if UE3_RETAIL_TD
+			if (!GIsGame)
+#else
 			if(!GIsGame && GetLightType() != LightType_SphericalHarmonic)
+#endif
 			{
 				UpdateLightEnvironments(this);
 			}
 		}
 
+#if !UE3_RETAIL_TD
 		if (bUseImageReflectionSpecular)
 		{
 			Scene->AddImageReflection(this, NULL, 1, FLinearColor(LightColor) * Brightness * ReflectionSpecularBrightness, FALSE, TRUE);
 		}
+#endif
 	}
 }
 
@@ -589,7 +775,11 @@ void ULightComponent::UpdateTransform()
 	// Update the scene info's transform for this light.
 	Scene->UpdateLightTransform(this);
 
-	if( bEnabled && (!GetOwner() || !GetOwner()->bHiddenEdLevel) )
+	if (bEnabled
+#if !UE3_RETAIL_TD
+		&& (!GetOwner() || !GetOwner()->bHiddenEdLevel)
+#endif
+		)
 	{
 		if(!LightEnvironment)
 		{
@@ -600,16 +790,22 @@ void ULightComponent::UpdateTransform()
 			}
 			
 			// In the editor, update light environments to include the changed static lighting.
+#if UE3_RETAIL_TD
+			if (!GIsGame)
+#else
 			if(!GIsGame && GetLightType() != LightType_SphericalHarmonic)
+#endif
 			{
 				UpdateLightEnvironments(this);
 			}
 		}
 
+#if !UE3_RETAIL_TD
 		if (bUseImageReflectionSpecular)
 		{
 			Scene->UpdateImageReflection(this, NULL, 1, FLinearColor(LightColor) * Brightness * ReflectionSpecularBrightness, FALSE, TRUE);
 		}
+#endif
 	}
 }
 
@@ -652,6 +848,12 @@ void ULightComponent::SetLightProperties(FLOAT NewBrightness, const FColor & New
 		return;
 	}
 
+#if UE3_RETAIL_TD
+	Function = NewLightFunction;
+	Brightness = NewBrightness;
+	LightColor = NewLightColor;
+	BeginDeferredReattach();
+#else
 	Brightness	= NewBrightness;
 	LightColor	= NewLightColor;
 
@@ -671,6 +873,7 @@ void ULightComponent::SetLightProperties(FLOAT NewBrightness, const FColor & New
 		// Request a deferred component update.
 		BeginDeferredReattach();
 	}
+#endif
 }
 
 /** Updates the selection state of this light. */
@@ -738,6 +941,7 @@ void ULightComponent::execUpdateColorAndBrightness(FFrame& Stack, RESULT_DECL)
 }
 IMPLEMENT_FUNCTION(ULightComponent,INDEX_NONE,execUpdateColorAndBrightness);
 
+#if !UE3_RETAIL_TD
 void ULightComponent::execUpdateLightShaftParameters(FFrame& Stack, RESULT_DECL)
 {
 	P_FINISH;
@@ -780,6 +984,7 @@ void ULightComponent::execUpdateLightShaftParameters(FFrame& Stack, RESULT_DECL)
 	});
 }
 IMPLEMENT_FUNCTION(ULightComponent,INDEX_NONE,execUpdateLightShaftParameters);
+#endif
 
 void ULightComponent::Detach( UBOOL bWillReattach )
 {
@@ -791,6 +996,7 @@ void ULightComponent::Detach( UBOOL bWillReattach )
 	{
 		if(!LightEnvironment)
 		{
+#if !UE3_RETAIL_TD
 			if (this == World->DominantDirectionalLight)
 			{
 				World->DominantDirectionalLight = NULL;
@@ -804,7 +1010,9 @@ void ULightComponent::Detach( UBOOL bWillReattach )
 				World->DominantSpotLights.Remove( GetLightListIndex() );
 			}
 			// Remove light from the correct list.
-			else if( IsInDynamicLightList() )
+			else
+#endif
+			if( IsInDynamicLightList() )
 			{
 				World->DynamicLightList.Remove( GetLightListIndex() );
 			}
@@ -813,7 +1021,11 @@ void ULightComponent::Detach( UBOOL bWillReattach )
 				World->StaticLightList.Remove( GetLightListIndex() );
 			}
 			// Update light environments to include the updated lighting.
+#if UE3_RETAIL_TD
+			if (!GIsGame)
+#else
 			if(!GIsGame && !GIsPlayInEditorWorld && GetLightType() != LightType_SphericalHarmonic)
+#endif
 			{
 				UpdateLightEnvironments(this);
 			}
@@ -822,7 +1034,9 @@ void ULightComponent::Detach( UBOOL bWillReattach )
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	Scene->RemoveImageReflection(this);
+#endif
 }
 
 //
@@ -840,7 +1054,9 @@ void ULightComponent::InvalidateLightingCacheInner(UBOOL bRecreateLightGuids, UB
 	// Save the light state for transactions.
 	Modify();
 
+#if !UE3_RETAIL_TD
 	bPrecomputedLightingIsValid = FALSE;
+#endif
 
 	if (bRecreateLightGuids)
 	{
@@ -879,14 +1095,19 @@ void ULightComponent::InvalidateLightmapData(UBOOL bOnlyVisible/*= FALSE*/)
 		{
 			UPrimitiveComponent* Primitive = *It;
 
+#if !UE3_RETAIL_TD
 			AActor* Actor = Cast<AActor>(Primitive->GetOuter());
+#endif
 			// If the primitive is attached, affected and the interaction is lightmapped, invalidate the lighting cache
 			// of the primitive, which in turn will invalidate its lightmaps.
 			if( Primitive->IsAttached() 
 			&&	AffectsPrimitive(Primitive, TRUE) 
 			&&	UseStaticLighting(Primitive->bForceDirectLightMap) )
 			{
+
+#if !UE3_RETAIL_TD
 				if (!bOnlyVisible || !Actor || !Actor->bHiddenEdLevel)
+#endif
 				{
 					// Invalidate the primitive's lighting cache.
 					Primitive->InvalidateLightingCache();

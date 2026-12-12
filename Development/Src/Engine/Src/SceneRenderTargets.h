@@ -6,6 +6,7 @@
 #ifndef __SCENERENDERTARGETS_H__
 #define __SCENERENDERTARGETS_H__
 
+#include "PostProcessRendering.h"
 #include "UnSkeletalRenderGPUSkin.h"	// FPreviousPerBoneMotionBlur
 
 /**
@@ -134,6 +135,12 @@ enum ESceneRenderTargetTypes
 	// The depth buffer to use when rendering to offscreen render targets (only necessary on devices that don't allow re-use of the main depth buffer)
 	OffscreenDepthBuffer,
 
+#if UE3_RETAIL_TD
+	SceneColorScratch,
+	SceneColorUI,
+	CharacterLighting,
+#endif
+
 	// --- insert new items before this line ---
 
 	// Max scene RTs available
@@ -245,11 +252,28 @@ public:
 	 * @param bLightingPass - Whether the pass about to be rendered is an additive lighting pass
 	 */
 	void BeginRenderingSceneColor( DWORD RenderTargetUsage = RTUsage_Default, UBOOL bGBufferPass = FALSE, UBOOL bLightingPass = FALSE );
+#if UE3_RETAIL_TD
+	void BeginFinalPostProcess();
+	void EndFinalPostProcess();
+	const FTexture2DRHIRef& GetSceneColorUITexture() const { return RenderTargets[SceneColorUI].Texture; }
+	void BeginRenderingSceneColorUI(UBOOL bRestoreSurface = FALSE);
+	void FinishRenderingSceneColorUI();
+	UBOOL IsRenderingFinalPostProcess() const { return bFinalPostProcess; }
+#endif
 	/**
 	 * Called when finished rendering to the scene color surface
 	 * @param bKeepChanges - if TRUE then the SceneColorSurface is resolved to the SceneColorTexture
 	 */
 	void FinishRenderingSceneColor(UBOOL bKeepChanges = TRUE, const FResolveRect& ResolveRect = FResolveRect());
+#if UE3_RETAIL_TD
+	void BeginRenderingSceneColorScratch();
+	void ResolveSceneColorScratch(const FResolveRect& Rect);
+	const FTexture2DRHIRef& GetSceneColorScratchTexture() const { return RenderTargets[SceneColorScratch].Texture; }
+
+	enum { CharacterLightingSize = 16 };
+	const FTexture2DRHIRef& GetCharacterLightingTexture() const { return RenderTargets[CharacterLighting].Texture; }
+	const FSurfaceRHIRef& GetCharacterLightingSurface() const { return RenderTargets[CharacterLighting].Surface; }
+#endif
 
     /**
      * Resolve a previously rendered scene color surface.
@@ -302,7 +326,11 @@ public:
 	/** Called when finished rendering the depth pre-pass. */
 	void FinishRenderingPrePass();
 
+#if UE3_RETAIL_TD
+	void BeginRenderingShadowDepth();
+#else
 	void BeginRenderingShadowDepth(UBOOL bIsWholeSceneDominantShadow);
+#endif
 
 	/** Binds the appropriate shadow depth render target for rendering to the preshadow cache, and sets up color write enable state. */
 	void BeginRenderingPreshadowCacheDepth();
@@ -314,7 +342,11 @@ public:
 	 * Called when finished rendering to the subject shadow depths so the surface can be copied to texture
 	 * @param ResolveParams - optional resolve params
 	 */
+#if UE3_RETAIL_TD
+	void FinishRenderingShadowDepth(const FResolveParams& ResolveParams);
+#else
 	void FinishRenderingShadowDepth(UBOOL bIsWholeSceneDominantShadow, const FResolveRect& ResolveRect = FResolveRect());
+#endif
 
 	/**
 	 * Resolve the preshadow cache depth surface
@@ -324,6 +356,12 @@ public:
 
 	/** Resolves the approprate shadow depth cube map and restores default state. */
 	void FinishRenderingCubeShadowDepth(INT ShadowResolution, const FResolveParams& ResolveParams = FResolveParams());
+
+#if UE3_RETAIL_TD
+	/** Bind scene depth/stencil with the attenuation surface serving as its color target. */
+	void BeginRenderingShadowStencil();
+	void FinishRenderingShadowStencil();
+#endif
 
 	void BeginRenderingLightAttenuation(UBOOL bUseTexture0 = TRUE);
 	void FinishRenderingLightAttenuation(UBOOL bUseTexture0 = TRUE);
@@ -391,29 +429,43 @@ public:
 	virtual void InitDynamicRHI();
 	virtual void ReleaseDynamicRHI();
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	static UBOOL SupportsBicubicLightMapFiltering();
+	const FTexture2DRHIRef& GetBicubicLightMapTexture() const { return BicubicLightMapTexture; }
+
+	FToneMappingRenderTargets& GetToneMappingTargets() { return ToneMappingTargets; }
+#endif
+
 	// Texture Accessors -----------
 
 	const FTexture2DRHIRef& GetFilterColorTexture(FSceneRenderTargetIndex Index) const;
 	const FTexture2DRHIRef& GetSceneColorRawTexture() const { return RenderTargets[SceneColorRaw].Texture; }
 
 	/** Returns the current effective scene color texture, taking into account which texture scene color was last resolved into. */
-	const FTexture2DRHIRef& GetEffectiveSceneColorTexture() const 
-	{ 
-#if XBOX
-		if (bSceneColorTextureIsRaw)
-		{
-			return RenderTargets[SceneColorRaw].Texture; 
-		}
-		else
+	const FTexture2DRHIRef& GetEffectiveSceneColorTexture(
+#if UE3_RETAIL_TD
+		UBOOL bUseLDRSceneColor = FALSE
 #endif
-		{
-			return RenderTargets[SceneColor].Texture; 
-		}
+		) const
+	{
+#if UE3_RETAIL_TD
+		if (bFinalPostProcess)
+			return GetSceneColorTexture();
+#endif
+#if XBOX || UE3_RETAIL_TD
+		if (bSceneColorTextureIsRaw)
+			return GetSceneColorRawTexture();
+#endif
+#if UE3_RETAIL_TD
+		if (bUseLDRSceneColor)
+			return GetSceneColorLDRTexture();
+#endif
+		return GetSceneColorTexture();
 	}
 
 	const FTexture2DRHIRef& GetScaleformTempTexture() const { return RenderTargets[ScaleformTemp].Texture; }
-	const FTexture2DRHIRef& GetSceneColorTexture() const { return RenderTargets[SceneColor].Texture; }
-	const FTexture2DRHIRef& GetSceneColorLDRTexture() const { return RenderTargets[LightAttenuation0].Texture; }
+	const FTexture2DRHIRef& GetSceneColorTexture() const { return RenderTargets[GetSceneColorTarget(FALSE)].Texture; }
+	const FTexture2DRHIRef& GetSceneColorLDRTexture() const { return RenderTargets[GetSceneColorTarget(TRUE)].Texture; }
 	const FTextureRHIRef& GetLUTBlendTexture() const;
 	const FTexture2DRHIRef& GetSceneDepthTexture() const { return RenderTargets[SceneDepthZ].Texture; }
     const FTexture2DRHIRef& GetStereoFixTexture() const { return RenderTargets[StereoFix].Texture; } 
@@ -459,6 +511,9 @@ public:
 	const FTexture2DRHIRef& GetAOHistoryTexture() const { return RenderTargets[AOHistory].Texture; }
 	const FTexture2DRHIRef& GetVelocityTexture() const { return RenderTargets[VelocityBuffer].Texture; }
 	const FTexture2DRHIRef& GetQuarterSizeSceneColorTexture() const { return RenderTargets[QuarterSizeSceneColor].Texture; }
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UBOOL UsesSplitFogVolumeIntegral() const { return GRHIShaderPlatform == SP_PCD3D_SM2; }
+#endif
 	const FTexture2DRHIRef& GetFogFrontfacesIntegralAccumulationTexture() const { return RenderTargets[FogFrontfacesIntegralAccumulation].Texture; }	
 	const FTexture2DRHIRef& GetFogBackfacesIntegralAccumulationTexture() const { return RenderTargets[FogBackfacesIntegralAccumulation].Texture; }
 	const FTexture2DRHIRef& GetHitProxyTexture() const { return RenderTargets[HitProxy].Texture; }
@@ -532,8 +587,8 @@ public:
 
 	const FSurfaceRHIRef& GetFilterColorSurface(FSceneRenderTargetIndex FilterColorIndex) const;
 	const FSurfaceRHIRef& GetSceneColorRawSurface() const						{ return RenderTargets[SceneColorRaw].Surface; }
-	const FSurfaceRHIRef& GetSceneColorSurface() const							{ return RenderTargets[SceneColor].Surface; }
-	const FSurfaceRHIRef& GetSceneColorLDRSurface() const						{ return RenderTargets[LightAttenuation0].Surface; }
+	const FSurfaceRHIRef& GetSceneColorSurface() const { return RenderTargets[GetSceneColorTarget(FALSE)].Surface; }
+	const FSurfaceRHIRef& GetSceneColorLDRSurface() const { return RenderTargets[GetSceneColorTarget(TRUE)].Surface; }
 	const FSurfaceRHIRef& GetSceneDepthSurface() const							{ return RenderTargets[SceneDepthZ].Surface; }
 	const FSurfaceRHIRef& GetSmallDepthSurface() const							{ return RenderTargets[SmallDepthZ].Surface; }
 	const FSurfaceRHIRef& GetReflectionSmallDepthSurface() const				{ return RenderTargets[ReflectionSmallDepthZ].Surface; }
@@ -600,7 +655,11 @@ public:
 	UBOOL IsHardwarePCFSupported() const;
 	inline UBOOL IsFetch4Supported() const 
 	{
+#if UE3_RETAIL_TD
+		return GSupportsFetch4;
+#else
 		return GSystemSettings.bAllowHardwareShadowFiltering && GSupportsFetch4;
+#endif
 	}
 
 	UINT GetBufferSizeX() const { return BufferSizeX; }
@@ -650,6 +709,21 @@ public:
 	/** TRUE if the shared surface memory used for SceneColor and SceneColorRaw contains the raw format. */
 	UBOOL bSceneColorTextureIsRaw;
 
+private:
+	ESceneRenderTargetTypes GetSceneColorTarget(UBOOL bLDR) const
+	{
+#if UE3_RETAIL_TD
+		if (bFinalPostProcess)
+			return SceneColorUI;
+#endif
+		return bLDR ? LightAttenuation0 : SceneColor;
+	}
+#if UE3_RETAIL_TD
+	UBOOL bFinalPostProcess;
+	void ResolveRetailSceneColor(ESceneRenderTargetTypes Index, const FResolveRect& Rect, UBOOL bKeepOriginalSurface);
+#endif
+public:
+
 	/** TRUE if TranslucencyDominantLightAttenuationTexture has been populated with meaningful results. */
 	UBOOL bResolvedTranslucencyDominantLightAttenuationTexture;
 
@@ -660,6 +734,9 @@ protected:
 	FSceneRenderTargets(): 
 		bAOHistoryNeedsCleared(FALSE),
 		bSceneColorTextureIsRaw(FALSE),
+#if UE3_RETAIL_TD
+		bFinalPostProcess(FALSE),
+#endif
 		bResolvedTranslucencyDominantLightAttenuationTexture(FALSE),
 		BufferSizeX(0), 
 		BufferSizeY(0), 
@@ -749,6 +826,10 @@ private:
         /** combination of ESceneRenderTargetFlags */
 		DWORD Flags;
 	};
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void InitBicubicLightMapTexture();
+	FTexture2DRHIRef BicubicLightMapTexture;
+#endif
 	/** static array of all the scene render targets */
 	FSceneRenderTargetItem RenderTargets[MAX_SCENE_RENDERTARGETS];
 	/** Current backbuffer */
@@ -787,6 +868,9 @@ private:
 	// are replaced by the capture surfaces.
 	FSceneRenderTargetItem BackupSceneColor;
 	FSceneRenderTargetItem BackupSceneDepthZ;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FToneMappingRenderTargets ToneMappingTargets;
+#endif
 };
 
 /** The global render targets used for scene rendering. */

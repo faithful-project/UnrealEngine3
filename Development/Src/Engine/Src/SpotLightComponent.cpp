@@ -9,7 +9,26 @@
 #include "PointLightSceneInfo.h"
 
 IMPLEMENT_CLASS(USpotLightComponent);
+#if UE3_RETAIL_TD
+#if defined(_WIN32) && !defined(_WIN64)
+static_assert(sizeof(USpotLightComponent) == 0x220);
+static_assert(offsetof(USpotLightComponent, InnerConeAngle) == 0x200);
+static_assert(offsetof(USpotLightComponent, OuterConeAngle) == 0x204);
+static_assert(offsetof(USpotLightComponent, PreviewInnerCone) == 0x208);
+static_assert(offsetof(USpotLightComponent, PreviewOuterCone) == 0x20c);
+static_assert(offsetof(USpotLightComponent, SpotLightPenumbraAngle) == 0x210);
+#endif
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassSpotLightComponent()
+{
+	return USpotLightComponent::StaticClass();
+}
+}
+#else
 IMPLEMENT_CLASS(UDominantSpotLightComponent);
+#endif
 
 /**
  * The spot light policy for TMeshLightingDrawingPolicy.
@@ -18,6 +37,9 @@ class FSpotLightPolicy
 {
 public:
 	typedef class FSpotLightSceneInfo SceneInfoType;
+#if UE3_RETAIL_TD
+	static const BYTE RetailLightKind = LightType_Spot;
+#endif
 	class VertexParametersType
 	{
 	public:
@@ -45,7 +67,9 @@ public:
 			LightColorAndFalloffExponentParameter.Bind(ParameterMap,TEXT("LightColorAndFalloffExponent"),TRUE);
 		}
 		void SetLight(FShader* PixelShader,const FSpotLightSceneInfo* Light,const FSceneView* View) const;
+#if !UE3_RETAIL_TD
 		void SetLightMesh(FShader* PixelShader,const FPrimitiveSceneInfo* PrimitiveSceneInfo,const SceneInfoType* Light,UBOOL bApplyLightFunctionDisabledBrightness) const;
+#endif
 		void Serialize(FArchive& Ar)
 		{
 			Ar << SpotAnglesParameter;
@@ -58,6 +82,7 @@ public:
 		FShaderParameter LightColorAndFalloffExponentParameter;
 	};
 
+#if !UE3_RETAIL_TD
 	/**
 	* Modulated shadow shader params associated with this light policy
 	*/
@@ -93,8 +118,9 @@ public:
 		/** spot light cone cut-off angles */
 		FShaderParameter SpotAnglesParam;
 	};
+#endif
 
-	static UBOOL ShouldCacheStaticLightingShaders()
+	static constexpr UBOOL ShouldCacheStaticLightingShaders()
 	{
 		return TRUE;
 	}
@@ -130,6 +156,7 @@ public:
 	/** Sine of the spot light's outer cone angle. */
 	FLOAT SinOuterCone;
 
+#if !UE3_RETAIL_TD
 	/** 1 / Tangent of the spot light's outer cone angle. */
 	FLOAT InvTanOuterCone;
 
@@ -138,6 +165,7 @@ public:
 
 	/** 1 / (appCos(ClampedInnerLightShaftConeAngle) - CosLightShaftConeAngle) */
 	FLOAT InvCosLightShaftConeDifference;
+#endif
 
 	/** Initialization constructor. */
 	FSpotLightSceneInfo(const USpotLightComponent* Component):
@@ -150,6 +178,7 @@ public:
 		SinOuterCone = appSin(ClampedOuterConeAngle);
 		CosInnerCone = appCos(ClampedInnerConeAngle);
 		InvCosConeDifference = 1.0f / (CosInnerCone - CosOuterCone);
+#if !UE3_RETAIL_TD
 		InvTanOuterCone = 1.0f / appTan(ClampedOuterConeAngle);
 		const FLOAT ClampedOuterLightShaftConeAngle = Clamp(Component->LightShaftConeAngle * (FLOAT)PI / 180.0f, 0.001f, 89.0f * (FLOAT)PI / 180.0f + 0.001f);
 		// Use half the outer light shaft cone angle as the inner angle to provide a nice falloff
@@ -157,6 +186,7 @@ public:
 		const FLOAT ClampedInnerLightShaftConeAngle = .5f * ClampedOuterLightShaftConeAngle;
 		CosLightShaftConeAngle = appCos(ClampedOuterLightShaftConeAngle);
 		InvCosLightShaftConeDifference = 1.0f / (appCos(ClampedInnerLightShaftConeAngle) - CosLightShaftConeAngle);
+#endif
 	}
 
 	/** Accesses parameters needed for rendering the light. */
@@ -176,6 +206,7 @@ public:
 		SpotAngles = FVector2D(CosOuterCone, InvCosConeDifference);
 	}
 
+#if !UE3_RETAIL_TD
 	virtual void DetachPrimitive(const FLightPrimitiveInteraction& Interaction) 
 	{
 		DetachPrimitiveShared(Interaction);
@@ -185,6 +216,7 @@ public:
 	{
 		AttachPrimitiveShared(Interaction);
 	}
+#endif
 
 	virtual FLinearColor GetDirectIntensity(const FVector& Point) const
 	{
@@ -219,6 +251,7 @@ public:
 		return FALSE;
 	}
 	
+#if !UE3_RETAIL_TD
 	/**
 	 * Sets up a projected shadow initializer for shadows from the entire scene.
 	 * @return True if the whole-scene projected shadow should be used.
@@ -245,6 +278,7 @@ public:
 			INDEX_NONE
 			);
 	}
+#endif
 
 	virtual const FSpotLightSceneInfo* GetSpotLightInfo() const { return this; }
 
@@ -265,7 +299,11 @@ void FSpotLightPolicy::VertexParametersType::SetLight(ShaderRHIParamRef Shader,c
 		Shader,
 		LightPositionAndInvRadiusParameter,
 		FVector4(
+#if UE3_RETAIL_TD
+			Light->GetOrigin(),
+#else
 			Light->GetOrigin() + View->PreViewTranslation,
+#endif
 			Light->InvRadius
 			)
 		);
@@ -275,8 +313,13 @@ void FSpotLightPolicy::PixelParametersType::SetLight(FShader* PixelShader,const 
 {
 	SetPixelShaderValue(PixelShader->GetPixelShader(),SpotAnglesParameter,FVector4(Light->CosOuterCone,Light->InvCosConeDifference,0,0));
 	SetPixelShaderValue(PixelShader->GetPixelShader(),SpotDirectionParameter,Light->GetDirection());
+#if UE3_RETAIL_TD
+	SetPixelShaderValue(PixelShader->GetPixelShader(), LightColorAndFalloffExponentParameter,
+		FVector4(Light->Color.R, Light->Color.G, Light->Color.B, Light->FalloffExponent));
+#endif
 }
 
+#if !UE3_RETAIL_TD
 void FSpotLightPolicy::PixelParametersType::SetLightMesh(FShader* PixelShader,const FPrimitiveSceneInfo* PrimitiveSceneInfo,const SceneInfoType* Light,UBOOL bApplyLightFunctionDisabledBrightness) const
 {
 	FLOAT ShadowFactor = IsDominantLightType(Light->LightType) ? PrimitiveSceneInfo->DominantShadowFactor : 1.0f;
@@ -329,6 +372,7 @@ void SetSpotLightShaftParameters(
 		SetPixelShaderValue(Shader->GetPixelShader(), SpotAnglesParameter, FVector2D(SpotLightInfo->CosLightShaftConeAngle, SpotLightInfo->InvCosLightShaftConeDifference));
 	}
 }
+#endif
 
 FLightSceneInfo* USpotLightComponent::CreateSceneInfo() const
 {
@@ -375,7 +419,9 @@ void USpotLightComponent::Attach()
 		PreviewInnerCone->ConeRadius = Radius;
 		PreviewInnerCone->ConeAngle = InnerConeAngle;
 		PreviewInnerCone->Translation = Translation;
+#if !UE3_RETAIL_TD
 		PreviewInnerCone->Rotation = Rotation;
+#endif
 	}
 
 	if ( PreviewOuterCone )
@@ -383,10 +429,13 @@ void USpotLightComponent::Attach()
 		PreviewOuterCone->ConeRadius = Radius;
 		PreviewOuterCone->ConeAngle = OuterConeAngle;
 		PreviewOuterCone->Translation = Translation;
+#if !UE3_RETAIL_TD
 		PreviewOuterCone->Rotation = Rotation;
+#endif
 	}
 }
 
+#if !UE3_RETAIL_TD
 void USpotLightComponent::SetRotation( FRotator NewRotation )
 {
 	Rotation = NewRotation;
@@ -407,6 +456,7 @@ void USpotLightComponent::SetTransformedToWorld()
 	LightToWorld.RemoveScaling();
 	WorldToLight = LightToWorld.InverseSafe();
 }
+#endif
 
 FLinearColor USpotLightComponent::GetDirectIntensity(const FVector& Point) const
 {
@@ -456,6 +506,7 @@ void USpotLightComponent::PostLoad()
 	}
 }
 
+#if !UE3_RETAIL_TD
 void UDominantSpotLightComponent::Serialize(FArchive& Ar)
 {
 	if (Ar.Ver() >= VER_SPOTLIGHT_DOMINANTSHADOW_TRANSITION)
@@ -809,3 +860,4 @@ void FDynamicallyShadowedMultiTypeLightLightMapPolicy::SetMesh(
 		PixelShaderParameters->ForwardShadowingParameters.Set(View, PixelShader, ElementData.bOverrideDynamicShadowsOnTranslucency, ElementData.TranslucentPreShadowInfo);
 	}
 }
+#endif

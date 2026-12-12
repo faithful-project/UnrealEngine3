@@ -5,7 +5,7 @@
 
 #include "EnginePrivate.h"
 #include "ScenePrivate.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 
 IMPLEMENT_CLASS(UClient);
 
@@ -839,9 +839,14 @@ void FViewport::EndRenderFrame( UBOOL bPresent, UBOOL bLockToVsync )
 {
 	check( IsInRenderingThread() );
 
+#if UE3_RETAIL_TD
+	RHIEndDrawingViewport(GetViewportRHI(), bPresent, bLockToVsync);
+#else
 	extern UBOOL GIsCurrentlyPrecaching;
 	RHIEndDrawingViewport( GetViewportRHI(), GIsCurrentlyPrecaching ? FALSE : bPresent, bLockToVsync );
+#endif
 
+#if !UE3_RETAIL_TD
 	//grab the new transform out of the proxies for next frame
 	FScene::UpdateMotionBlurCache();
 
@@ -856,6 +861,7 @@ void FViewport::EndRenderFrame( UBOOL bPresent, UBOOL bLockToVsync )
 			FScene::ClearStaleMotionBlurInfo();
 		}
 	}
+#endif
 
 	// Notify GSceneRenderTargets of our current backbuffer.
 	GSceneRenderTargets.SetBackBuffer( RHIGetViewportBackBuffer( GetViewportRHI() ), RHIGetViewportDepthBuffer( GetViewportRHI() ) );
@@ -965,6 +971,7 @@ void FViewport::Draw( UBOOL bShouldPresent /*= TRUE */)
 		    }
 	    }
 
+#if !UE3_RETAIL_TD
 		// Reset the camera cut flags
 		for(INT PlayerIndex = 0;PlayerIndex < GEngine->GamePlayers.Num();PlayerIndex++)
 		{
@@ -974,6 +981,7 @@ void FViewport::Draw( UBOOL bShouldPresent /*= TRUE */)
 				Player->Actor->bCameraCut = FALSE;
 			}
 		}
+#endif
 
 		// countdown the present delay, and then stop the movie at the end
 		// this doesn't need to be on rendering thread as long as we have a long enough delay (2 or 3 frames), because
@@ -1227,44 +1235,6 @@ void FViewport::UpdateViewportRHI(UBOOL bDestroyed,UINT NewSizeX,UINT NewSizeY,U
 }
 
 /**
- * Calculates the view inside the viewport when the aspect ratio is locked.
- * Used for creating cinematic bars.
- * @param Aspect [in] ratio to lock to
- * @param CurrentX [in][out] coordinates of aspect locked view
- * @param CurrentY [in][out]
- * @param CurrentSizeX [in][out] size of aspect locked view
- * @param CurrentSizeY [in][out]
- */
-void FViewport::CalculateViewExtents( FLOAT AspectRatio, INT& CurrentX, INT& CurrentY, UINT& CurrentSizeX, UINT& CurrentSizeY )
-{
-	// the viewport's SizeX/SizeY may not always match the GetDesiredAspectRatio(), so adjust the requested AspectRatio to compensate
-	FLOAT AdjustedAspectRatio = AspectRatio / (GetDesiredAspectRatio() / ((FLOAT)GetSizeX() / (FLOAT)GetSizeY()));
-
-	// If desired, enforce a particular aspect ratio for the render of the scene. 
-	// Results in black bars at top/bottom etc.
-	FLOAT AspectRatioDifference = AdjustedAspectRatio - ( ( FLOAT ) CurrentSizeX ) / ( ( FLOAT )CurrentSizeY );
-
-	if( ::Abs( AspectRatioDifference ) > 0.01f )
-	{
-		// If desired aspect ratio is bigger than current - we need black bars on top and bottom.
-		if( AspectRatioDifference > 0.0f )
-		{
-			// Calculate desired Y size.
-			INT NewSizeY = appRound( ( ( FLOAT )CurrentSizeX ) / AdjustedAspectRatio );
-			CurrentY = appRound( 0.5f * ( ( FLOAT )( CurrentSizeY - NewSizeY ) ) );
-			CurrentSizeY = NewSizeY;
-		}
-		// Otherwise - will place bars on the sides.
-		else
-		{
-			INT NewSizeX = appRound( ( ( FLOAT )CurrentSizeY ) * AdjustedAspectRatio );
-			CurrentX = appRound( 0.5f * ( ( FLOAT )( CurrentSizeX - NewSizeX ) ) );
-			CurrentSizeX = NewSizeX;
-		}
-	}
-}
-
-/**
  *	Sets a viewport client if one wasn't provided at construction time.
  *	@param InViewportClient	- The viewport client to set.
  **/
@@ -1431,6 +1401,9 @@ void UClient::InitializeIntrinsicPropertyValues()
 {
 	InitialButtonRepeatDelay = 0.2f;
 	ButtonRepeatDelay = 0.1f;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Contrast = 1.0f;
+#endif
 }
 /**
  * Exec handler used to parse console commands.
@@ -1489,3 +1462,25 @@ void FInputLatencyTimer::GameThreadTick()
 
 FInputLatencyTimer GInputLatencyTimer( 2.0f );
 
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UClient) == 0x54);
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+#endif
+static_assert(offsetof(UClient, DisplayGamma) == 0x44);
+static_assert(offsetof(UClient, Contrast) == 0x48);
+static_assert(offsetof(UClient, InitialButtonRepeatDelay) == 0x4c);
+static_assert(offsetof(UClient, ButtonRepeatDelay) == 0x50);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+#endif
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassClient() { return UClient::StaticClass(); }
+}
+#endif

@@ -101,13 +101,21 @@ protected:
  * Sends a message to the rendering thread to initialize a resource.
  * This is called in the game thread.
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern void BeginInitResource(FRenderResource* Resource, UBOOL bDeferred = FALSE);
+#else
 extern void BeginInitResource(FRenderResource* Resource);
+#endif
 
 /**
  * Sends a message to the rendering thread to update a resource.
  * This is called in the game thread.
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern void BeginUpdateResourceRHI(FRenderResource* Resource, UBOOL bDeferred = FALSE);
+#else
 extern void BeginUpdateResourceRHI(FRenderResource* Resource);
+#endif
 
 /**
  * Sends a message to the rendering thread to release a resource.
@@ -148,6 +156,9 @@ public:
 	 * and no gamma-correction in the shader.
 	 */
 	UBOOL				bIgnoreGammaConversions;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UBOOL bUseWorldCubeMapOverride;
+#endif
 
 	/**
 	 * Default constructor, initializing last render time.
@@ -158,6 +169,9 @@ public:
 	, LastRenderTime(-FLT_MAX)
 	, bGreyScaleFormat(FALSE)
 	, bIgnoreGammaConversions(FALSE)
+#if UE3_RETAIL_NATIVE_LOOKUP
+	, bUseWorldCubeMapOverride(FALSE)
+#endif
 	{}
 
 	// Destructor

@@ -13,10 +13,31 @@ class USkeletalMeshComponent;
  * Probes added to the scene for rendering captures to a target texture
  * For use on the rendering thread
  */
+#if UE3_RETAIL_TD
+#pragma pack(push, 4)
+#endif
 class FSceneCaptureProbe
 {
 public:
 	
+#if UE3_RETAIL_TD
+	FSceneCaptureProbe(const AActor* InViewActor, UTextureRenderTarget* InTextureTarget,
+		const EShowFlags& InShowFlags, const FLinearColor& InBackgroundColor, FLOAT InFrameRate,
+		const UPostProcessChain* InPostProcess, FSceneViewStateInterface* InViewState,
+		UBOOL bInSkipUpdateIfOwnerOccluded, FLOAT InMaxUpdateDist, FLOAT InMaxStreamingUpdateDist)
+		: ViewActor(InViewActor)
+		, ShowFlags(InShowFlags)
+		, TextureTarget(InTextureTarget)
+		, BackgroundColor(InBackgroundColor)
+		, PostProcess(InPostProcess)
+		, LastCaptureTime(0.0f)
+		, ViewState(InViewState)
+		, TimeBetweenCaptures(InFrameRate > 0.0f ? 1.0f / InFrameRate : 0.0f)
+		, bSkipUpdateIfOwnerOccluded(bInSkipUpdateIfOwnerOccluded)
+		, MaxUpdateDistSq(Square(InMaxUpdateDist))
+		, MaxStreamingUpdateDistSq(Square(InMaxStreamingUpdateDist))
+	{}
+#else
 	/** 
 	* Constructor (default) 
 	*/
@@ -51,6 +72,8 @@ public:
 		,   MaxViewDistanceOverrideSq(Square(InMaxViewDistanceOverride))
 	{
 	}
+
+#endif
 
 	/** 
 	* Destructor 
@@ -137,6 +160,20 @@ public:
 	*/
 	virtual void Update(const UPrimitiveComponent * Component) {};
 
+#if UE3_RETAIL_TD
+protected:
+	const AActor* ViewActor;
+	EShowFlags ShowFlags;
+	UTextureRenderTarget* TextureTarget;
+	FLinearColor BackgroundColor;
+	const UPostProcessChain* PostProcess;
+	FLOAT LastCaptureTime;
+	FSceneViewStateInterface* ViewState;
+	FLOAT TimeBetweenCaptures;
+	UBOOL bSkipUpdateIfOwnerOccluded;
+	FLOAT MaxUpdateDistSq;
+	FLOAT MaxStreamingUpdateDistSq;
+#else
 	/**
 	 * Sets the given proxies as the post-process proxies to render in the scene.
 	 *
@@ -181,8 +218,13 @@ protected:
 	FLOAT MaxViewDistanceOverrideSq;
 	/** An array of view states, one for each view, for occlusion.  These are only accessed on the rendering thread. */
 	TArray<FSceneViewStateInterface*> ViewStates;
+#endif
 };
+#if UE3_RETAIL_TD
+#pragma pack(pop)
+#endif
 
+#if !UE3_RETAIL_TD
 /** 
  * Renders a scene to a 2D texture target
  * These can be added to a scene without a corresponding 
@@ -424,7 +466,7 @@ public:
 		const FLOAT InMaxViewDistanceOverride,
 		const FPlane& InMirrorPlane
 		)
-		:	FSceneCaptureProbe(InViewActor,InTextureTarget,InShowFlags,InBackgroundColor,InFrameRate,InPostProcess,bInUseMainScenePostProcessSettings,bSkipUpdateIfTextureUsersOccluded,bInSkipUpdateIfOwnerOccluded,bInSkipPrepass,InMaxUpdateDist,InMaxStreamingUpdateDist,InMaxViewDistanceOverride)
+		:	FSceneCaptureProbe(InViewActor,InTextureTarget,InShowFlags,InBackgroundColor,InFrameRate,InPostProcess,bInUseMainScenePostProcessSettings,bInSkipUpdateIfTextureUsersOccluded,bInSkipUpdateIfOwnerOccluded,bInSkipPrepass,InMaxUpdateDist,InMaxStreamingUpdateDist,InMaxViewDistanceOverride)
 		,	MirrorPlane(InMirrorPlane)
 	{
 	}
@@ -478,7 +520,7 @@ public:
         const AActor* InDestViewActor,
 		const FPlane& InClipPlane
 		)
-		:	FSceneCaptureProbe(InViewActor,InTextureTarget,InShowFlags,InBackgroundColor,InFrameRate,InPostProcess,bInUseMainScenePostProcessSettings,bSkipUpdateIfTextureUsersOccluded,bInSkipUpdateIfOwnerOccluded,bInSkipPrepass,InMaxUpdateDist,InMaxStreamingUpdateDist,InMaxViewDistanceOverride)
+		:	FSceneCaptureProbe(InViewActor,InTextureTarget,InShowFlags,InBackgroundColor,InFrameRate,InPostProcess,bInUseMainScenePostProcessSettings,bInSkipUpdateIfTextureUsersOccluded,bInSkipUpdateIfOwnerOccluded,bInSkipPrepass,InMaxUpdateDist,InMaxStreamingUpdateDist,InMaxViewDistanceOverride)
 		,	SrcToDestChangeBasisM(InSrcToDestChangeBasisM)
 		,	DestViewActor(InDestViewActor ? InDestViewActor : InViewActor)
 		,	ClipPlane(InClipPlane)
@@ -536,3 +578,5 @@ private:
 	/** view family of parent needed for rendering a scene capture */
 	const FSceneViewFamily* ParentViewFamily;
 };
+
+#endif // !UE3_RETAIL_TD

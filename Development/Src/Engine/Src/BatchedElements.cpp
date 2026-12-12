@@ -6,6 +6,28 @@
 #include "EnginePrivate.h"
 #include "BatchedElements.h"
 
+namespace
+{
+#if UE3_RETAIL_TD
+constexpr const TCHAR* SimpleElementTextureParameterName = TEXT("Texture");
+#else
+constexpr const TCHAR* SimpleElementTextureParameterName = TEXT("InTexture");
+#endif
+
+FLOAT GetSimpleElementGammaTargetBias(ESimpleElementBlendMode BlendMode)
+{
+	if (BlendMode == SE_BLEND_Modulate
+#if !UE3_RETAIL_TD
+		|| BlendMode == SE_BLEND_ModulateAndAdd
+#endif
+		)
+	{
+		return 1.0f;
+	}
+	return appPow(2.0f,GCurrentColorExpBias);
+}
+}
+
 /**
  * Simple pixel shader that just reads from a texture
  * This is used for resolves and needs to be as efficient as possible
@@ -20,9 +42,11 @@ public:
 	FSimpleElementPixelShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer):
 		FGlobalShader(Initializer)
 	{
-		TextureParameter.Bind(Initializer.ParameterMap,TEXT("InTexture"));
+		TextureParameter.Bind(Initializer.ParameterMap,SimpleElementTextureParameterName);
 		TextureComponentReplicateParameter.Bind(Initializer.ParameterMap,TEXT("TextureComponentReplicate"),TRUE);
+#if !UE3_RETAIL_TD
 		TextureComponentReplicateAlphaParameter.Bind(Initializer.ParameterMap,TEXT("TextureComponentReplicateAlpha"));
+#endif
 	}
 	FSimpleElementPixelShader() {}
 
@@ -30,7 +54,9 @@ public:
 	{
 		SetTextureParameter(GetPixelShader(),TextureParameter,Texture);
 		SetPixelShaderValue(GetPixelShader(),TextureComponentReplicateParameter,Texture->bGreyScaleFormat ? FLinearColor(1,0,0,0) : FLinearColor(0,0,0,0));
+#if !UE3_RETAIL_TD
 		SetPixelShaderValue(GetPixelShader(),TextureComponentReplicateAlphaParameter,Texture->bGreyScaleFormat ? FLinearColor(1,0,0,0) : FLinearColor(0,0,0,1));
+#endif
 		RHISetRenderTargetBias(appPow(2.0f,GCurrentColorExpBias));
 	}
 
@@ -39,14 +65,18 @@ public:
 		UBOOL bShaderHasOutdatedParameters = FShader::Serialize(Ar);
 		Ar << TextureParameter;
 		Ar << TextureComponentReplicateParameter;
+#if !UE3_RETAIL_TD
 		Ar << TextureComponentReplicateAlphaParameter;
+#endif
 		return bShaderHasOutdatedParameters;
 	}
 
 private:
 	FShaderResourceParameter TextureParameter;
 	FShaderParameter TextureComponentReplicateParameter;
+#if !UE3_RETAIL_TD
 	FShaderParameter TextureComponentReplicateAlphaParameter;
+#endif
 };
 
 /**
@@ -70,7 +100,7 @@ public:
 	{
 		FSimpleElementPixelShader::SetParameters(Texture);
 		SetPixelShaderValue(GetPixelShader(),GammaParameter,Gamma);
-		RHISetRenderTargetBias(((BlendMode == SE_BLEND_Modulate) || (BlendMode == SE_BLEND_ModulateAndAdd)) ? 1.0f : appPow(2.0f,GCurrentColorExpBias));
+		RHISetRenderTargetBias(GetSimpleElementGammaTargetBias(BlendMode));
 	}
 
 	virtual UBOOL Serialize(FArchive& Ar)
@@ -105,7 +135,7 @@ public:
 	{
 		FSimpleElementGammaPixelShader::SetParameters(Texture,Gamma,BlendMode);
 		SetPixelShaderValue(GetPixelShader(),ClipRefParameter,ClipRef);
-		RHISetRenderTargetBias(((BlendMode == SE_BLEND_Modulate) || (BlendMode == SE_BLEND_ModulateAndAdd)) ? 1.0f : appPow(2.0f,GCurrentColorExpBias));
+		RHISetRenderTargetBias(GetSimpleElementGammaTargetBias(BlendMode));
 	}
 
 	virtual UBOOL Serialize(FArchive& Ar)
@@ -119,6 +149,7 @@ private:
 	FShaderParameter ClipRefParameter;
 };
 
+#if !UE3_RETAIL_TD
 /**
 * A pixel shader for rendering a masked texture using signed distance filed for alpha on a simple element.
 */
@@ -243,6 +274,7 @@ private:
 	/** outline glow inner radius */
 	FShaderParameter GlowInnerRadiusParameter;
 };
+#endif
 
 /**
  * A pixel shader for rendering a texture on a simple element.
@@ -254,14 +286,18 @@ public:
 
 	static UBOOL ShouldCache(EShaderPlatform Platform) 
 	{ 
-		return IsPCPlatform(Platform); 
+#if UE3_RETAIL_TD
+		return Platform == SP_PCD3D_SM2 || Platform == SP_PCD3D_SM3 || Platform == SP_PCD3D_SM4;
+#else
+		return IsPCPlatform(Platform);
+#endif
 	}
 
 
 	FSimpleElementHitProxyPixelShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer):
 		FShader(Initializer)
 	{
-		TextureParameter.Bind(Initializer.ParameterMap,TEXT("InTexture"));
+		TextureParameter.Bind(Initializer.ParameterMap,SimpleElementTextureParameterName);
 	}
 	FSimpleElementHitProxyPixelShader() {}
 
@@ -282,6 +318,7 @@ private:
 };
 
 
+#if !UE3_RETAIL_TD
 /**
 * A pixel shader for rendering a texture with the ability to weight the colors for each channel.
 * The shader also features the ability to view alpha channels and desaturate any red, green or blue channels
@@ -335,8 +372,7 @@ private:
 	FShaderParameter ColorWeightsParameter; 
 	FShaderParameter GammaParameter;
 };
-
-
+#endif
 
 /**
  * A vertex shader for rendering a texture on a simple element.
@@ -393,14 +429,28 @@ private:
 	FShaderParameter TransformParameter;
 };
 
-// Shader implementations.
-IMPLEMENT_SHADER_TYPE(,FSimpleElementPixelShader,TEXT("SimpleElementPixelShader"),TEXT("Main"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
-IMPLEMENT_SHADER_TYPE(,FSimpleElementGammaPixelShader,TEXT("SimpleElementPixelShader"),TEXT("GammaMain"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
-IMPLEMENT_SHADER_TYPE(,FSimpleElementMaskedGammaPixelShader,TEXT("SimpleElementPixelShader"),TEXT("GammaMaskedMain"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
+namespace
+{
+#if UE3_RETAIL_TD
+constexpr INT SimpleElementShaderMinVersion = 502;
+constexpr INT SimpleElementShaderMinLicenseeVersion = 40;
+#else
+constexpr INT SimpleElementShaderMinVersion = VER_SIMPLE_ELEMENT_SHADER_VER0;
+constexpr INT SimpleElementShaderMinLicenseeVersion = 0;
+#endif
+}
+
+IMPLEMENT_SHADER_TYPE(,FSimpleElementPixelShader,TEXT("SimpleElementPixelShader"),TEXT("Main"),SF_Pixel,SimpleElementShaderMinVersion,SimpleElementShaderMinLicenseeVersion);
+IMPLEMENT_SHADER_TYPE(,FSimpleElementGammaPixelShader,TEXT("SimpleElementPixelShader"),TEXT("GammaMain"),SF_Pixel,SimpleElementShaderMinVersion,SimpleElementShaderMinLicenseeVersion);
+IMPLEMENT_SHADER_TYPE(,FSimpleElementMaskedGammaPixelShader,TEXT("SimpleElementPixelShader"),TEXT("GammaMaskedMain"),SF_Pixel,SimpleElementShaderMinVersion,SimpleElementShaderMinLicenseeVersion);
+#if !UE3_RETAIL_TD
 IMPLEMENT_SHADER_TYPE(,FSimpleElementDistanceFieldGammaPixelShader,TEXT("SimpleElementPixelShader"),TEXT("GammaDistanceFieldMain"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
-IMPLEMENT_SHADER_TYPE(,FSimpleElementHitProxyPixelShader,TEXT("SimpleElementHitProxyPixelShader"),TEXT("Main"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
+#endif
+IMPLEMENT_SHADER_TYPE(,FSimpleElementHitProxyPixelShader,TEXT("SimpleElementHitProxyPixelShader"),TEXT("Main"),SF_Pixel,SimpleElementShaderMinVersion,SimpleElementShaderMinLicenseeVersion);
+#if !UE3_RETAIL_TD
 IMPLEMENT_SHADER_TYPE(,FSimpleElementColorChannelMaskPixelShader,TEXT("SimpleElementColorChannelMaskPixelShader"),TEXT("Main"),SF_Pixel,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
-IMPLEMENT_SHADER_TYPE(,FSimpleElementVertexShader,TEXT("SimpleElementVertexShader"),TEXT("Main"),SF_Vertex,VER_SIMPLE_ELEMENT_SHADER_VER0,0);
+#endif
+IMPLEMENT_SHADER_TYPE(,FSimpleElementVertexShader,TEXT("SimpleElementVertexShader"),TEXT("Main"),SF_Vertex,SimpleElementShaderMinVersion,SimpleElementShaderMinLicenseeVersion);
 
 /** The simple element vertex declaration. */
 TGlobalResource<FSimpleElementVertexDeclaration> GSimpleElementVertexDeclaration;
@@ -864,6 +914,7 @@ void FBatchedElements::PrepareShaders(
 				    SetGlobalBoundShaderState( MaskedBoundShaderState, GSimpleElementVertexDeclaration.VertexDeclarationRHI, 
 					    *VertexShader, *MaskedPixelShader, sizeof(FSimpleElementVertex));
 		    }
+#if !UE3_RETAIL_TD
 		    // render distance field elements
 		    else if (
 			    BlendMode == SE_BLEND_MaskedDistanceField || 
@@ -983,6 +1034,7 @@ void FBatchedElements::PrepareShaders(
 				SetGlobalBoundShaderState( ColorChannelMaskShaderState, GSimpleElementVertexDeclaration.VertexDeclarationRHI, 
 					*VertexShader, *ColorChannelMaskPixelShader, sizeof(FSimpleElementVertex));
 			}
+#endif
 		    else
 			{
 				SetBlendState( BlendMode );

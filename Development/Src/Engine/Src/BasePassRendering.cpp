@@ -9,6 +9,7 @@
 /** Whether to use deferred shading, where the base pass outputs G buffer attributes, and lighting passes fetch these attributes and do shading based on them. */
 UBOOL GAllowDeferredShading = TRUE;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Returns TRUE if the given material and primitive can be lit in a deferred pass. */
 UBOOL MeshSupportsDeferredLighting(const FMaterial* Material, const FPrimitiveSceneInfo* PrimitiveSceneInfo)
 {
@@ -23,58 +24,9 @@ UBOOL MeshSupportsDeferredLighting(const FMaterial* Material, const FPrimitiveSc
 	return bSupportsDeferredLighting;
 }
 
+#endif
 /** Whether to replace lightmap textures with solid colors to visualize the mip-levels. */
 UBOOL GVisualizeMipLevels = FALSE;
-
-#if WITH_D3D11_TESSELLATION
-// Typedef is necessary because the C preprocessor thinks the comma in the template parameter list is a comma in the macro parameter list.
-// BasePass Vertex Shader needs to include hull and domain shaders for tessellation, these only compile for D3D11
-#define IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FogDensityPolicyType) \
-	typedef TBasePassVertexShader<LightMapPolicyType,FogDensityPolicyType> TBasePassVertexShader##LightMapPolicyType##FogDensityPolicyType; \
-	IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TBasePassVertexShader##LightMapPolicyType##FogDensityPolicyType,TEXT("BasePassVertexShader"),TEXT("Main"),SF_Vertex,0,0); \
-	typedef TBasePassHullShader<LightMapPolicyType,FogDensityPolicyType> TBasePassHullShader##LightMapPolicyType##FogDensityPolicyType; \
-	IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TBasePassHullShader##LightMapPolicyType##FogDensityPolicyType,TEXT("BasePassTessellationShaders"),TEXT("MainHull"),SF_Hull,0,0); \
-	typedef TBasePassDomainShader<LightMapPolicyType,FogDensityPolicyType> TBasePassDomainShader##LightMapPolicyType##FogDensityPolicyType; \
-	IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TBasePassDomainShader##LightMapPolicyType##FogDensityPolicyType,TEXT("BasePassTessellationShaders"),TEXT("MainDomain"),SF_Domain,0,0); 
-#else
-
-#define IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FogDensityPolicyType) \
-	typedef TBasePassVertexShader<LightMapPolicyType,FogDensityPolicyType> TBasePassVertexShader##LightMapPolicyType##FogDensityPolicyType; \
-	IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TBasePassVertexShader##LightMapPolicyType##FogDensityPolicyType,TEXT("BasePassVertexShader"),TEXT("Main"),SF_Vertex,0,0); 
-#endif
-
-#define IMPLEMENT_BASEPASS_PIXELSHADER_TYPE(LightMapPolicyType,bEnableSkyLight,SkyLightShaderName) \
-	typedef TBasePassPixelShader<LightMapPolicyType,bEnableSkyLight> TBasePassPixelShader##LightMapPolicyType##SkyLightShaderName; \
-	IMPLEMENT_MATERIAL_SHADER_TYPE(template<>,TBasePassPixelShader##LightMapPolicyType##SkyLightShaderName,TEXT("BasePassPixelShader"),TEXT("Main"),SF_Pixel,VER_FIXED_TRANSLUCENT_SHADOW_FILTERING,0);
-
-// Implement a vertex shader for each supported combination of affecting fog primitives
-// These are for forward per-vertex fogging of translucency, opaque materials will always use FNoDensityPolicy
-#define IMPLEMENT_BASEPASS_LIGHTMAPPED_VERTEXONLY_TYPE(LightMapPolicyType) \
-	IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FNoDensityPolicy); \
-	IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FConstantDensityPolicy); \
-	IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FLinearHalfspaceDensityPolicy); \
-	IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FSphereDensityPolicy); \
-	IMPLEMENT_BASEPASS_VERTEXSHADER_TYPE(LightMapPolicyType,FConeDensityPolicy);
-
-// Implement a pixel shader type for skylights and one without, and one vertex shader that will be shared between them
-#define IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(LightMapPolicyType) \
-	IMPLEMENT_BASEPASS_LIGHTMAPPED_VERTEXONLY_TYPE(LightMapPolicyType) \
-	IMPLEMENT_BASEPASS_PIXELSHADER_TYPE(LightMapPolicyType,FALSE,NoSkyLight); \
-	IMPLEMENT_BASEPASS_PIXELSHADER_TYPE(LightMapPolicyType,TRUE,SkyLight);
-
-// Implement shader types per lightmap policy
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FNoLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FDirectionalVertexLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FSimpleVertexLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FDirectionalLightMapTexturePolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FSimpleLightMapTexturePolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FDirectionalLightLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FDynamicallyShadowedMultiTypeLightLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FSHLightAndMultiTypeLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FSHLightLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FShadowedDynamicLightDirectionalVertexLightMapPolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FShadowedDynamicLightDirectionalLightMapTexturePolicy); 
-IMPLEMENT_BASEPASS_LIGHTMAPPED_SHADER_TYPE(FDistanceFieldShadowedDynamicLightDirectionalLightMapTexturePolicy);
 
 #if 1
 /** Draws the translucent mesh with a specific light-map type, and fog volume type */
@@ -87,10 +39,14 @@ void FDrawTranslucentMeshAction::Process(
 			 ) const
 {
 	const UBOOL bIsLitMaterial = Parameters.LightingModel != MLM_Unlit;
+#if UE3_RETAIL_TD
+	const UBOOL bRenderLit = bIsLitMaterial && (View.Family->ShowFlags & SHOW_Lighting) != 0;
+#else
 	const UBOOL bUsePreviewSkyLight = GIsEditor && LightMapPolicyType::bAllowPreviewSkyLight && Parameters.PrimitiveSceneInfo && Parameters.PrimitiveSceneInfo->bStaticShadowing;
 	//Disable fog for objects that are in the foreground DPG (like the aiming players hair)
 	//An alternate solution is to apply fog a 2nd time selectively in the foreground DPG, but at the cost of performance
 	const UBOOL bAllowFog = Parameters.bAllowFog && (Parameters.Mesh.DepthPriorityGroup <= SDPG_World);
+#endif
 
 	TBasePassDrawingPolicy<LightMapPolicyType,FogDensityPolicyType> DrawingPolicy(
 		Parameters.Mesh.VertexFactory,
@@ -98,6 +54,16 @@ void FDrawTranslucentMeshAction::Process(
 		*Parameters.Material,
 		LightMapPolicy,
 		Parameters.BlendMode,
+#if UE3_RETAIL_TD
+		bRenderLit && Parameters.PrimitiveSceneInfo && Parameters.PrimitiveSceneInfo->HasDynamicSkyLighting(),
+		FALSE, // Dynamic meshes do not use bicubic baked lighting.
+		FALSE,
+		!bRenderLit,
+		FALSE,
+		FALSE,
+		FALSE,
+		Parameters.bAllowFog
+#else
 		Parameters.PrimitiveSceneInfo && (Parameters.PrimitiveSceneInfo->HasDynamicSkyLighting() || bUsePreviewSkyLight) && bIsLitMaterial,
 		(View.Family->ShowFlags & SHOW_ShaderComplexity) != 0,
 		bDrawLitTranslucencyUnlit,
@@ -105,6 +71,7 @@ void FDrawTranslucentMeshAction::Process(
 		bRenderingToDoFBlurBuffer,
 		View.Family->bWriteOpacityToAlpha,
 		bAllowFog
+#endif
 		);
 	DrawingPolicy.DrawShared(
 		&View,
@@ -127,7 +94,9 @@ void FDrawTranslucentMeshAction::Process(
 	}
 }
 
+#if !UE3_RETAIL_TD
 extern void TransitionToFullResolutionTranslucency(const FViewInfo& View, UBOOL& bRenderingToLowResTranslucencyBuffer);
+#endif
 
 /**
  * Render a dynamic mesh using a translucent draw policy
@@ -143,6 +112,40 @@ UBOOL FTranslucencyDrawingPolicyFactory::DrawDynamicMesh(
 	FHitProxyId HitProxyId
 	)
 {
+#if UE3_RETAIL_TD
+	const FMaterial* Material = Mesh.MaterialRenderProxy->GetMaterial();
+	const EBlendMode BlendMode = Material->GetBlendMode();
+	if (!IsTranslucentBlendMode(BlendMode))
+	{
+		return FALSE;
+	}
+	if (Material->IsUsedWithFogVolumes())
+	{
+		return RenderFogVolume(&View, Mesh, bBackFace, bPreFog, PrimitiveSceneInfo, HitProxyId);
+	}
+
+	const UBOOL bDecal = Material->IsDecalMaterial();
+	if ((bPreFog && !bDecal) || (!bPreFog && bDecal && BlendMode == BLEND_Modulate))
+	{
+		return FALSE;
+	}
+
+	const UBOOL bDisableDepthTesting = Material->NeedsDepthTestDisabled();
+	if (bDisableDepthTesting)
+	{
+		RHISetDepthState(TStaticDepthState<FALSE,CF_Always>::GetRHI());
+	}
+
+	ProcessBasePassMesh(
+		FProcessBasePassMeshParameters(Mesh, Material, PrimitiveSceneInfo, !bPreFog),
+		FDrawTranslucentMeshAction(View, bBackFace));
+
+	if (bDisableDepthTesting)
+	{
+		RHISetDepthState(TStaticDepthState<FALSE,CF_LessEqual>::GetRHI());
+	}
+	return TRUE;
+#else
 	UBOOL bDirty = FALSE;
 
 	// Determine the mesh's material and blend mode.
@@ -349,6 +352,7 @@ UBOOL FTranslucencyDrawingPolicyFactory::DrawDynamicMesh(
 		}
 	}
 	return bDirty;
+#endif
 }
 #endif
 
@@ -371,6 +375,7 @@ public:
 		return (ESceneDepthPriorityGroup)Parameters.PrimitiveSceneInfo->Proxy->GetStaticDepthPriorityGroup();
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL ShouldReceiveDominantShadows(const FProcessBasePassMeshParameters& Parameters) const
 	{
 		// Only allow receiving dynamic shadows from the dominant light if bUseAsOccluder == TRUE, 
@@ -388,6 +393,7 @@ public:
 		return FALSE;
 	}
 
+#endif
 	const FLightSceneInfo* GetTranslucencyMergedDynamicLightInfo() const
 	{ 
 		return NULL;
@@ -424,16 +430,25 @@ public:
 				DrawType = FDepthPriorityGroup::EBasePass_Decals;
 			}
 		}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		else if (StaticMesh->IsMasked())
 		{
 			DrawType = FDepthPriorityGroup::EBasePass_Masked;	
 		}
+#endif
 
 		// Find the appropriate draw list for the static mesh based on the light-map policy type.
 		TStaticMeshDrawList<TBasePassDrawingPolicy<LightMapPolicyType,FNoDensityPolicy> >& DrawList =
 			Scene->DPGs[StaticMesh->DepthPriorityGroup].GetBasePassDrawList<LightMapPolicyType>(DrawType);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bEnableSkyLight = Parameters.LightingModel != MLM_Unlit && StaticMesh->PrimitiveSceneInfo->HasDynamicSkyLighting();
+		const UPrimitiveComponent* Component = StaticMesh->PrimitiveSceneInfo->Component;
+		const UBOOL bBicubicFilteringEligible = Component && Component->IsA(UStaticMeshComponent::StaticClass());
+#else
 		const UBOOL bUsePreviewSkyLight = GIsEditor && LightMapPolicyType::bAllowPreviewSkyLight && Parameters.PrimitiveSceneInfo && Parameters.PrimitiveSceneInfo->bStaticShadowing;
+		const UBOOL bEnableSkyLight = Parameters.LightingModel != MLM_Unlit && (StaticMesh->PrimitiveSceneInfo->HasDynamicSkyLighting() || bUsePreviewSkyLight);
+#endif
 		// Add the static mesh to the draw list.
 		DrawList.AddMesh(
 			StaticMesh,
@@ -444,7 +459,10 @@ public:
 			*Parameters.Material,
 			LightMapPolicy,
 			Parameters.BlendMode,
-			Parameters.LightingModel != MLM_Unlit && (StaticMesh->PrimitiveSceneInfo->HasDynamicSkyLighting() || bUsePreviewSkyLight)
+			bEnableSkyLight
+#if UE3_RETAIL_NATIVE_LOOKUP
+			, bBicubicFilteringEligible
+#endif
 			)
 			);
 	}
@@ -457,9 +475,13 @@ void FBasePassOpaqueDrawingPolicyFactory::AddStaticMesh(FScene* Scene,FStaticMes
 	const EBlendMode BlendMode = Material->GetBlendMode();
 
 	// Only draw opaque, non-distorted materials.
+#if UE3_RETAIL_TD
+	if (!IsTranslucentBlendMode(BlendMode) && !Material->IsDistorted())
+#else
 	if( (!IsTranslucentBlendMode(BlendMode) && BlendMode != BLEND_SoftMasked && !Material->IsDistorted()) ||
 		// allow for decals to batch using translucent materials when rendered on opaque meshes
 		StaticMesh->IsDecal() )
+#endif
 	{
 		ProcessBasePassMesh(
 			FProcessBasePassMeshParameters(
@@ -499,6 +521,7 @@ public:
 		return (ESceneDepthPriorityGroup)Parameters.PrimitiveSceneInfo->Proxy->GetDepthPriorityGroup(&View);
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL ShouldReceiveDominantShadows(const FProcessBasePassMeshParameters& Parameters) const
 	{
 		// Only allow receiving dynamic shadows from the dominant light if bUseAsOccluder == TRUE, 
@@ -516,6 +539,7 @@ public:
 		return FALSE;
 	}
 
+#endif
 	const FLightSceneInfo* GetTranslucencyMergedDynamicLightInfo() const
 	{
 		return NULL;
@@ -550,14 +574,22 @@ public:
 		}
 #endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bEnableSkyLight = Parameters.PrimitiveSceneInfo && Parameters.PrimitiveSceneInfo->HasDynamicSkyLighting() && bIsLitMaterial;
+#else
 		const UBOOL bUsePreviewSkyLight = GIsEditor && LightMapPolicyType::bAllowPreviewSkyLight && Parameters.PrimitiveSceneInfo && Parameters.PrimitiveSceneInfo->bStaticShadowing;
+		const UBOOL bEnableSkyLight = Parameters.PrimitiveSceneInfo && (Parameters.PrimitiveSceneInfo->HasDynamicSkyLighting() || bUsePreviewSkyLight) && bIsLitMaterial;
+#endif
 		TBasePassDrawingPolicy<LightMapPolicyType,FNoDensityPolicy> DrawingPolicy(
 			Parameters.Mesh.VertexFactory,
 			Parameters.Mesh.MaterialRenderProxy,
 			*Parameters.Material,
 			LightMapPolicy,
 			Parameters.BlendMode,
-			(Parameters.PrimitiveSceneInfo && (Parameters.PrimitiveSceneInfo->HasDynamicSkyLighting() || bUsePreviewSkyLight)) && bIsLitMaterial,
+			bEnableSkyLight,
+#if UE3_RETAIL_NATIVE_LOOKUP
+			FALSE,
+#endif
 			(View.Family->ShowFlags & SHOW_ShaderComplexity) != 0
 			);
 		DrawingPolicy.DrawShared(
@@ -624,7 +656,11 @@ UBOOL FBasePassOpaqueDrawingPolicyFactory::DrawDynamicMesh(
 	const EBlendMode BlendMode = Material->GetBlendMode();
 
 	// Only draw opaque, non-distorted materials.
+#if UE3_RETAIL_TD
+	if (!IsTranslucentBlendMode(BlendMode) && !Material->IsDistorted())
+#else
 	if(!IsTranslucentBlendMode(BlendMode) && BlendMode != BLEND_SoftMasked && !Material->IsDistorted())
+#endif
 	{
 		ProcessBasePassMesh(
 			FProcessBasePassMeshParameters(
@@ -706,12 +742,15 @@ TStaticMeshDrawList<TBasePassDrawingPolicy<FSHLightLightMapPolicy,FNoDensityPoli
 	return BasePassSHLightDrawList[DrawType];
 }
 
+#if !UE3_RETAIL_TD
 template<>
 TStaticMeshDrawList<TBasePassDrawingPolicy<FShadowedDynamicLightDirectionalVertexLightMapPolicy,FNoDensityPolicy> >& FDepthPriorityGroup::GetBasePassDrawList<FShadowedDynamicLightDirectionalVertexLightMapPolicy>(EBasePassDrawListType DrawType)
 {
 	return BasePassShadowedDynamicLightDirectionalVertexLightMapDrawList[DrawType];
 }
+#endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 template<>
 TStaticMeshDrawList<TBasePassDrawingPolicy<FShadowedDynamicLightDirectionalLightMapTexturePolicy,FNoDensityPolicy> >& FDepthPriorityGroup::GetBasePassDrawList<FShadowedDynamicLightDirectionalLightMapTexturePolicy>(EBasePassDrawListType DrawType)
 {
@@ -723,3 +762,4 @@ TStaticMeshDrawList<TBasePassDrawingPolicy<FDistanceFieldShadowedDynamicLightDir
 {
 	return BasePassDistanceFieldShadowedDynamicLightDirectionalLightMapTextureDrawList[DrawType];
 }
+#endif

@@ -6,7 +6,7 @@
 #ifndef _INC_SCENEFILTERRENDERING
 #define _INC_SCENEFILTERRENDERING
 
-#define MAX_FILTER_SAMPLES	16
+#include "PostProcessRendering.h"
 
 #include "SceneRenderTargets.h"
 
@@ -36,7 +36,9 @@ public:
 	{
 		FilterTextureParameter.Bind(Initializer.ParameterMap,TEXT("FilterTexture"),TRUE);
 		SampleWeightsParameter.Bind(Initializer.ParameterMap,TEXT("SampleWeights"),TRUE);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		SampleMaskRectParameter.Bind(Initializer.ParameterMap,TEXT("SampleMaskRect"),TRUE);
+#endif
 	}
 
 	/** Serializer */
@@ -45,6 +47,7 @@ public:
 		UBOOL bShaderHasOutdatedParameters = FShader::Serialize(Ar);
 		Ar << FilterTextureParameter;
 		Ar << SampleWeightsParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		Ar << SampleMaskRectParameter;
 
 		if(NumSamples <= 4)
@@ -62,10 +65,18 @@ public:
 			FilterTextureParameter.SetBaseIndex( 0, TRUE );
 		}
 #endif
+#endif
 
 		return bShaderHasOutdatedParameters;
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void SetParameters(FSamplerStateRHIParamRef SamplerStateRHI, FTextureRHIParamRef TextureRHI, const FLinearColor* SampleWeights)
+	{
+		SetTextureParameterDirectly(GetPixelShader(), FilterTextureParameter, SamplerStateRHI, TextureRHI);
+		SetPixelShaderValues(GetPixelShader(), SampleWeightsParameter, SampleWeights, NumSamples);
+	}
+#else
 	/** Sets shader parameter values */
 	void SetParameters(FSamplerStateRHIParamRef SamplerStateRHI,FTextureRHIParamRef TextureRHI,const FLinearColor* SampleWeights, FVector2D SampleMaskMin, FVector2D SampleMaskMax)
 	{
@@ -75,13 +86,17 @@ public:
 		SetPixelShaderValues(GetPixelShader(),SampleWeightsParameter,SampleWeights,NumSamples);
 		SetPixelShaderValues(GetPixelShader(),SampleMaskRectParameter,&SampleMaskRect,1);
 	}
+#endif
 
 protected:
 	FShaderResourceParameter FilterTextureParameter;
 	FShaderParameter SampleWeightsParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	FShaderParameter SampleMaskRectParameter;
+#endif
 };
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** A pixel shader which filters a texture and puts the depth channel in alpha channel */
 class FDownsampleScene : public FGlobalShader
 {
@@ -193,6 +208,7 @@ protected:
 	FShaderResourceParameter VisualizeTextureParameter;
 	FShaderParameter VisualizeParamParameter;
 };
+#endif
 
 /** A vertex shader which filters a texture. */
 template<UINT NumSamples>
@@ -230,6 +246,7 @@ public:
 		UBOOL bShaderHasOutdatedParameters = FShader::Serialize(Ar);
 		Ar << SampleOffsetsParameter;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if(NumSamples <= 4)
 		{
 			SampleOffsetsParameter.SetShaderParamName(TEXT("SampleOffsets4"));
@@ -238,6 +255,7 @@ public:
 		{
 			SampleOffsetsParameter.SetShaderParamName(TEXT("SampleOffsets16"));
 		}
+#endif
 
 		return bShaderHasOutdatedParameters;
 	}
@@ -255,19 +273,19 @@ public:
 				PackedSampleOffsets[SampleIndex / 2].W = SampleOffsets[SampleIndex + 1].X;
 				PackedSampleOffsets[SampleIndex / 2].Z = SampleOffsets[SampleIndex + 1].Y;
 			}
+#if UE3_RETAIL_NATIVE_LOOKUP
+			else
+			{
+				PackedSampleOffsets[SampleIndex / 2].W = 1.0f;
+				PackedSampleOffsets[SampleIndex / 2].Z = 0.0f;
+			}
+#endif
 		}
 		SetVertexShaderValues(GetVertexShader(),SampleOffsetsParameter,PackedSampleOffsets,NumSampleChunks);
 	}
 
 private:
 	FShaderParameter SampleOffsetsParameter;
-};
-
-/** The vertex data used to filter a texture. */
-struct FFilterVertex
-{
-	FVector4 Position;
-	FVector2D UV;
 };
 
 /** The filter vertex declaration resource type. */
@@ -293,33 +311,7 @@ public:
 	}
 };
 
-/**
- * Draws a quad with the given vertex positions and UVs in denormalized pixel/texel coordinates.
- * The platform-dependent mapping from pixels to texels is done automatically.
- * Note that the positions are affected by the current viewport.
- * X, Y							Position in screen pixels of the top left corner of the quad
- * SizeX, SizeY					Size in screen pixels of the quad
- * U, V							Position in texels of the top left corner of the quad's UV's
- * SizeU, SizeV					Size in texels of the quad's UV's
- * TargetSizeX, TargetSizeY		Size in screen pixels of the target surface
- * TextureSizeX, TextureSizeY	Size in texels of the source texture
- */
-extern void DrawDenormalizedQuad(
-	FLOAT X,
-	FLOAT Y,
-	FLOAT SizeX,
-	FLOAT SizeY,
-	FLOAT U,
-	FLOAT V,
-	FLOAT SizeU,
-	FLOAT SizeV,
-	UINT TargetSizeX,
-	UINT TargetSizeY,
-	UINT TextureSizeX,
-	UINT TextureSizeY,
-	FLOAT ClipSpaceQuadZ = 0.0f
-	);
-
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Downsamples a texture to a given surface.
  * @param View !=0 means we want the depth in the alpha channel
@@ -339,6 +331,7 @@ extern void DrawDownsampledTexture(
 	const UINT DownsampleFactor = 2,
 	UBOOL bBilinearOptimization = FALSE,
 	UBOOL bFillDestination = FALSE);
+#endif
 
 /**
  * Renders the given texture to a specific rectangle on the backbuffer.
@@ -355,6 +348,7 @@ void DrawTexture(
 	FIntPoint DstScreenSize = FIntPoint(1, 1),
 	FIntPoint SrcTextureSize = FIntPoint(1, 1));
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Renders the given texture to the backbuffer or HDR scene buffer, good for debugging purpose
  * @param Tex00 left top corner in the input, 0..1 range
@@ -407,8 +401,12 @@ extern void CombineFilterBuffer(
 	 FSceneRenderTargetIndex FilterColorIndexQuarterRes = SRTI_None, FLOAT QuarterResScale = 0.0f);
 
 extern void SetupSceneColorGaussianBlurStep(FVector2D Direction,FLOAT KernelRadius, UBOOL bRenderingToLDR);
+#endif
+
 
 extern TGlobalResource<FFilterVertexDeclaration> GFilterVertexDeclaration;
+
+
 
 
 

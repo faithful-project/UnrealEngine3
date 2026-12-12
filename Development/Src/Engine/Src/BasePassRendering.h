@@ -24,7 +24,7 @@ extern UBOOL MeshSupportsDeferredLighting(const FMaterial* Material, const FPrim
 /** Returns TRUE if the engine should use deferred shading instead of forward lighting. */
 inline UBOOL ShouldUseDeferredShading()
 {
-#if CONSOLE
+#if CONSOLE || UE3_RETAIL_NATIVE_LOOKUP
 	return FALSE;
 #else
 	return GAllowDeferredShading && GRHIShaderPlatform == SP_PCD3D_SM5;
@@ -46,7 +46,9 @@ protected:
 		FMeshMaterialVertexShader(Initializer)
 	{
 		LightMapPolicyType::VertexParametersType::Bind(Initializer.ParameterMap);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		MaterialParameters.Bind(Initializer.ParameterMap);
+#endif
 		HeightFogParameters.Bind(Initializer.ParameterMap);
 		FogVolumeParameters.Bind(Initializer.ParameterMap);
 	}
@@ -57,7 +59,11 @@ public:
 	{
 		// Opaque and modulated materials shouldn't apply fog volumes in their base pass.
 		const EBlendMode BlendMode = Material->GetBlendMode();
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bUseFogVolume = IsTranslucentBlendMode(BlendMode) && BlendMode != BLEND_Modulate;
+#else
 		const UBOOL bUseFogVolume = IsTranslucentBlendMode(BlendMode) && ((BlendMode != BLEND_Modulate) && (BlendMode != BLEND_ModulateAndAdd));
+#endif
 		const UBOOL bIsFogVolumeShader = FogDensityPolicyType::DensityFunctionType != FVDF_None;
 		return	(bUseFogVolume || !bIsFogVolumeShader) &&
 				FogDensityPolicyType::ShouldCache(Platform,Material,VertexFactoryType) && 
@@ -80,7 +86,9 @@ public:
 		LightMapPolicyType::VertexParametersType::Serialize(Ar);
 		bShaderHasOutdatedParameters |= Ar << VertexFactoryParameters;
 		Ar << HeightFogParameters;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		Ar << MaterialParameters;
+#endif
 		Ar << FogVolumeParameters;
 		return bShaderHasOutdatedParameters;
 	}
@@ -94,9 +102,11 @@ public:
 		)
 	{
 		VertexFactoryParameters.Set(this,VertexFactory,View);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		FMaterialRenderContext MaterialRenderContext(MaterialRenderProxy, InMaterialResource, View.Family->CurrentWorldTime, View.Family->CurrentRealTime, &View);
 		MaterialParameters.Set(this,MaterialRenderContext);
-		HeightFogParameters.SetVertexShader(VertexFactory, MaterialRenderProxy, MaterialRenderContext.Material, &View, bAllowGlobalFog, this);
+#endif
+		HeightFogParameters.SetVertexShader(VertexFactory, MaterialRenderProxy, InMaterialResource, &View, bAllowGlobalFog, this);
 	}
 
 	void SetFogVolumeParameters(
@@ -112,16 +122,24 @@ public:
 	void SetMesh(const FPrimitiveSceneInfo* PrimitiveSceneInfo,const FMeshBatch& Mesh, INT BatchElementIndex,const FSceneView& View)
 	{
 		VertexFactoryParameters.SetMesh(this,Mesh,BatchElementIndex,View);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		MaterialParameters.SetMesh(this,PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
+#endif
 	}
 
 	virtual UBOOL IsUniformExpressionSetValid(const FUniformExpressionSet& UniformExpressionSet) const 
 	{ 
-		return MaterialParameters.IsUniformExpressionSetValid(UniformExpressionSet); 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		return TRUE;
+#else
+		return MaterialParameters.IsUniformExpressionSetValid(UniformExpressionSet);
+#endif
 	}
 
 private:
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	FMaterialVertexShaderParameters MaterialParameters;
+#endif
 
 	/** The parameters needed to calculate the fog contribution from height fog layers. */
 	FHeightFogShaderParameters HeightFogParameters;
@@ -130,7 +148,7 @@ private:
 	typename FogDensityPolicyType::ShaderParametersType FogVolumeParameters;
 };
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 
 /**
  * The base shader type for hull shaders.
@@ -240,7 +258,13 @@ private:
  * The base type is shared between the versions with and without sky light.
  */
 template<typename LightMapPolicyType>
-class TBasePassPixelShaderBaseType : public FMeshMaterialPixelShader, public LightMapPolicyType::PixelParametersType
+class TBasePassPixelShaderBaseType :
+#if UE3_RETAIL_NATIVE_LOOKUP
+	public FShader,
+#else
+	public FMeshMaterialPixelShader,
+#endif
+	public LightMapPolicyType::PixelParametersType
 {
 public:
 
@@ -256,30 +280,47 @@ public:
 
 	/** Initialization constructor. */
 	TBasePassPixelShaderBaseType(const FMeshMaterialShaderType::CompiledShaderInitializerType& Initializer):
+#if UE3_RETAIL_NATIVE_LOOKUP
+		FShader(Initializer)
+#else
 		FMeshMaterialPixelShader(Initializer)
+#endif
 	{
 		LightMapPolicyType::PixelParametersType::Bind(Initializer.ParameterMap);
 		MaterialParameters.Bind(Initializer.ParameterMap);
 		AmbientColorAndSkyFactorParameter.Bind(Initializer.ParameterMap,TEXT("AmbientColorAndSkyFactor"),TRUE);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		TemporalAAParameters.Bind(Initializer.ParameterMap,TEXT("TemporalAAParametersPS"),TRUE);
+#endif
 		UpperSkyColorParameter.Bind(Initializer.ParameterMap,TEXT("UpperSkyColor"),TRUE);
 		LowerSkyColorParameter.Bind(Initializer.ParameterMap,TEXT("LowerSkyColor"),TRUE);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		DeferredRenderingParameters.Bind(Initializer.ParameterMap,TEXT("DeferredRenderingParameters"),TRUE);
+#endif
 	}
 	TBasePassPixelShaderBaseType() {}
 
 	void SetParameters(const FVertexFactory* VertexFactory,const FMaterialRenderProxy* MaterialRenderProxy,const FMaterial& MaterialResource,const FSceneView* View,UBOOL bDrawLitTranslucencyUnlit)
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		VertexFactoryParameters.Set(this, VertexFactory, *View);
+#endif
 		FMaterialRenderContext MaterialRenderContext(MaterialRenderProxy, MaterialResource, View->Family->CurrentWorldTime, View->Family->CurrentRealTime, View);
 		MaterialParameters.Set(this,MaterialRenderContext);
 
 		if (AmbientColorAndSkyFactorParameter.IsBound())
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			const FMaterial& DrawMaterial = *MaterialRenderProxy->GetMaterial();
+			const UBOOL bIsTranslucentLitMaterial = IsTranslucentBlendMode(DrawMaterial.GetBlendMode())
+				&& DrawMaterial.GetLightingModel() != MLM_Unlit;
+			const UBOOL bDrawSurfaceUnlit = !(View->Family->ShowFlags & SHOW_Lighting) || bIsTranslucentLitMaterial;
+#else
 			// Draw the surface unlit if it's an unlit view, or it's a lit material without a light-map.
 			const UBOOL bIsTranslucentLitMaterial = IsTranslucentBlendMode(MaterialRenderContext.Material.GetBlendMode()) && MaterialRenderContext.Material.GetLightingModel() != MLM_Unlit;
 			const UBOOL bIsUnlitView = !(View->Family->ShowFlags & SHOW_Lighting);
 			const UBOOL bDrawSurfaceUnlit = bIsUnlitView || (LightMapPolicyType::bDrawLitTranslucencyUnlit && bDrawLitTranslucencyUnlit && bIsTranslucentLitMaterial);
+#endif
 			SetPixelShaderValue(
 				GetPixelShader(),
 				AmbientColorAndSkyFactorParameter,
@@ -290,10 +331,12 @@ public:
 
 	void SetMesh(const FPrimitiveSceneInfo* PrimitiveSceneInfo,const FMeshBatch& Mesh, INT BatchElementIndex,const FSceneView& View,UBOOL bBackFace,EBlendMode BlendMode)
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		VertexFactoryParameters.SetMesh(this, Mesh, BatchElementIndex, View);
+#endif
 		MaterialParameters.SetMesh(this,PrimitiveSceneInfo,Mesh,BatchElementIndex,View,bBackFace);
 
-#if XBOX
+#if XBOX && !UE3_RETAIL_NATIVE_LOOKUP
 		if (PrimitiveSceneInfo)
 		{
 			const UBOOL bShouldDisableTemporalAA = !View.bRenderTemporalAA || ( PrimitiveSceneInfo->bMovable && !IsTranslucentBlendMode(BlendMode) );
@@ -305,7 +348,7 @@ public:
 		}
 #endif
 
-#if PLATFORM_SUPPORTS_D3D10_PLUS
+#if PLATFORM_SUPPORTS_D3D10_PLUS && !UE3_RETAIL_NATIVE_LOOKUP
 		if (DeferredRenderingParameters.IsBound() && PrimitiveSceneInfo)
 		{
 			const FMaterial* Material = Mesh.MaterialRenderProxy->GetMaterial();
@@ -337,14 +380,20 @@ public:
 		static INT RemoveMe=0;	RemoveMe=1;
 #endif
 		UBOOL bShaderHasOutdatedParameters = FShader::Serialize(Ar);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		bShaderHasOutdatedParameters |= Ar << VertexFactoryParameters;
+#endif
 		LightMapPolicyType::PixelParametersType::Serialize(Ar);
 		Ar << MaterialParameters;
 		Ar << AmbientColorAndSkyFactorParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		Ar << TemporalAAParameters;
+#endif
 		Ar << UpperSkyColorParameter;
 		Ar << LowerSkyColorParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		Ar << DeferredRenderingParameters;
+#endif
 
 		// set parameter names for platforms that need them
 		UpperSkyColorParameter.SetShaderParamName(TEXT("UpperSkyColor"));
@@ -361,14 +410,22 @@ public:
 private:
 	FMaterialPixelShaderParameters MaterialParameters;
 	FShaderParameter AmbientColorAndSkyFactorParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	FShaderParameter TemporalAAParameters;
+#endif
 	FShaderParameter UpperSkyColorParameter;
 	FShaderParameter LowerSkyColorParameter;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	FShaderParameter DeferredRenderingParameters;
+#endif
 };
 
 /** The concrete base pass pixel shader type, parameterized by whether sky lighting is needed. */
+#if UE3_RETAIL_NATIVE_LOOKUP
+template<typename LightMapPolicyType,UBOOL bEnableSkyLight,UBOOL bBicubicFiltering>
+#else
 template<typename LightMapPolicyType,UBOOL bEnableSkyLight>
+#endif
 class TBasePassPixelShader : public TBasePassPixelShaderBaseType<LightMapPolicyType>
 {
 	DECLARE_SHADER_TYPE(TBasePassPixelShader,MeshMaterial);
@@ -386,6 +443,9 @@ public:
 	{
 		TBasePassPixelShaderBaseType<LightMapPolicyType>::ModifyCompilationEnvironment(Platform, OutEnvironment);
 		OutEnvironment.Definitions.Set(TEXT("ENABLE_SKY_LIGHT"),bEnableSkyLight ? TEXT("1") : TEXT("0"));
+#if UE3_RETAIL_NATIVE_LOOKUP
+		OutEnvironment.Definitions.Set(TEXT("USE_BICUBIC_FILTERING"),bBicubicFiltering ? TEXT("1") : TEXT("0"));
+#endif
 	}
 	
 	/** Initialization constructor. */
@@ -438,6 +498,9 @@ public:
 		LightMapPolicyType InLightMapPolicy,
 		EBlendMode InBlendMode,
 		UBOOL bInEnableSkyLight,
+#if UE3_RETAIL_NATIVE_LOOKUP
+		UBOOL bBicubicFilteringEligible,
+#endif
 		UBOOL bOverrideWithShaderComplexity = FALSE,
 		UBOOL bInDrawLitTranslucencyUnlit = TRUE,
 		UBOOL bInRenderingToLowResTranslucency = FALSE,
@@ -455,7 +518,7 @@ public:
 		bShouldOverwriteTranslucentAlpha(bInShouldOverwriteTranslucentAlpha),
 		bAllowGlobalFog(bInAllowGlobalFog)
 	{
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 		HullShader = NULL;
 		DomainShader = NULL;
 	
@@ -472,6 +535,23 @@ public:
 #endif
 		VertexShader = InMaterialResource.GetShader<TBasePassVertexShader<LightMapPolicyType,FogDensityPolicyType> >(InVertexFactory->GetType());
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		FVertexFactoryType* const VertexFactoryType = InVertexFactory->GetType();
+		const auto SelectPixelShader = [&]<UBOOL bBicubicFiltering>()
+			-> TBasePassPixelShaderBaseType<LightMapPolicyType>*
+		{
+			if (bEnableSkyLight)
+			{
+				return InMaterialResource.GetShader<TBasePassPixelShader<LightMapPolicyType,TRUE,bBicubicFiltering> >(VertexFactoryType);
+			}
+			return InMaterialResource.GetShader<TBasePassPixelShader<LightMapPolicyType,FALSE,bBicubicFiltering> >(VertexFactoryType);
+		};
+		const UBOOL bSupportsBicubicFiltering = !std::is_base_of_v<FLightMapTexturePolicy,LightMapPolicyType>
+			|| FSceneRenderTargets::SupportsBicubicLightMapFiltering();
+		PixelShader = GSystemSettings.bTdBicubicFiltering && bBicubicFilteringEligible && bSupportsBicubicFiltering
+			? SelectPixelShader.template operator()<TRUE>()
+			: SelectPixelShader.template operator()<FALSE>();
+#else
 		// Find the appropriate shaders based on whether sky lighting is needed.
 		if (bEnableSkyLight)
 		{
@@ -481,6 +561,7 @@ public:
 		{
 			PixelShader = InMaterialResource.GetShader<TBasePassPixelShader<LightMapPolicyType,FALSE> >(InVertexFactory->GetType());
 		}
+#endif
 	}
 
 	// FMeshDrawingPolicy interface.
@@ -505,7 +586,7 @@ public:
 			return FMeshDrawingPolicy::Matches(Other) &&
 				VertexShader == Other.VertexShader &&
 				PixelShader == Other.PixelShader &&
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 				HullShader == Other.HullShader &&
 				DomainShader == Other.DomainShader &&
 #endif
@@ -522,7 +603,7 @@ public:
 	void DrawShared(const FSceneView* View,FBoundShaderStateRHIParamRef BoundShaderState) const
 	{
 		VertexShader->SetParameters(VertexFactory, MaterialRenderProxy, *MaterialResource, *View, bAllowGlobalFog);
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 		if (HullShader)
 		{
 			HullShader->SetParameters(MaterialRenderProxy, *View);
@@ -557,6 +638,23 @@ public:
 		{
 			PixelShader->SetParameters(VertexFactory,MaterialRenderProxy,*MaterialResource,View,bDrawLitTranslucencyUnlit);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+			switch(BlendMode)
+			{
+			case BLEND_Translucent:
+				RHISetBlendState(TStaticBlendState<BO_Add,BF_SourceAlpha,BF_InverseSourceAlpha,BO_Add,BF_Zero,BF_One>::GetRHI());
+				break;
+			case BLEND_Additive:
+				RHISetBlendState(TStaticBlendState<BO_Add,BF_One,BF_One,BO_Add,BF_Zero,BF_One>::GetRHI());
+				break;
+			case BLEND_Modulate:
+				RHISetBlendState(TStaticBlendState<BO_Add,BF_DestColor,BF_Zero,BO_Add,BF_Zero,BF_One>::GetRHI());
+				break;
+			default:
+				RHISetBlendState(TStaticBlendState<>::GetRHI());
+				break;
+			}
+#else
 			EBlendMode EffectiveBlendMode = BlendMode;
 			// Use an opaque blend mode with one layer distortion, blending will be done manually in the shader
 			if (IsTranslucentBlendMode(BlendMode) && MaterialRenderProxy->GetMaterial()->UsesOneLayerDistortion())
@@ -665,6 +763,7 @@ public:
                 RHISetBlendState(TStaticBlendState<BO_Add,BF_One,BF_InverseSourceAlpha,BO_Add,BF_One,BF_InverseSourceAlpha>::GetRHI());
                 break;
 			};
+#endif
 		}
 
 		// Set the light-map policy.
@@ -702,7 +801,7 @@ public:
 #endif
 		FBoundShaderStateRHIRef BoundShaderState;
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 		BoundShaderState = RHICreateBoundShaderStateD3D11(
 			VertexDeclaration, 
 			StreamStrides, 
@@ -744,7 +843,7 @@ public:
 			MaterialRenderProxy,
 			ElementData.LightMapElementData);
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 		if(HullShader && DomainShader)
 		{
 			// Set the fog volume parameters.
@@ -767,6 +866,7 @@ public:
 				if(PrimitiveSceneInfo)
 				{
 					UpperSkyLightColor = PrimitiveSceneInfo->UpperSkyLightColor;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					if (GIsEditor 
 						&& LightMapPolicyType::bAllowPreviewSkyLight 
 						&& PrimitiveSceneInfo->bAcceptsLights 
@@ -775,6 +875,7 @@ public:
 						// Add the scene's preview sky color for primitives that should be lightmapped but are using FNoLightMapPolicy
 						UpperSkyLightColor += PrimitiveSceneInfo->GetPreviewSkyLightColor();
 					}
+#endif
 					LowerSkyLightColor = PrimitiveSceneInfo->LowerSkyLightColor;
 				}
 				PixelShader->SetSkyColor(UpperSkyLightColor,LowerSkyLightColor);
@@ -811,7 +912,7 @@ public:
 		{
 			COMPAREDRAWINGPOLICYMEMBERS(VertexShader);
 			COMPAREDRAWINGPOLICYMEMBERS(PixelShader);
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 			COMPAREDRAWINGPOLICYMEMBERS(HullShader);
 			COMPAREDRAWINGPOLICYMEMBERS(DomainShader);
 #endif
@@ -831,7 +932,7 @@ public:
 protected:
 	TBasePassVertexShader<LightMapPolicyType,FogDensityPolicyType>* VertexShader;
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_NATIVE_LOOKUP
 	TBasePassHullShader<LightMapPolicyType,FogDensityPolicyType>* HullShader;
 	TBasePassDomainShader<LightMapPolicyType,FogDensityPolicyType>* DomainShader;
 #endif
@@ -913,6 +1014,14 @@ class FDrawTranslucentMeshAction
 {
 public:
 
+#if UE3_RETAIL_TD
+	const FViewInfo& View;
+	UBOOL bBackFace;
+
+	FDrawTranslucentMeshAction(const FViewInfo& InView, UBOOL bInBackFace)
+	: View(InView), bBackFace(bInBackFace)
+	{}
+#else
 	const FViewInfo& View;
 	const FProjectedShadowInfo* TranslucentPreShadowInfo;
 	const FLightSceneInfo* MergedDynamicLight;
@@ -954,6 +1063,7 @@ public:
 		return (ESceneDepthPriorityGroup)Parameters.PrimitiveSceneInfo->Proxy->GetDepthPriorityGroup((const FSceneView*)&View);
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL ShouldReceiveDominantShadows(const FProcessBasePassMeshParameters& Parameters) const
 	{
 		return Parameters.PrimitiveSceneInfo->bAcceptsDynamicDominantLightShadows 
@@ -975,6 +1085,8 @@ public:
 			&& Parameters.Material->TranslucencyInheritDominantShadowsFromOpaque();
 	}
 
+#endif
+
 	const FLightSceneInfo* GetTranslucencyMergedDynamicLightInfo() const
 	{
 		return MergedDynamicLight;
@@ -991,6 +1103,8 @@ public:
 	}
 
 	/** Draws the translucent mesh with a specific light-map type, and fog volume type */
+#endif
+
 	template<typename LightMapPolicyType,typename FogDensityPolicyType>
 	void Process(
 		const FProcessBasePassMeshParameters& Parameters,
@@ -1010,6 +1124,12 @@ void ProcessBasePassMesh_LightMapped(
 	const typename LightMapPolicyType::ElementDataType& LightMapElementData
 	)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const UBOOL bDisableFog =
+		!IsTranslucentBlendMode(Parameters.BlendMode) ||
+		Parameters.BlendMode == BLEND_Modulate ||
+		Parameters.Mesh.VertexFactory->IsGPUSkinned();
+#else
 	// Don't render fog on opaque or modulated materials and GPU skinned meshes.
 	const UBOOL bDisableFog =
 		!Parameters.bAllowFog ||
@@ -1020,6 +1140,7 @@ void ProcessBasePassMesh_LightMapped(
 		!Parameters.Material->AllowsFog() ||
 		// Fog volume policies don't compile for decals so force fog volumes to be disables
 		Parameters.Material->IsUsedWithDecals();
+#endif
 
 	// Determine the density function of the fog volume the primitive is in.
 	const EFogVolumeDensityFunction FogVolumeDensityFunction = 
@@ -1057,7 +1178,9 @@ void ProcessBasePassMesh(
 	// Check for a cached light-map.
 	const UBOOL bIsLitMaterial = Parameters.LightingModel != MLM_Unlit;
 	const FLightMapInteraction LightMapInteraction = (Parameters.Mesh.LCI && bIsLitMaterial) ? Parameters.Mesh.LCI->GetLightMapInteraction() : FLightMapInteraction();
+	const UBOOL bAllowDirectionalLightMaps = GSystemSettings.bAllowDirectionalLightMaps && LightMapInteraction.AllowsDirectionalLightmaps();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL bShouldRenderDominantLight = FALSE;
 	FLightInteraction DominantLightInteraction = FLightInteraction::Uncached();
 	// If we're doing a one pass dominant dynamic light, check if this primitive has a dominant light associated with it
@@ -1075,8 +1198,6 @@ void ProcessBasePassMesh(
 	}
 	const ELightInteractionType DominantLightInteractionType = DominantLightInteraction.GetType();
 
-	// force simple lightmaps based on system settings
-	const UBOOL bAllowDirectionalLightMaps = GSystemSettings.bAllowDirectionalLightMaps && LightMapInteraction.AllowsDirectionalLightmaps();
 	const UBOOL bReceiveDynamicShadows = Parameters.PrimitiveSceneInfo ? 
 		Action.ShouldReceiveDominantShadows(Parameters) : 
 		FALSE;
@@ -1138,6 +1259,7 @@ void ProcessBasePassMesh(
 					Parameters.PrimitiveSceneInfo->DynamicLightSceneInfo), 
 				LightMapInteraction)); 
 	}
+#if !UE3_RETAIL_TD
 	else if (DominantLightInteractionType == LIT_CachedShadowMap1D
 		// Handle a dominant light without static shadowing with vertex lightmaps
 		|| (bShouldRenderDominantLight && DominantLightInteractionType == LIT_Uncached && LightMapInteraction.GetType() == LMIT_Vertex))
@@ -1158,7 +1280,9 @@ void ProcessBasePassMesh(
 				FDynamicallyShadowedMultiTypeLightLightMapPolicy::ElementDataType(bReceiveDynamicShadows, bOverrideDynamicShadowsOnTranslucency, Action.GetTranslucentPreShadow()), 
 				LightMapInteraction)); 
 	}
+#endif
 	else
+#endif
 	{
 		// Define a macro to handle a specific case of light-map type.
 		#define HANDLE_LIGHTMAP_TYPE(LightMapInteractionType,DirectionalLightMapPolicyType,SimpleLightMapPolicyType,LightMapPolicyParameters,LightMapElementData) \
@@ -1176,8 +1300,15 @@ void ProcessBasePassMesh(
 		switch(LightMapInteraction.GetType())
 		{
 			HANDLE_LIGHTMAP_TYPE(LMIT_Vertex,FDirectionalVertexLightMapPolicy,FSimpleVertexLightMapPolicy,(),LightMapInteraction);
+#if UE3_RETAIL_NATIVE_LOOKUP
+			HANDLE_LIGHTMAP_TYPE(LMIT_Texture,FDirectionalLightMapTexturePolicy,FSimpleLightMapTexturePolicy,(LightMapInteraction),LightMapInteraction);
+#else
 			HANDLE_LIGHTMAP_TYPE(LMIT_Texture,FDirectionalLightMapTexturePolicy,FSimpleLightMapTexturePolicy,(),LightMapInteraction);
+#endif
 			default:
+#if UE3_RETAIL_NATIVE_LOOKUP
+				ProcessBasePassMesh_LightMapped<ProcessActionType,FNoLightMapPolicy>(Parameters,Action,FNoLightMapPolicy(),FNoLightMapPolicy::ElementDataType());
+#else
 				{
 					// Check if we should use a directional light in the base pass
 					if (bIsLitMaterial 
@@ -1254,6 +1385,7 @@ void ProcessBasePassMesh(
 					}
 				}
 				break;
+#endif
 		};
 	}
 

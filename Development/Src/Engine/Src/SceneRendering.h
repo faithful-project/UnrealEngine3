@@ -76,7 +76,7 @@ public:
 	UBOOL bInViewFrustum;
 
 	/** Information about the light in each DPG. */
-	FDPGInfo DPGInfo[SDPG_MAX_SceneRender];
+	FDPGInfo DPGInfo[LightSceneDPGCount];
 	
 	/** Whether each shadow in the corresponding FVisibleLightInfo::AllProjectedShadows array is visible. */
 	TBitArray<SceneRenderingBitArrayAllocator> ProjectedShadowVisibilityMap;
@@ -92,7 +92,7 @@ public:
 	/** Check whether the Light has visible lit primitives in any DPG */
 	UBOOL HasVisibleLitPrimitives() const 
 	{ 
-		for (UINT DPGIndex=0;DPGIndex<SDPG_MAX_SceneRender;++DPGIndex)
+		for (UINT DPGIndex=0;DPGIndex<ARRAY_COUNT(DPGInfo);++DPGIndex)
 		{
 			if (DPGInfo[DPGIndex].bHasVisibleLitPrimitives) 
 			{
@@ -122,6 +122,44 @@ public:
 /** 
 * Set of sorted translucent scene prims  
 */
+#if UE3_RETAIL_TD
+class FTranslucentPrimSet
+{
+public:
+	void AddScenePrimitive(FPrimitiveSceneInfo* PrimitiveSceneInfo, const class FViewInfo& View, UBOOL bUsesSceneColor);
+	void SortPrimitives();
+	UBOOL Draw(const class FViewInfo& View, UINT DPGIndex, UBOOL bUsesSceneColor) const;
+
+	INT NumPrims() const { return SortedPrims.Num() + SceneColorPrims.Num(); }
+	INT NumSceneColorPrims() const { return SceneColorPrims.Num(); }
+
+private:
+	struct FSortedPrim
+	{
+		FPrimitiveSceneInfo* PrimitiveSceneInfo;
+		INT SortPriority;
+		FLOAT SortKey;
+
+		FSortedPrim(FPrimitiveSceneInfo* InPrimitiveSceneInfo, INT InSortPriority, FLOAT InSortKey)
+		: PrimitiveSceneInfo(InPrimitiveSceneInfo)
+		, SortPriority(InSortPriority)
+		, SortKey(InSortKey)
+		{}
+	};
+
+	IMPLEMENT_COMPARE_CONSTREF(FSortedPrim,TranslucentRender,
+	{
+		if (A.SortPriority == B.SortPriority)
+		{
+			return A.SortKey <= B.SortKey ? 1 : -1;
+		}
+		return A.SortPriority > B.SortPriority ? 1 : -1;
+	})
+
+	TArray<FSortedPrim,SceneRenderingAllocator> SortedPrims;
+	TArray<FSortedPrim,SceneRenderingAllocator> SceneColorPrims;
+};
+#else
 class FTranslucentPrimSet
 {
 public:
@@ -350,6 +388,7 @@ private:
 	/** list of lit translucent primitives that need a post-render depth pass sorted back to front*/
 	TArray<FDepthSortedPrim,SceneRenderingAllocator> SoftMaskedSortedPrims;
 };
+#endif
 
 /** MotionBlur parameters */
 struct FMotionBlurParams
@@ -430,7 +469,7 @@ class FActorVisibilitySet : public FActorVisibilityHistoryInterface
 {
 public:
 
-#if USE_ACTOR_VISIBILITY_HISTORY
+#if UE3_RETAIL_TD || USE_ACTOR_VISIBILITY_HISTORY
 	/**
 	 * Adds an actor to the visibility set.  Ensures that duplicates are not added.
 	 * @param VisibleActor - The actor which is visible.
@@ -446,13 +485,19 @@ public:
 		return VisibleActors.Find(TestActor) != NULL;
 	}
 
+#if USE_ACTOR_VISIBILITY_HISTORY
 	//@todo debug -
 	UBOOL DebugVerifyHash(const AActor* VisibleActor);
+#endif
 
 private:
 
 	// The set of visible actors.
+#if UE3_RETAIL_TD
+	TSet<const AActor*> VisibleActors;
+#else
 	TSet<const AActor*,DefaultKeyFuncs<const AActor*>,TInlineSetAllocator<4096> > VisibleActors;
+#endif
 #endif	
 };
 
@@ -463,6 +508,9 @@ public:
 
 	/** A map from primitive ID to a boolean visibility value. */
 	TBitArray<SceneRenderingBitArrayAllocator> PrimitiveVisibilityMap;
+#if UE3_RETAIL_TD
+	TBitArray<SceneRenderingBitArrayAllocator> PrimitiveVisibilityCandidates;
+#endif
 
 #if USE_MASSIVE_LOD
 	/** A map from primitive ID to a boolean value denoting if the primitive was a parent and it was processed (even if not visible). */
@@ -491,9 +539,13 @@ public:
 	TArray<const FPrimitiveSceneInfo*,SceneRenderingAllocator> VisibleDynamicPrimitives;
 
 	/** The dynamic opaque decal primitives visible in this view. */
+#if UE3_RETAIL_TD
+	TArray<const FPrimitiveSceneInfo*,SceneRenderingAllocator> VisibleDecalPrimitives[SDPG_MAX_SceneRender];
+#else
 	TArray<const FPrimitiveSceneInfo*,SceneRenderingAllocator> VisibleOpaqueDynamicDecalPrimitives[SDPG_MAX_SceneRender];
 	/** The dynamic translucent decal primitives visible in this view. */
 	TArray<const FPrimitiveSceneInfo*,SceneRenderingAllocator> VisibleTranslucentDynamicDecalPrimitives[SDPG_MAX_SceneRender];
+#endif
 
 	/** Set of translucent prims for this view - one for each DPG */
 	FTranslucentPrimSet TranslucentPrimSet[SDPG_MAX_SceneRender];
@@ -501,6 +553,10 @@ public:
 	/** Set of distortion prims for this view - one for each DPG */
 	FDistortionPrimSet DistortionPrimSet[SDPG_MAX_SceneRender];
 	
+#if UE3_RETAIL_TD
+	TBitArray<SceneRenderingBitArrayAllocator> ProjectedShadowVisibilityMap;
+#endif
+
 	/** A map from light ID to a boolean visibility value. */
 	TArray<FVisibleLightViewInfo,SceneRenderingAllocator> VisibleLightInfos;
 
@@ -565,6 +621,9 @@ public:
 	/** Last frame's view origin, only tracked if bRequiresPrevTransforms is TRUE. */
 	FVector					PrevViewOrigin;
 	FMotionBlurParams		MotionBlurParams;
+#if UE3_RETAIL_TD
+	TArray<FPostProcessSceneProxy*> PostProcessSceneProxies;
+#endif
 
 	/** Last frame's PreViewTranslation, only tracked if bRequiresPrevTransforms is TRUE. */
 	FVector					PrevPreViewTranslation;
@@ -579,8 +638,10 @@ public:
 	FOcclusionQueryBatcher IndividualOcclusionQueries;
 	FOcclusionQueryBatcher GroupedOcclusionQueries;
 
+#if !UE3_RETAIL_TD
 	/** The actor visibility set for this view. */
 	FActorVisibilitySet* ActorVisibilitySet;
+#endif
 
 	/** Used by occlusion for percent unoccluded calculations. */
 	FLOAT OneOverNumPossiblePixels;
@@ -588,6 +649,33 @@ public:
 	/** 
 	 * Initialization constructor. Passes all parameters to FSceneView constructor
 	 */
+#if UE3_RETAIL_TD
+	FViewInfo(
+		const FSceneViewFamily* InFamily,
+		FSceneViewStateInterface* InState,
+		INT InParentViewIndex,
+		const FSceneViewFamily* InParentViewFamily,
+		FSynchronizedActorVisibilityHistory* InActorVisibilityHistory,
+		const AActor* InViewActor,
+		const UPostProcessChain* InPostProcessChain,
+		const FPostProcessSettings* InPostProcessSettings,
+		FViewElementDrawer* InDrawer,
+		FLOAT InX,
+		FLOAT InY,
+		FLOAT InSizeX,
+		FLOAT InSizeY,
+		const FMatrix& InViewMatrix,
+		const FMatrix& InProjectionMatrix,
+		const FLinearColor& InBackgroundColor,
+		const FLinearColor& InOverlayColor,
+		const FLinearColor& InColorScale,
+		const TArray<FPrimitiveSceneInfo*>& InHiddenPrimitives,
+		FLOAT InLODDistanceFactor = 1.0f,
+		FLOAT InMaxViewDistanceSquaredOverride = 0.0f,
+		UBOOL bInLiteMirror = FALSE,
+		UBOOL bUseNearFrustumPlane = FALSE
+		);
+#else
 	FViewInfo(
 		const FSceneViewFamily* InFamily,
 		FSceneViewStateInterface* InState,
@@ -613,6 +701,7 @@ public:
 		const FRenderingPerformanceOverrides& RenderingOverrides = FRenderingPerformanceOverrides(E_ForceInit),
 		FLOAT InLODDistanceFactor = 1.0f
 		);
+#endif
 
 	/** 
 	* Initialization constructor. 
@@ -642,7 +731,9 @@ public:
 	/** 
 	* To output Warning that uber post process is required. 
 	*/
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL RequiresMotionBlurButHasNoUberPostProcess(const FViewInfo &View) const;
+#endif
 
 private:
 
@@ -695,6 +786,9 @@ public:
 
 	/** Information about the visible lights. */
 	TArray<FVisibleLightInfo,SceneRenderingAllocator> VisibleLightInfos;
+#if UE3_RETAIL_TD
+	TIndirectArray<FProjectedShadowInfo> ProjectedShadows;
+#endif
 
 	/** Planar reflection shadows used by image reflections to handle shadows of dynamic objects. */
 	TArray<FReflectionPlanarShadowInfo,SceneRenderingAllocator> PlanarReflectionShadows;
@@ -722,7 +816,11 @@ public:
 	UINT FrameNumber;
 
 	/** Initialization constructor. */
-	FSceneRenderer(const FSceneViewFamily* InViewFamily,FHitProxyConsumer* HitProxyConsumer,const FMatrix& InCanvasTransform,UBOOL bInIsSceneCapture=FALSE);
+	FSceneRenderer(const FSceneViewFamily* InViewFamily,FHitProxyConsumer* HitProxyConsumer,const FMatrix& InCanvasTransform,UBOOL bInIsSceneCapture=FALSE
+#if UE3_RETAIL_TD
+		, UBOOL bInIsReflectionCapture=FALSE
+#endif
+	);
 
 	/** Destructor, stringifying stats if stats gathering was enabled. */
 	~FSceneRenderer();
@@ -741,11 +839,22 @@ public:
     /** Renders the basepass for a given DPG and View. */
     UBOOL RenderDPGBasePass(UINT DPGIndex, FViewInfo& View);
 
+#if UE3_RETAIL_TD
+	/** Draws and resolves the base pass, returning whether the base pass wrote color. */
+	UBOOL RenderDPGBegin(UINT DPGIndex, UBOOL& bRequiresClear, UBOOL bIsOcclusionTesting);
+
+	/** Composites decals, fog, distortion, translucency and postprocess in this group. */
+	void RenderDPGEnd(UINT DPGIndex, UBOOL bDeferPrePostProcessResolve,
+		UBOOL bBasePassDirtiedColor, UBOOL bSceneColorDirty);
+#else
 	/** Begins the rendering for a given DPG.  */
-    UBOOL RenderDPGBegin(UINT DPGIndex, UBOOL& bRequiresClear, UBOOL& bSceneColorDirty, UBOOL bIsOcclusionTesting);
+    UBOOL RenderDPGBegin(UINT DPGIndex, UBOOL& bRequiresClear, UBOOL& bSceneColorDirty, UBOOL bIsOcclusionTesting
+	);
 
 	/** Ends the rendering for a given DPG. */
-    void RenderDPGEnd(UINT DPGIndex, UBOOL bDeferPrePostProcessResolve, UBOOL& bSceneColorDirty, UBOOL bIsOcclusionTesting);
+    void RenderDPGEnd(UINT DPGIndex, UBOOL bDeferPrePostProcessResolve, UBOOL& bSceneColorDirty, UBOOL bIsOcclusionTesting
+	);
+#endif
 
 	/** Finishes the view family rendering. */
     void RenderFinish (UBOOL bDeferPrePostProcessResolve);
@@ -770,8 +879,10 @@ public:
         INT ViewIndex,
         DWORD& ViewVisibilityMap,
         const FPrimitiveSceneInfoCompact& CompactPrimitiveSceneInfo,
-        FLOAT DistanceSquared,
-        UBOOL bIsDefinitelyUnoccluded
+        FLOAT DistanceSquared
+#if !UE3_RETAIL_TD
+        , UBOOL bIsDefinitelyUnoccluded
+#endif
         );
 
 	/** Renders shadow depths for lit translucency. */
@@ -801,10 +912,18 @@ private:
 
 	/** TRUE if the scene renderer is used for rendering a scene capture. */
 	UBOOL bIsSceneCapture;
+#if UE3_RETAIL_TD
+	UBOOL bIsReflectionCapture;
+#endif
 
 	/** The world time of the previous frame. */
 	FLOAT PreviousFrameTime;
 
+#if UE3_RETAIL_TD
+	/** Draws the lighting phase, returning whether it wrote color after the base pass. */
+	UBOOL RenderDPGLights(UINT DPGIndex, UBOOL bBasePassDirtiedColor);
+	void RenderIntermediateReceiverDepth();
+#else
 	/** 
 	 * Renders lights and shadows for a given DPG.
 	 *
@@ -812,6 +931,7 @@ private:
 	 * @param bSceneColorDirty - TRUE if the scene color is left dirty
 	 */
 	void RenderDPGLights(UINT DPGIndex, UBOOL& bSceneColorDirty);
+#endif
 
 #if WITH_MOBILE_RHI
 	/** 
@@ -849,6 +969,10 @@ private:
 	 * @param OutPreShadows - If the primitive has a preshadow, CreateProjectedShadow adds it to OutPreShadows.
 	 * @return new FProjectedShadowInfo if one was created
 	 */
+#if UE3_RETAIL_TD
+	FProjectedShadowInfo* CreateProjectedShadow(FLightPrimitiveInteraction& Interaction,
+		TArray<FProjectedShadowInfo*, SceneRenderingAllocator>& PreShadows);
+#else
 	FProjectedShadowInfo* CreateProjectedShadow(
 		FLightPrimitiveInteraction* Interaction,
 		TArray<FProjectedShadowInfo*,SceneRenderingAllocator>& OutPreShadows,
@@ -912,6 +1036,8 @@ private:
 		);
 
 	/** Calculates projected shadow visibility. */
+#endif
+
 	void InitProjectedShadowVisibility();
 
 	/** Finds the visible dynamic shadows for each view. */
@@ -944,6 +1070,10 @@ private:
 	/** Initialized the fog constants for each view. */
 	void InitFogConstants();
 
+#if UE3_RETAIL_TD
+	/** Draws and queries occluders for every view of the given scene group. */
+	UBOOL RenderPrePass(UINT DPGIndex, UBOOL bIsOcclusionTesting);
+#else
 	/**
 	 * Renders the scene's prepass and occlusion queries.
 	 * If motion blur is enabled, it will also render velocities for dynamic primitives to the velocity buffer and
@@ -960,6 +1090,7 @@ private:
 	 * Used by RenderPrePass
 	 */
 	UBOOL RenderPrePassInner(UINT DPGIndex,UBOOL bIsOcclusionTesting,UINT ViewIndex);
+#endif
 
 	/**
 	 * Renders the prepass for the given DPG and View.
@@ -982,15 +1113,24 @@ private:
 	*							if FALSE render opqaue decals on opaque/translucent receivers
 	* @return TRUE if anything was rendered to scene color
 	*/
+#if UE3_RETAIL_TD
+	UBOOL RenderDecals(UINT DPGIndex, UBOOL bTranslucentReceiver, UBOOL bPreFog);
+#else
 	UBOOL RenderDecals(const FViewInfo& View, UINT DPGIndex, UBOOL bTranslucentPass);
+#endif
 
 	/** 
 	* Issues occlusion tests if a depth pass was not rendered.
 	*/
 	void BeginOcclusionTests();
+#if UE3_RETAIL_TD
+	void SubmitOcclusionTests(FViewInfo& View);
+#endif
 
+#if !UE3_RETAIL_TD
 	/** Renders deferred image reflections. */
 	UBOOL RenderImageReflections(UINT DPGIndex);
+#endif
 
 	/** Renders light shafts. */
 	UBOOL RenderLightShafts();
@@ -1008,7 +1148,11 @@ private:
 	UBOOL RenderFog(UINT DPGIndex);
 
 	/** Renders the scene's lighting. */
+#if UE3_RETAIL_TD
+	UBOOL RenderLights(UINT DPGIndex, UBOOL bWasSceneColorDirty);
+#else
 	UBOOL RenderLights(UINT DPGIndex,UBOOL bAffectedByModulatedShadows, UBOOL bWasSceneColorDirty);
+#endif
 
 	/** Renders the scene's subsurface scattering. */
 	UBOOL RenderSubsurfaceScattering(UINT DPGIndex);
@@ -1023,6 +1167,9 @@ private:
 	 * @return				TRUE if anything was drawn.
 	 */
 	UBOOL RenderTranslucency(UINT DPGIndex);
+#if UE3_RETAIL_TD
+	void RenderLDRExtract();
+#endif
 
 	/** 
 	* Renders any depths for pixels touched by lit translucent objects, for correct fog and DoF.
@@ -1048,6 +1195,7 @@ private:
 	*/
 	UBOOL RenderSoftMaskedBase(UINT DPGIndex);
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Renders radial blur using multiple samples of the scene color buffer
 	 *
@@ -1056,6 +1204,7 @@ private:
 	 * @return TRUE if anything was rendered
 	 */
 	UBOOL RenderRadialBlur(UINT DPGIndex,UBOOL bSceneColorIsDirty);
+#endif
 
 	/** Renders the velocities of movable objects for the motion blur effect. */
 	void RenderVelocities(UINT DPGIndex);
@@ -1100,7 +1249,11 @@ private:
 	 * @param View - The view to process.
 	 * @param bIgnoreScaling - if true, this will not consider scaling when deciding to early out
 	*/
+#if UE3_RETAIL_TD
+	void FinishRenderViewTarget(const FViewInfo* View);
+#else
 	void FinishRenderViewTarget(const FViewInfo* View, UBOOL bIgnoreScaling = FALSE);
+#endif
 	/** bound shader state for full-screen gamma correction pass */
 	static FGlobalBoundShaderState PostProcessBoundShaderState;
 
@@ -1149,7 +1302,11 @@ private:
 	  * @param LightSceneInfo Represents the current light
 	  * @return TRUE if anything got rendered
 	  */
+#if UE3_RETAIL_TD
+	UBOOL RenderProjectedShadows(const FLightSceneInfo* LightSceneInfo, UINT DPGIndex);
+#else
 	UBOOL RenderProjectedShadows( const FLightSceneInfo* LightSceneInfo, UINT DPGIndex, UBOOL bRenderingBeforeLight );
+#endif
 
 #if WITH_MOBILE_RHI
 	/**
@@ -1176,6 +1333,9 @@ private:
 	  */
 	UBOOL CheckForLightFunction( const FLightSceneInfo* LightSceneInfo, UINT DPGIndex ) const;
 
+#if UE3_RETAIL_TD
+	UBOOL RenderLightFunction(const FLightSceneInfo* LightSceneInfo, UINT DPGIndex);
+#else
 	/** Returns TRUE if a light function needs to be rendered for the given view. */
 	UBOOL CheckForLightFunction( const FViewInfo& View, const FLightSceneInfo* LightSceneInfo, UINT DPGIndex, FLOAT& ClosestDistanceFromViews ) const;
 
@@ -1186,6 +1346,7 @@ private:
 	  * @param LightIndex The light's index into FScene::Lights
 	  */
 	UBOOL RenderLightFunction( const FLightSceneInfo* LightSceneInfo, UINT DPGIndex, UBOOL bShadowsRendered );
+#endif
 
 	/**
 	  * Used by RenderLights to render a light to the scene color buffer.
@@ -1205,6 +1366,12 @@ private:
 	 * @return TRUE if anything got rendered
 	 */
 	UBOOL RenderModulatedShadows(UINT DPGIndex);
+
+#if UE3_RETAIL_TD
+	UBOOL CheckForShadowVolumes(const FLightSceneInfo& Light, UINT DPGIndex) const;
+	UBOOL RenderShadowVolumes(const FLightSceneInfo& Light, UINT DPGIndex);
+	UBOOL RenderModulatedShadowVolumes(const FLightSceneInfo& Light);
+#endif
 
 #if WITH_MOBILE_RHI
 	/**
@@ -1226,7 +1393,9 @@ private:
 	void SaveVisibilityState();
 
 	/** Helper used to compute the minimual screen bounds of all translucent primitives which require scene color */
+#if !UE3_RETAIL_TD
 	UBOOL ComputeTranslucencyResolveRectangle(INT DPGIndex, FIntRect& PixelRect);
+#endif
 
 	/** Helper used to compute the Squared Screen Sized threshold used to determine if a primitive should render to depth */
 	FLOAT GetScreenThresholdSq() const;
@@ -1281,7 +1450,11 @@ private:
 	 *
 	 * @return The views that we want to render the children primitives in
 	 */
+#if UE3_RETAIL_TD
+	void ProcessPrimitiveVisibility(const FPrimitiveSceneInfoCompact& CompactPrimitiveSceneInfo);
+#else
 	BYTE ProcessPrimitiveCullingInner(const FPrimitiveSceneInfoCompact& CompactPrimitiveSceneInfo, BYTE ValidViews, BYTE FullyInViews, INT Depth);
+#endif
 
 	/**
 	 * Updates screen door fading for a primitive.  Called during the primitive culling phase.
@@ -1315,7 +1488,9 @@ private:
 	/**
 	 * Render texture content to screen, for debugging purpose, activated by console command "VisualizeTexture"
 	 */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	void VisualizeSceneTexture();
+#endif
 
 	/**
 	 * Processes debug options at the end of a render frame.
@@ -1323,14 +1498,15 @@ private:
 	void ProcessAndRenderDebugOptions();
 };
 
+#if !UE3_RETAIL_TD
 /** Helper function to capture scene renderers and properly protect the post process proxies that are held by the game thread and should not be deleted */
 FSceneRenderer* CreateSceneCaptureRenderer(FSceneView* InView, FSceneViewFamily* InViewFamily, TArray<class FPostProcessSceneProxy*>& InPostProcessSceneProxies, FHitProxyConsumer* HitProxyConsumer,const FMatrix& InCanvasTransform,UBOOL bInIsSceneCapture=FALSE);
 
 /** Helper function to delete the capture scene renderer and properly protect the post process proxy */
 void DeleteSceneCaptureRenderer(FSceneRenderer* InSceneRenderer);
+#endif
 
-
-#if WITH_MOBILE_RHI
+#if WITH_MOBILE_RHI && !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	FMobilePostProcessSceneProxy
 -----------------------------------------------------------------------------*/

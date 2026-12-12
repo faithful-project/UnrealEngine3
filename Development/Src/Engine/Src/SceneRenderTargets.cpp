@@ -699,6 +699,64 @@ void FSceneRenderTargets::BeginRenderingSceneColor( DWORD RenderTargetUsage /*= 
 	#endif
 } 
 
+#if UE3_RETAIL_TD
+void FSceneRenderTargets::ResolveRetailSceneColor(ESceneRenderTargetTypes Index, const FResolveRect& Rect, UBOOL bKeepOriginalSurface)
+{
+	FSceneRenderTargetItem& Target = RenderTargets[Index];
+	FResolveParams Params(Rect);
+	if (bFinalPostProcess || !bKeepOriginalSurface)
+	{
+		Params.ExchangeTarget = &Target.Texture;
+	}
+	RHICopyToResolveTarget(Target.Surface, bKeepOriginalSurface, Params);
+
+	if (Index == SceneColor)
+	{
+		RenderTargets[SceneColorRaw].Texture = Target.Texture;
+	}
+}
+
+void FSceneRenderTargets::BeginFinalPostProcess()
+{
+	bFinalPostProcess = TRUE;
+	if (!(RenderTargets[SceneColorUI].Texture == RenderTargets[SceneColor].Texture))
+	{
+		ResolveRetailSceneColor(SceneColorUI, FResolveRect(), FALSE);
+	}
+}
+
+void FSceneRenderTargets::EndFinalPostProcess()
+{
+	bFinalPostProcess = FALSE;
+}
+
+void FSceneRenderTargets::BeginRenderingSceneColorUI(UBOOL bRestoreSurface)
+{
+	const FSurfaceRHIRef& ColorSurface = RenderTargets[SceneColorUI].Surface;
+	if (bRestoreSurface)
+	{
+		RHICopyFromResolveTarget(ColorSurface);
+	}
+	RHISetRenderTarget(ColorSurface, GetSceneDepthSurface());
+}
+
+void FSceneRenderTargets::FinishRenderingSceneColorUI()
+{
+	ResolveRetailSceneColor(SceneColorUI, FResolveRect(), TRUE);
+}
+
+void FSceneRenderTargets::BeginRenderingSceneColorScratch()
+{
+	RHISetRenderTarget(RenderTargets[SceneColorScratch].Surface, GetSceneDepthSurface());
+}
+
+void FSceneRenderTargets::ResolveSceneColorScratch(const FResolveRect& Rect)
+{
+	const FSceneRenderTargetItem& Scratch = RenderTargets[SceneColorScratch];
+	RHICopyToResolveTarget(Scratch.Surface, TRUE, FResolveParams(Rect, CubeFace_PosX, Scratch.Texture));
+}
+#endif
+
 /**
 * Called when finished rendering to the scene color surface
 * @param bKeepChanges - if TRUE then the SceneColorSurface is resolved to the SceneColorTexture
@@ -709,7 +767,11 @@ void FSceneRenderTargets::FinishRenderingSceneColor(UBOOL bKeepChanges, const FR
 
 	if(bKeepChanges)
 	{
+#if UE3_RETAIL_TD
+		ResolveSceneColor(ResolveRect);
+#else
 		ResolveSceneColor();
+#endif
 	}
 
 	#if !CONSOLE
@@ -765,8 +827,13 @@ void FSceneRenderTargets::FinishRenderingSceneColorLDR(UBOOL bKeepChanges,const 
 
 	if(bKeepChanges)
 	{
+#if UE3_RETAIL_TD
+		// LDR compositing copies its view rectangle even in the final UI target.
+		RHICopyToResolveTarget(GetSceneColorLDRSurface(), TRUE, FResolveParams(ResolveRect));
+#else
 		// Resolve the scene color surface to the scene color texture.
 		RHICopyToResolveTarget(GetSceneColorLDRSurface(), TRUE, FResolveParams(ResolveRect,CubeFace_PosX,GetSceneColorLDRTexture()));
+#endif
 	}
 }
 
@@ -783,7 +850,11 @@ void FSceneRenderTargets::ResolveSceneColor(const FResolveRect& ResolveRect /*= 
 	SaveSceneColorRaw(FALSE, ResolveRect);
 	bSceneColorTextureIsRaw = TRUE;
 #else
+#if UE3_RETAIL_TD
+	ResolveRetailSceneColor(GetSceneColorTarget(FALSE), ResolveRect, bKeepOriginalSurface);
+#else
 	RHICopyToResolveTarget(GetSceneColorSurface(), bKeepOriginalSurface, FResolveParams(ResolveRect));
+#endif
 	bSceneColorTextureIsRaw = FALSE;
 #endif
 }
@@ -876,9 +947,14 @@ void FSceneRenderTargets::BeginRenderingPrePass()
 {
 	SCOPED_DRAW_EVENT(Event)(DEC_SCENE_ITEMS,TEXT("BeginRenderingPrePass"));
 
+#if UE3_RETAIL_TD
+	// Bind the full-size attenuation surface, not the HDR scene color target.
+	RHISetRenderTarget(GetLightAttenuationSurface(), GetSceneDepthSurface());
+#else
 	// Set the scene depth surface and a DUMMY buffer as color buffer
 	// (as long as it's the same dimension as the depth buffer),
 	RHISetRenderTarget( GetSceneColorSurface(), GetSceneDepthSurface());
+#endif
 
 	// Disable color writes since we only want z depths
 	RHISetColorWriteEnable(FALSE);
@@ -951,6 +1027,27 @@ void FSceneRenderTargets::FinishRenderingDoFBlurBuffer()
 #endif
 }
 
+#if UE3_RETAIL_TD
+void FSceneRenderTargets::BeginRenderingShadowDepth()
+{
+	SCOPED_DRAW_EVENT(Event)(DEC_SCENE_ITEMS,TEXT("BeginRenderingShadowDepth"));
+
+	const UBOOL bHardwareDepth = IsHardwarePCFSupported() || IsFetch4Supported();
+	const FSurfaceRHIRef& Depth = RenderTargets[ShadowDepthZ].Surface;
+	if (!bHardwareDepth && GSupportsDepthTextures)
+	{
+		RHISetRenderTarget(FSurfaceRHIRef(), Depth);
+	}
+	else
+	{
+		RHISetRenderTarget(RenderTargets[ShadowDepthColor].Surface, Depth);
+	}
+	if (bHardwareDepth || GSupportsDepthTextures)
+	{
+		RHISetColorWriteEnable(FALSE);
+	}
+}
+#else
 void FSceneRenderTargets::BeginRenderingShadowDepth(UBOOL bIsWholeSceneDominantShadow)
 {
 	SCOPED_DRAW_EVENT(Event)(DEC_SCENE_ITEMS,TEXT("BeginRenderingShadowDepth"));
@@ -986,6 +1083,8 @@ void FSceneRenderTargets::BeginRenderingShadowDepth(UBOOL bIsWholeSceneDominantS
 #endif
 	}
 }
+
+#endif
 
 /** Binds the appropriate shadow depth render target for rendering to the preshadow cache, and sets up color write enable state. */
 void FSceneRenderTargets::BeginRenderingPreshadowCacheDepth()
@@ -1027,6 +1126,22 @@ void FSceneRenderTargets::BeginRenderingCubeShadowDepth(INT ShadowResolution)
  * Called when finished rendering to the subject shadow depths so the surface can be copied to texture
  * @param ResolveParams - optional resolve params
  */
+#if UE3_RETAIL_TD
+void FSceneRenderTargets::FinishRenderingShadowDepth(const FResolveParams& ResolveParams)
+{
+	SCOPED_DRAW_EVENT(Event)(DEC_SCENE_ITEMS,TEXT("FinishRenderingShadowDepth"));
+
+	if (GSupportsDepthTextures || IsHardwarePCFSupported() || IsFetch4Supported())
+	{
+		RHICopyToResolveTarget(RenderTargets[ShadowDepthZ].Surface, FALSE, ResolveParams);
+		RHISetColorWriteEnable(TRUE);
+	}
+	else
+	{
+		RHICopyToResolveTarget(RenderTargets[ShadowDepthColor].Surface, FALSE, ResolveParams);
+	}
+}
+#else
 void FSceneRenderTargets::FinishRenderingShadowDepth(UBOOL bIsWholeSceneDominantShadow, const FResolveRect& ResolveRect)
 {
 	SCOPED_DRAW_EVENT(Event)(DEC_SCENE_ITEMS,TEXT("FinishRenderingShadowDepth"));
@@ -1044,6 +1159,8 @@ void FSceneRenderTargets::FinishRenderingShadowDepth(UBOOL bIsWholeSceneDominant
 		RHICopyToResolveTarget(GetShadowDepthColorSurface(bIsWholeSceneDominantShadow), FALSE, FResolveParams(ResolveRect,CubeFace_PosX,GetShadowDepthColorTexture(bIsWholeSceneDominantShadow,FALSE)));
 	}
 }
+
+#endif
 
 /**
  * Resolve the preshadow cache depth surface
@@ -1072,6 +1189,19 @@ void FSceneRenderTargets::FinishRenderingCubeShadowDepth(INT ShadowResolution, c
 	RHICopyToResolveTarget(GetCubeShadowDepthZSurface(ShadowResolution), FALSE, ResolveParams);
 	RHISetColorWriteEnable(TRUE);
 }
+
+#if UE3_RETAIL_TD
+void FSceneRenderTargets::BeginRenderingShadowStencil()
+{
+	BeginRenderingLightAttenuation();
+	RHISetColorWriteEnable(FALSE);
+}
+
+void FSceneRenderTargets::FinishRenderingShadowStencil()
+{
+	RHISetColorWriteEnable(TRUE);
+}
+#endif
 
 void FSceneRenderTargets::BeginRenderingLightAttenuation(UBOOL bUseTexture0)
 {
@@ -1559,6 +1689,135 @@ void FSceneRenderTargets::InitDynamicRHIMobile()
 #endif
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL FSceneRenderTargets::SupportsBicubicLightMapFiltering()
+{
+	return GPixelFormats[PF_FloatRGBA].BlockBytes == sizeof(FFloat16Color);
+}
+
+void FSceneRenderTargets::InitBicubicLightMapTexture()
+{
+	if (!SupportsBicubicLightMapFiltering())
+	{
+		return;
+	}
+
+	constexpr UINT NumSamples = 64;
+	BicubicLightMapTexture = RHICreateTexture2D(NumSamples,1,PF_FloatRGBA,1,0,NULL);
+
+	UINT DestStride;
+	FFloat16Color* Texels = static_cast<FFloat16Color*>(RHILockTexture2D(BicubicLightMapTexture,0,TRUE,DestStride,FALSE));
+	if (DestStride < NumSamples * sizeof(FFloat16Color))
+	{
+		appErrorf(TEXT("Bicubic lightmap texture does not contain an FP16 RGBA row."));
+	}
+	constexpr FLOAT OneSixth = 1.0f / 6.0f;
+	for (UINT Sample = 0;Sample < NumSamples;Sample++)
+	{
+		const FLOAT T = FLOAT(Sample) / FLOAT(NumSamples);
+		const FLOAT T2 = T * T;
+		const FLOAT T3 = T2 * T;
+		const FLOAT ThreeT = 3.0f * T;
+		const FLOAT W0 = (((3.0f - T) * T) * T - ThreeT + 1.0f) * OneSixth;
+		const FLOAT W1 = (3.0f * T3 - 6.0f * T2 + 4.0f) * OneSixth;
+		const FLOAT W2 = (((3.0f - ThreeT) * T + 3.0f) * T + 1.0f) * OneSixth;
+		const FLOAT W3 = T3 * OneSixth;
+		const FLOAT G0 = W0 + W1;
+		const FLOAT G1 = W2 + W3;
+		Texels[Sample].R = W1 / G0 - 0.5f;
+		Texels[Sample].G = W3 / G1 + 1.5f;
+		Texels[Sample].B = G0;
+		Texels[Sample].A = G1;
+	}
+	RHIUnlockTexture2D(BicubicLightMapTexture,0,FALSE);
+}
+
+FToneMappingRenderTargets& FToneMappingRenderTargets::Get()
+{
+	return GSceneRenderTargets.GetToneMappingTargets();
+}
+
+void FToneMappingRenderTargets::Init()
+{
+	constexpr EPixelFormat ExposureFormat = PF_A16B16G16R16;
+	auto AllocateTarget = [](FTarget& Target, UINT Dimension, const TCHAR* Name)
+	{
+		Target.Texture = RHICreateTexture2D(Dimension, Dimension, ExposureFormat, 1, TexCreate_ResolveTargetable, NULL);
+		Target.Surface = RHICreateTargetableSurface(Dimension, Dimension, ExposureFormat, Target.Texture,
+			TargetSurfCreate_Dedicated, Name);
+	};
+
+	static const TCHAR* const HistoryNames[] = { TEXT("ToneMapingBuffer1"), TEXT("ToneMapingBuffer2") };
+	static const TCHAR* const ReadbackNames[] = {
+		TEXT("ToneMapingExposureBuffer0"), TEXT("ToneMapingExposureBuffer1"),
+		TEXT("ToneMapingExposureBuffer2"), TEXT("ToneMapingExposureBuffer3")
+	};
+	static const TCHAR* const ReductionNames[] = {
+		TEXT("DownSampleBuffer512"), TEXT("DownSampleBuffer128"), TEXT("DownSampleBuffer32"),
+		TEXT("DownSampleBuffer8"), TEXT("DownSampleBuffer2")
+	};
+
+	for (UINT Slot = 0; Slot < ToneMappingHistoryCount; ++Slot)
+	{
+		AllocateTarget(ToneMappingHistory[Slot], 1, HistoryNames[Slot]);
+		if (GUseToneMappingCPUReadback)
+		{
+			FTexture2DRHIRef& CPUHistory = ToneMappingCPUHistory[Slot];
+			CPUHistory = RHICreateTexture2D(1, 1, ExposureFormat, 1, TexCreate_Dynamic | TexCreate_NoMipTail, NULL);
+			UINT Stride;
+			WORD* Channels = static_cast<WORD*>(RHILockTexture2D(CPUHistory, 0, TRUE, Stride, FALSE));
+			for (UINT Channel = 0; Channel < 4; ++Channel)
+				Channels[Channel] = 0x3fff;
+			RHIUnlockTexture2D(CPUHistory, 0, FALSE);
+		}
+		for (UINT Layer = 0; Layer < ARRAY_COUNT(ToneMappingCurves[Slot]); ++Layer)
+		{
+			FTexture2DRHIRef& Curve = ToneMappingCurves[Slot][Layer];
+			Curve = RHICreateTexture2D(ToneMappingCurveEntries, 1, PF_A32B32G32R32F, 1, TexCreate_Dynamic, NULL);
+			UINT Stride;
+			FLinearColor* Entries = static_cast<FLinearColor*>(RHILockTexture2D(Curve, 0, TRUE, Stride, FALSE));
+			for (UINT Entry = 0; Entry < ToneMappingCurveEntries; ++Entry)
+			{
+				Entries[Entry] = FLinearColor(1.f, 0.f, Layer == 0 ? 1.f : 0.f, 0.f);
+			}
+			RHIUnlockTexture2D(Curve, 0, FALSE);
+		}
+	}
+
+	for (UINT Slot = 0; Slot < ToneMappingReadbackCount; ++Slot)
+		AllocateTarget(ToneMappingReadback[Slot], 1, ReadbackNames[Slot]);
+
+	for (UINT Stage = 0, Dimension = 512; Stage < ToneMappingReductionCount; ++Stage, Dimension /= 4)
+		AllocateTarget(ToneMappingReduction[Stage], Dimension, ReductionNames[Stage]);
+
+	ToneMappingCurveSlot = 0;
+	bResetToneMappingExposure = TRUE;
+}
+
+void FToneMappingRenderTargets::Release()
+{
+	auto ReleaseTargets = [](FTarget* Targets, UINT Count)
+	{
+		for (UINT Index = 0; Index < Count; ++Index)
+		{
+			Targets[Index].Surface.SafeRelease();
+			Targets[Index].Texture.SafeRelease();
+		}
+	};
+	ReleaseTargets(ToneMappingHistory, ToneMappingHistoryCount);
+	ReleaseTargets(ToneMappingReadback, ToneMappingReadbackCount);
+	ReleaseTargets(ToneMappingReduction, ToneMappingReductionCount);
+	for (UINT Slot = 0; Slot < ToneMappingHistoryCount; ++Slot)
+	{
+		ToneMappingCPUHistory[Slot].SafeRelease();
+		for (FTexture2DRHIRef& Curve : ToneMappingCurves[Slot])
+			Curve.SafeRelease();
+	}
+	ToneMappingCurveSlot = 0;
+	bResetToneMappingExposure = TRUE;
+}
+#endif
+
 void FSceneRenderTargets::InitDynamicRHI()
 {
 	if(BufferSizeX > 0 && BufferSizeY > 0)
@@ -1575,6 +1834,12 @@ void FSceneRenderTargets::InitDynamicRHI()
 			return;
 		}
 #endif		// WITH_MOBILE_RHI
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+		InitBicubicLightMapTexture();
+		if (!GUsingNullRHI)
+			ToneMappingTargets.Init();
+#endif
 
 		const DWORD MultiSampleFlag = TargetSurfCreate_Multisample;
 
@@ -1628,6 +1893,17 @@ void FSceneRenderTargets::InitDynamicRHI()
 			// Potentially allocate an alpha channel in the scene color texture to store the resolved scene depth.
 			SceneColorBufferFormat = GSupportsDepthTextures ? PF_FloatRGB : PF_FloatRGBA;
 		}
+
+#if UE3_RETAIL_TD
+		if (GRHIShaderPlatform == SP_PCD3D_SM2)
+		{
+			FSceneRenderTargetItem& Scratch = RenderTargets[SceneColorScratch];
+			Scratch.Texture = RHICreateTexture2D(BufferSizeX, BufferSizeY, PF_FloatRGBA, 1, TexCreate_ResolveTargetable, NULL);
+			Scratch.Surface = RHICreateTargetableSurface(BufferSizeX, BufferSizeY, PF_FloatRGBA,
+				Scratch.Texture, MultiSampleFlag, TEXT("SceneColorScratch"));
+			SceneColorBufferFormat = PF_A8R8G8B8;
+		}
+#endif
 
 		//@todo - implement for PS3
 #if !PS3 && !USE_NULL_RHI
@@ -1713,7 +1989,18 @@ void FSceneRenderTargets::InitDynamicRHI()
 		RenderTargets[SceneColorFixedPoint].Surface = NULL;
 #endif
 
-		// make sure our flag noting the scene color texture is use is setup
+#if UE3_RETAIL_TD
+		RenderTargets[SceneColorUI].Texture = RenderTargets[SceneColor].Texture;
+		RenderTargets[SceneColorUI].Surface = RHICreateTargetableSurface(
+			BufferSizeX, BufferSizeY, PF_FloatRGBA, RenderTargets[SceneColorUI].Texture,
+			TargetSurfCreate_Dedicated, TEXT("DefaultColorUI"));
+
+		FSceneRenderTargetItem& CharacterTarget = RenderTargets[CharacterLighting];
+		CharacterTarget.Texture = RHICreateTexture2D(CharacterLightingSize, CharacterLightingSize,
+			PF_A16B16G16R16, 1, TexCreate_ResolveTargetable, NULL);
+		CharacterTarget.Surface = RHICreateTargetableSurface(CharacterLightingSize, CharacterLightingSize,
+			PF_A16B16G16R16, CharacterTarget.Texture, TargetSurfCreate_Dedicated, TEXT("CharacterLighting"));
+#endif
 		bSceneColorTextureIsRaw = FALSE;
 
 #if XBOX && !USE_NULL_RHI//USE_SHARED_RENDERTARGETS
@@ -1909,7 +2196,11 @@ void FSceneRenderTargets::InitDynamicRHI()
 #endif
 
 		// Is motion blur allowed?
+#if UE3_RETAIL_TD
+		if (GetRetailRenderSettings().bAllowMotionBlur)
+#else
 		if ( GSystemSettings.bAllowMotionBlur )
+#endif
 		{
 			// Create a texture to store the resolved velocity 2d-vectors, and a render-targetable surface to hold them.
 #if XBOX && !USE_NULL_RHI
@@ -1922,9 +2213,39 @@ void FSceneRenderTargets::InitDynamicRHI()
 		}
 
 		// Are dynamic shadows allowed?
+#if UE3_RETAIL_TD
+		if (GetRetailRenderSettings().bAllowDynamicShadows)
+#else
 		if ( GSystemSettings.bAllowDynamicShadows )
+#endif
 		{
 			const FIntPoint ObjectShadowBufferResolution = GetShadowDepthTextureResolution(FALSE);
+#if UE3_RETAIL_TD
+			const UBOOL bHardwarePCF = IsHardwarePCFSupported();
+			FSceneRenderTargetItem& ShadowColor = RenderTargets[ShadowDepthColor];
+			if (!GSupportsDepthTextures && !IsValidRef(ShadowColor.Surface))
+			{
+				const EPixelFormat ColorFormat = bHardwarePCF ? PF_NULL : PF_R32F;
+				ShadowColor.Texture = RHICreateTexture2D(ObjectShadowBufferResolution.X,
+					ObjectShadowBufferResolution.Y, ColorFormat, 1, TexCreate_ResolveTargetable, NULL);
+				ShadowColor.Surface = RHICreateTargetableSurface(ObjectShadowBufferResolution.X,
+					ObjectShadowBufferResolution.Y, ColorFormat, ShadowColor.Texture, 0, TEXT("ShadowDepthRT"));
+			}
+
+			const UBOOL bFetch4 = !bHardwarePCF && IsFetch4Supported();
+			const EPixelFormat DepthFormat = bHardwarePCF ? PF_FilteredShadowDepth : (bFetch4 ? PF_D24 : PF_ShadowDepth);
+			FSceneRenderTargetItem& ShadowDepth = RenderTargets[ShadowDepthZ];
+			if (bHardwarePCF || bFetch4 || GSupportsDepthTextures)
+			{
+				const DWORD TextureFlags = (bHardwarePCF || bFetch4) ? TexCreate_DepthStencil : TexCreate_ResolveTargetable;
+				ShadowDepth.Texture = RHICreateTexture2D(ObjectShadowBufferResolution.X,
+					ObjectShadowBufferResolution.Y, DepthFormat, 1, TextureFlags, NULL);
+			}
+
+			const DWORD SurfaceFlags = (bHardwarePCF || bFetch4) ? 0 : TargetSurfCreate_Dedicated;
+			ShadowDepth.Surface = RHICreateTargetableSurface(ObjectShadowBufferResolution.X,
+				ObjectShadowBufferResolution.Y, DepthFormat, ShadowDepth.Texture, SurfaceFlags, TEXT("ShadowDepthZ"));
+#else
 			const FIntPoint PreshadowCacheBufferSize = GetPreshadowCacheTextureResolution();
 			#if !PS3
 				if ( !GSupportsDepthTextures && !IsValidRef(RenderTargets[ShadowDepthColor].Surface) )
@@ -2185,11 +2506,33 @@ void FSceneRenderTargets::InitDynamicRHI()
 					TEXT("PreshadowCache")
 					);
 			}
+#endif
 		}
 		
 		// Are fog volumes allowed?
+#if UE3_RETAIL_TD
+		if (GetRetailRenderSettings().bAllowFogVolumes)
+#else
 		if ( GSystemSettings.bAllowFogVolumes )
+#endif
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			const UBOOL bSplitIntegral = UsesSplitFogVolumeIntegral();
+			const DWORD IntegralFormat = bSplitIntegral ? PF_A8R8G8B8 : SceneColorBufferFormat;
+			if (bSplitIntegral)
+			{
+				RenderTargets[FogFrontfacesIntegralAccumulation].Texture = RHICreateTexture2D(
+					FogAccumulationBufferSizeX, FogAccumulationBufferSizeY, IntegralFormat, 1, TexCreate_ResolveTargetable, NULL);
+				RenderTargets[FogFrontfacesIntegralAccumulation].Surface = RHICreateTargetableSurface(
+					FogAccumulationBufferSizeX, FogAccumulationBufferSizeY, IntegralFormat,
+					RenderTargets[FogFrontfacesIntegralAccumulation].Texture, 0, TEXT("FogFrontfacesIntegralAccumulationRT"));
+			}
+			RenderTargets[FogBackfacesIntegralAccumulation].Texture = RHICreateTexture2D(
+				FogAccumulationBufferSizeX, FogAccumulationBufferSizeY, IntegralFormat, 1, TexCreate_ResolveTargetable, NULL);
+			RenderTargets[FogBackfacesIntegralAccumulation].Surface = RHICreateTargetableSurface(
+				FogAccumulationBufferSizeX, FogAccumulationBufferSizeY, IntegralFormat,
+				RenderTargets[FogBackfacesIntegralAccumulation].Texture, 0, TEXT("FogBackfacesIntegralAccumulationRT"));
+#else
 #if XBOX && !USE_NULL_RHI
 			//have to use a low precision format that supports blending and filtering since the only fp format Xenon can blend to (7e3) doesn't have enough precision
 			// Overlap with the light attenuation buffer since both the light attenuation texture and the fog integral textures have short lifetimes that don't overlap
@@ -2214,6 +2557,7 @@ void FSceneRenderTargets::InitDynamicRHI()
 			RenderTargets[FogBackfacesIntegralAccumulation].Texture = RHICreateTexture2D(FogAccumulationBufferSizeX,FogAccumulationBufferSizeY,SceneColorBufferFormat,1,TexCreate_ResolveTargetable,NULL);
 			RenderTargets[FogBackfacesIntegralAccumulation].Surface = RHICreateTargetableSurface(
 				FogAccumulationBufferSizeX,FogAccumulationBufferSizeY,SceneColorBufferFormat,RenderTargets[FogBackfacesIntegralAccumulation].Texture,0,TEXT("FogBackfacesIntegralAccumulationRT"));
+#endif
 #endif
 		}
 
@@ -2379,6 +2723,7 @@ void FSceneRenderTargets::InitDynamicRHI()
  * Prepares texture pool memory to fit temporal AA allocation, if needed.
  * Must be called on the gamethread.
  */
+#if !UE3_RETAIL_TD
 void FSceneRenderTargets::PrepareTemporalAAAllocation()
 {
 	check(IsInGameThread());
@@ -2400,7 +2745,9 @@ void FSceneRenderTargets::PrepareTemporalAAAllocation()
 			}
 		}
 	}
+
 }
+#endif
 
 /**
  * Updates the allocation for the temporal AA render targets based on whether they are currently needed.
@@ -2489,6 +2836,11 @@ void FSceneRenderTargets::ReleaseDynamicRHI()
 	// make sure no scene render targets and textures are in use before releasing them
 	RHISetRenderTarget(FSurfaceRHIRef(),FSurfaceRHIRef());
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	BicubicLightMapTexture.SafeRelease();
+	ToneMappingTargets.Release();
+#endif
+
 	PrevPerBoneMotionBlur.ReleaseResources();
 
 	for( INT RTIdx=0; RTIdx < MAX_SCENE_RENDERTARGETS; RTIdx++ )
@@ -2513,6 +2865,14 @@ void FSceneRenderTargets::ReleaseDynamicRHI()
 /** Returns the size of the shadow depth buffer, taking into account platform limitations and game specific resolution limits. */
 FIntPoint FSceneRenderTargets::GetShadowDepthTextureResolution(UBOOL bWholeSceneDominantShadow) const
 {
+#if UE3_RETAIL_TD
+	if (!bWholeSceneDominantShadow)
+	{
+		const INT MaxShadowDepthAtlasSize = 2048;
+		const INT ShadowDepthAtlasSize = Clamp(2 * GetRetailRenderSettings().MaxShadowResolution, 1, MaxShadowDepthAtlasSize);
+		return FIntPoint(ShadowDepthAtlasSize, ShadowDepthAtlasSize);
+	}
+#endif
 	FIntPoint ShadowBufferResolution;
 	if (bWholeSceneDominantShadow)
 	{
@@ -2608,7 +2968,7 @@ INT FSceneRenderTargets::GetCubeShadowDepthZResolution(INT ShadowIndex) const
 
 UBOOL FSceneRenderTargets::IsHardwarePCFSupported() const 
 {
-#if PS3
+#if UE3_RETAIL_TD || PS3
 	return GSupportsHardwarePCF;
 #else
 	return GSystemSettings.bAllowHardwareShadowFiltering && GSupportsHardwarePCF;
@@ -2680,6 +3040,11 @@ UBOOL FSceneRenderTargets::IsRenderTargetADepthTexture(ESceneRenderTargetTypes I
 		case ScaleformTemp:
 		case MLAAEdgeMask:
 		case MLAAEdgeCount:
+#if UE3_RETAIL_TD
+		case SceneColorScratch:
+		case SceneColorUI:
+		case CharacterLighting:
+#endif
 		case CapturedSceneColor:
 			// this is a color one
 			break;
@@ -2759,9 +3124,18 @@ FString FSceneRenderTargets::GetRenderTargetInfo(ESceneRenderTargetTypes EnumInd
 			case MLAAEdgeMask:
 			case MLAAEdgeCount:
 			case CapturedSceneColor:
+#if UE3_RETAIL_TD
+			case SceneColorScratch:
+			case SceneColorUI:
+#endif
 			case OffscreenDepthBuffer:
 				OutExtent = FIntPoint(BufferSizeX, BufferSizeY);
 				break;
+#if UE3_RETAIL_TD
+			case CharacterLighting:
+				OutExtent = FIntPoint(CharacterLightingSize, CharacterLightingSize);
+				break;
+#endif
 
 			case TranslucencyShadowDepthZ:
 			case TranslucencyShadowDepthColor:
@@ -2855,9 +3229,13 @@ void FSceneRenderTargets::AllocateAOBuffers()
 	// Allocate render targets needed for ambient occlusion calculations if allowed
 	//@todo - actually check if there is an ambient occlusion effect that is going to use these before allocating,
 	// also only allocate the history buffers if they are going to be used.
+#if UE3_RETAIL_TD
+	if (GetRetailRenderSettings().bAllowAmbientOcclusion && AOBufferSizeX > 0 && AOBufferSizeY > 0)
+#else
 	if ( GSystemSettings.bAllowAmbientOcclusion 
 		&& AOBufferSizeX > 0
 		&& AOBufferSizeY > 0 )
+#endif
 	{
 		// Create a dedicated render target for ambient occlusion, since it will be filtered in several passes.
 #if XBOX && !USE_NULL_RHI
@@ -2949,6 +3327,11 @@ FString FSceneRenderTargets::GetRenderTargetName(ESceneRenderTargetTypes RTEnum)
 		RTENUMNAME(MLAAEdgeCount)
 		RTENUMNAME(CapturedSceneColor)
 		RTENUMNAME(OffscreenDepthBuffer)
+#if UE3_RETAIL_TD
+		RTENUMNAME(SceneColorScratch)
+		RTENUMNAME(SceneColorUI)
+		RTENUMNAME(CharacterLighting)
+#endif
 		default: RenderTargetName = FString::Printf(TEXT("%08X"),(INT)RTEnum);
 	}
 #undef RTENUMNAME
@@ -3012,6 +3395,85 @@ void FSceneTextureShaderParameters::Bind(const FShaderParameterMap& ParameterMap
 #endif
 	DecompressSceneColorParameter.Bind(ParameterMap,TEXT("bDecompressSceneColor"),TRUE);
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void FSceneTextureShaderParameters::BindRetail(const FShaderParameterMap& ParameterMap)
+{
+	SceneColorTextureParameter.Bind(ParameterMap,TEXT("SceneColorTexture"), TRUE);
+	SceneDepthTextureParameter.Bind(ParameterMap,TEXT("SceneDepthTexture"), TRUE);
+	SceneDepthCalcParameter.Bind(ParameterMap,TEXT("MinZ_MaxZRatio"), TRUE);
+	ScreenPositionScaleBiasParameter.Bind(ParameterMap,TEXT("ScreenPositionScaleBias"), TRUE);
+	SceneDownsampled8Parameter.Bind(ParameterMap,TEXT("SceneDownsampled8"), TRUE);
+}
+
+FArchive& FSceneTextureShaderParameters::SerializeRetail(FArchive& Ar)
+{
+	return Ar << SceneColorTextureParameter << SceneDepthTextureParameter
+		<< SceneDepthCalcParameter << ScreenPositionScaleBiasParameter
+		<< SceneDownsampled8Parameter;
+}
+
+#if UE3_RETAIL_TD
+void FSceneTextureShaderParameters::SetRetailUISceneColor(FShader* PixelShader) const
+{
+	SetTextureParameterDirectly(PixelShader->GetPixelShader(), SceneColorTextureParameter,
+		TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI(),
+		GSceneRenderTargets.GetSceneColorUITexture());
+}
+#endif
+
+void FSceneTextureShaderParameters::SetRetail(
+	const FSceneView* View,
+	FShader* PixelShader,
+	ERetailSceneColorFilter SceneColorFilter) const
+{
+	const FPixelShaderRHIParamRef PixelShaderRHI = PixelShader->GetPixelShader();
+	if (SceneColorTextureParameter.IsBound())
+	{
+		FSamplerStateRHIParamRef SceneColorSampler;
+		switch (SceneColorFilter)
+		{
+		case ERetailSceneColorFilter::Bilinear:
+			SceneColorSampler = TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			break;
+		case ERetailSceneColorFilter::Trilinear:
+			SceneColorSampler = TStaticSamplerState<SF_Trilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			break;
+		default:
+			SceneColorSampler = TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI();
+			break;
+		}
+		SetTextureParameterDirectly(PixelShaderRHI, SceneColorTextureParameter, SceneColorSampler,
+			View->bUseLDRSceneColor ? GSceneRenderTargets.GetSceneColorLDRTexture() : GSceneRenderTargets.GetSceneColorTexture());
+	}
+	if (SceneDownsampled8Parameter.IsBound())
+	{
+		SetTextureParameterDirectly(PixelShaderRHI, SceneDownsampled8Parameter,
+			TStaticSamplerState<SF_Bilinear, AM_Clamp, AM_Clamp, AM_Clamp>::GetRHI(),
+			GSceneRenderTargets.GetFilterColorTexture(SRTI_FilterColor0));
+	}
+	if (SceneDepthTextureParameter.IsBound())
+	{
+		const FTexture2DRHIRef* DepthTexture = NULL;
+		if (GSupportsDepthTextures && IsValidRef(GSceneRenderTargets.GetSceneDepthTexture()))
+		{
+			DepthTexture = &GSceneRenderTargets.GetSceneDepthTexture();
+		}
+#if UE3_RETAIL_TD
+		else if (GRHIShaderPlatform == SP_PCD3D_SM2 && IsValidRef(GSceneRenderTargets.GetSceneColorScratchTexture()))
+		{
+			DepthTexture = &GSceneRenderTargets.GetSceneColorScratchTexture();
+		}
+#endif
+		if (DepthTexture)
+		{
+			SetTextureParameterDirectly(PixelShaderRHI, SceneDepthTextureParameter,
+				TStaticSamplerState<SF_Point, AM_Clamp, AM_Clamp>::GetRHI(), *DepthTexture);
+		}
+	}
+	RHISetViewPixelParameters(View, PixelShaderRHI, &SceneDepthCalcParameter, &ScreenPositionScaleBiasParameter, NULL);
+}
+#endif
 
 void FSceneTextureShaderParameters::SetSceneColorTextureOnly(FShader* PixelShader) const
 {	
@@ -3411,4 +3873,28 @@ UBOOL TestProfileExState(UINT LocalFeatureMask, FLOAT CurrentRealTime)
 	return TRUE;
 }
 
+#endif
+#if UE3_RETAIL_TD
+FSceneView& GetPostProcessSceneView(FViewInfo& RendererView)
+{
+	return RendererView;
+}
+
+namespace PostProcessRendering
+{
+	FIntPoint GetSceneSize() { return FIntPoint(GSceneRenderTargets.GetBufferSizeX(), GSceneRenderTargets.GetBufferSizeY()); }
+	FIntPoint GetFilterSize() { return FIntPoint(GSceneRenderTargets.GetFilterBufferSizeX(), GSceneRenderTargets.GetFilterBufferSizeY()); }
+	UINT GetFilterDownsampleFactor() { return GSceneRenderTargets.GetFilterDownsampleFactor(); }
+	const FTexture2DRHIRef& GetSceneColor() { return GSceneRenderTargets.GetEffectiveSceneColorTexture(); }
+	const FTexture2DRHIRef& GetUITexture() { return GSceneRenderTargets.GetSceneColorUITexture(); }
+	const FTexture2DRHIRef& GetFilterTexture() { return GSceneRenderTargets.GetFilterColorTexture(SRTI_FilterColor0); }
+	void BeginSceneColor() { GSceneRenderTargets.BeginRenderingSceneColor(); }
+	void FinishSceneColor() { GSceneRenderTargets.FinishRenderingSceneColor(); }
+	void BeginLDR() { GSceneRenderTargets.BeginRenderingSceneColorLDR(); }
+	void FinishLDR(const FResolveRect& Rect) { GSceneRenderTargets.FinishRenderingSceneColorLDR(TRUE, Rect); }
+	void BeginUI() { GSceneRenderTargets.BeginRenderingSceneColorUI(); }
+	void FinishUI() { GSceneRenderTargets.FinishRenderingSceneColorUI(); }
+	void BeginFilter() { GSceneRenderTargets.BeginRenderingFilter(SRTI_FilterColor0); }
+	void FinishFilter() { GSceneRenderTargets.FinishRenderingFilter(SRTI_FilterColor0); }
+}
 #endif

@@ -6,6 +6,11 @@
 #include "EnginePrivate.h"
 #include "ScenePrivate.h"
 
+FVector4 FSceneView::WorldToScreen(const FVector& WorldPoint) const
+{
+	return ViewProjectionMatrix.TransformFVector4(FVector4(WorldPoint,1));
+}
+
 /** Global realtime clock for the rendering thread. */
 FTimer GRenderingRealtimeClock;
 
@@ -76,7 +81,11 @@ FArchive& operator<<(FArchive& Ar,FPackedNormal& N)
 
 // NOTE: If you add a new basic texture format (ie a format that could be cooked - currently PF_A32B32G32R32F through
 // PF_UYVY) you MUST also update XeTools.cpp and PS3Tools.cpp to match up!
-FPixelFormatInfo	GPixelFormats[PF_MAX] =
+#if UE3_RETAIL_NATIVE_LOOKUP
+FPixelFormatInfo GPixelFormats[PF_RuntimeCount] =
+#else
+FPixelFormatInfo GPixelFormats[PF_MAX] =
+#endif
 {
 	// Name						BlockSizeX	BlockSizeY	BlockSizeZ	BlockBytes	NumComponents	PlatformFormat	Flags			Supported		UnrealFormat
 
@@ -102,6 +111,10 @@ FPixelFormatInfo	GPixelFormats[PF_MAX] =
 	{ TEXT("A2B10G10R10"),      1,          1,          1,          4,          4,              0,              0,              1,				PF_A2B10G10R10		},
 	{ TEXT("A16B16G16R16"),		1,			1,			1,			8,			4,				0,				0,				1,				PF_A16B16G16R16		},
 	{ TEXT("D24"),				1,			1,			1,			4,			1,				0,				0,				1,				PF_D24				},
+#if UE3_RETAIL_NATIVE_LOOKUP
+	{ TEXT("NULL"),             1, 1, 1, 0, 1, 0, 0, 1, PF_NULL },
+	{ TEXT("unknown"),          0, 0, 0, 0, 0, 0, 0, 0, PF_MAX },
+#endif
 	{ TEXT("PF_R16F"),			1,			1,			1,			2,			1,				0,				0,				1,				PF_R16F				},
 	{ TEXT("PF_R16F_FILTER"),	1,			1,			1,			2,			1,				0,				0,				1,				PF_R16F_FILTER		},
 	{ TEXT("BC5"),				4,			4,			1,			16,			2,				0,				0,				1,				PF_BC5				},
@@ -1233,6 +1246,14 @@ FLinearColor ConditionalAdjustForMobileEmulation(const FSceneView* View, const F
 
 UBOOL IsRichView(const FSceneView* View)
 {
+#if UE3_RETAIL_TD
+	const static EShowFlags NonRichShowFlags = SHOW_Materials | SHOW_Lighting;
+	const static EShowFlags RichShowFlags = SHOW_BSPSplit | SHOW_LevelColoration | SHOW_Wireframe |
+		SHOW_LightComplexity | SHOW_PropertyColoration | SHOW_TextureDensity | SHOW_ShaderComplexity |
+		SHOW_MeshEdges | SHOW_LightInfluences;
+	const EShowFlags ShowFlags = View->Family->ShowFlags;
+	return (ShowFlags & NonRichShowFlags) != NonRichShowFlags || (ShowFlags & RichShowFlags) != 0;
+#else
 	// Flags which make the view rich when absent.
 	const static EShowFlags NonRichShowFlags =
 		SHOW_Materials |
@@ -1258,6 +1279,7 @@ UBOOL IsRichView(const FSceneView* View)
 		SHOW_VertexColors;
 
 	return (View->Family->ShowFlags & RichShowFlags) != 0;
+#endif
 }
 
 /** Utility for returning if a view is using one of the collision views. */
@@ -1298,7 +1320,7 @@ INT DrawRichMesh(
 {
 	UBOOL PassesRendered=0;
 
-#if FINAL_RELEASE
+#if FINAL_RELEASE || defined(UE3_RETAIL_TD)
 	// Draw the mesh unmodified.
 	PassesRendered = PDI->DrawMesh( Mesh );
 #else

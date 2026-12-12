@@ -8,6 +8,8 @@
 
 #include "StaticArray.h"
 
+class FModulatedShadowInteraction;
+
 /** An interface to the information about a light's effect on a scene's DPG. */
 class FLightSceneDPGInfoInterface
 {
@@ -16,7 +18,9 @@ public:
 	enum ELightPassDrawListType
 	{
 		ELightPass_Default=0,
+#if !UE3_RETAIL_TD
 		ELightPass_Decals,
+#endif
 		ELightPass_MAX
 	};
 
@@ -99,7 +103,11 @@ public:
 	 * @param CompactPrimitiveSceneInfo - The primitive to test.
 	 * @return True if the light affects the primitive.
 	 */
+#if UE3_RETAIL_TD
+	UBOOL AffectsPrimitive(const FPrimitiveSceneInfoCompact& CompactPrimitiveSceneInfo, UBOOL bCompareBoundsAndChannels = TRUE) const;
+#else
 	UBOOL AffectsPrimitive(const FPrimitiveSceneInfoCompact& CompactPrimitiveSceneInfo) const;
+#endif
 
 	/**
 	* Tests whether this light's modulated shadow affects the given primitive by doing a bounds check.
@@ -111,7 +119,9 @@ public:
 };
 
 /** The type of the octree used by FScene to find lights. */
+#if !UE3_RETAIL_TD
 typedef TOctree<FLightSceneInfoCompact,struct FLightOctreeSemantics> FSceneLightOctree;
+#endif
 
 /**
  * The information used to render a light.  This is the rendering thread's mirror of the game thread's ULightComponent.
@@ -148,6 +158,14 @@ public:
 
 	/** The list of dynamic primitives affected by the light. */
 	FLightPrimitiveInteraction* DynamicPrimitiveList;
+#if UE3_RETAIL_TD
+	FModulatedShadowInteraction* ModulatedShadowReceivers;
+	UBOOL UsesSeparateModulatedShadowReceivers() const;
+#endif
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	INT NumShadowVolumeInteractions;
+#endif
 
 #if USE_MASSIVE_LOD
 	/** The list of primitives waiting for their parents to be attached. */
@@ -157,12 +175,16 @@ public:
 	/** The index of the primitive in Scene->Lights. */
 	INT Id;
 
-	/** The identifier for the primitive in Scene->PrimitiveOctree. */
+#if !UE3_RETAIL_TD
+	/** The identifier for the light in Scene->LightOctree. */
 	FOctreeElementId OctreeId;
+#endif
 
 	/** Light function parameters. */
 	FVector	LightFunctionScale;
+#if !UE3_RETAIL_TD
 	FLOAT LightFunctionDisabledBrightness;
+#endif
 	const FMaterialRenderProxy* LightFunction;
 	/** Bound shader state for this light's light function. This is mutable because it is cached on first use, possibly when const */
 	mutable FBoundShaderStateRHIRef LightFunctionBoundShaderState; 
@@ -186,28 +208,42 @@ public:
 	const BITFIELD bCastStaticShadow : 1;
 
 	/** If enabled and the light casts modulated shadows, this will cause self-shadowing of shadows rendered from this light to use normal shadow blending. */
+#if !UE3_RETAIL_TD
 	const BITFIELD bNonModulatedSelfShadowing : 1;
+#endif
 
 	/** Causes shadows from this light to only self shadow. */
+#if !UE3_RETAIL_TD
 	const BITFIELD bSelfShadowOnly : 1;
+#endif
 
 	/** Whether to allow preshadows (the static environment casting dynamic shadows on dynamic objects) from this light. */
+#if !UE3_RETAIL_TD
 	const BITFIELD bAllowPreShadow : 1;
+#endif
 
 	/** Whether the light's owner is selected in the editor. */
 	BITFIELD bOwnerSelected : 1;
 
 	/** True if the light is built. */
+#if !UE3_RETAIL_TD
 	BITFIELD bPrecomputedLightingIsValid : 1;
+#endif
 
 	/** Whether this light is being used as the OverrideLightComponent on a primitive and shouldn't affect any other primitives. */
+#if !UE3_RETAIL_TD
 	BITFIELD bExplicitlyAssignedLight : 1;
+#endif
 
 	/** Whether this light can be combined into the DLE normally.  Overridden to false in the case of muzzle flashes to prevent SH artifacts */
+#if !UE3_RETAIL_TD
 	BITFIELD bAllowCompositingIntoDLE : 1;
+#endif
 
 	/** Whether to render light shafts from this light. */
+#if !UE3_RETAIL_TD
 	BITFIELD bRenderLightShafts : 1;
+#endif
 
 	/** The light environment which the light is in. */
 	const ULightEnvironmentComponent* LightEnvironment;
@@ -245,13 +281,22 @@ public:
 	 * Once the shadow resolution reaches MinShadowResolution it will be faded out completely.
 	 * A value of 0 defaults to ShadowFadeResolution in SystemSettings.
 	 */
+#if !UE3_RETAIL_TD
 	const INT ShadowFadeResolution;
+#endif
 
 	/** Number of dynamic interactions with statically lit primitives. */
 	INT NumUnbuiltInteractions;
 
 	/** The name of the level the light is in. */
 	FName LevelName;
+#if UE3_RETAIL_TD
+	const UBOOL bOnlyAffectSameAndSpecifiedLevels;
+	const UBOOL bUseVolumes;
+	const TArray<FName> OtherLevelsToAffect;
+	const TArray<FConvexVolume> InclusionConvexVolumes;
+	const TArray<FConvexVolume> ExclusionConvexVolumes;
+#endif
 
 	/** Shadow color for modulating entire scene */
 	FLinearColor ModShadowColor;
@@ -268,6 +313,7 @@ public:
 	/** Shadow falloff exponent for distance field shadow mapped lights. */
 	FLOAT DistanceFieldShadowMapShadowExponent;
 
+#if !UE3_RETAIL_TD
 	/** Everything closer to the camera than this distance will occlude light shafts. */
 	FLOAT OcclusionDepthRange;
 
@@ -292,6 +338,7 @@ public:
 
 	/** Controls how dark the occlusion masking is, a value of .5 would mean that an occlusion of 0 only darkens underlying color by half. */
 	FLOAT OcclusionMaskDarkness;
+#endif
 
 	FName LightComponentName;
 	FName GetLightName() const { return LightComponentName; }
@@ -320,6 +367,7 @@ public:
 
 	virtual FLinearColor GetDirectIntensity(const FVector& Point) const;
 
+#if !UE3_RETAIL_TD
 	/** Composites the light's influence into an SH vector. */
 	virtual void CompositeInfluence(const FVector& Point, FSHVectorRGB& CompositeSH) const;
 
@@ -327,6 +375,7 @@ public:
 	{
 		return NULL;
 	}
+#endif
 
 	virtual FPlane GetShadowPlane() const { return FPlane(0,0,1,0); }
 
@@ -374,13 +423,19 @@ public:
 
 protected:
 
+#if !UE3_RETAIL_TD
 	void DetachPrimitiveShared(const FLightPrimitiveInteraction& Interaction);
 	void AttachPrimitiveShared(const FLightPrimitiveInteraction& Interaction);
+#endif
 
 	inline BYTE GetEffectiveShadowFilterQuality(UBOOL bRenderingBeforeLight) const
 	{
+#if UE3_RETAIL_TD
+		return ShadowFilterQuality;
+#else
 		// Bias the shadow quality down for the modulated part of a shadow whose self shadowing is using normal shadow blending
 		return bNonModulatedSelfShadowing && !bRenderingBeforeLight ? Max(ShadowFilterQuality - 1, 0) : ShadowFilterQuality;
+#endif
 	}
 
 public:
@@ -423,7 +478,11 @@ public:
 	 * @param OutInitializer - Upon successful return, contains the initialization parameters for the shadow.
 	 * @return True if a projected shadow should be cast by this subject-light pair.
 	 */
+#if UE3_RETAIL_TD
+	virtual UBOOL GetProjectedShadowInitializer(const FSphere& SubjectBounds, class FProjectedShadowInitializer& OutInitializer) const
+#else
 	virtual UBOOL GetProjectedShadowInitializer(const FBoxSphereBounds& SubjectBounds,class FProjectedShadowInitializer& OutInitializer) const
+#endif
 	{
 		return FALSE;
 	}
@@ -447,8 +506,10 @@ public:
 	virtual const class FPointLightSceneInfoBase* GetPointLightInfo() const { return NULL; }
 	virtual const class FSpotLightSceneInfo* GetSpotLightInfo() const { return NULL; }
 
+#if !UE3_RETAIL_TD
 	/** Returns TRUE if distance fading is enabled and passes out distance fade parameters in DistanceFadeValues. */
 	virtual UBOOL GetDirectionalLightDistanceFadeParameters(FVector2D& DistanceFadeValues) const { return FALSE; }
+#endif
 
 	virtual UBOOL DrawTranslucentMesh(
 		const FSceneView& View,
@@ -464,24 +525,40 @@ public:
 	/**
 	* @return modulated shadow projection pixel shader for this light type
 	*/
+#if UE3_RETAIL_TD
+	virtual class FShadowProjectionPixelShaderInterface* GetModShadowProjPixelShader() const = 0;
+#else
 	virtual class FShadowProjectionPixelShaderInterface* GetModShadowProjPixelShader(UBOOL bRenderingBeforeLight) const = 0;
+#endif
 	
 	/**
 	* @return Branching PCF modulated shadow projection pixel shader for this light type
 	*/
+#if UE3_RETAIL_TD
+	virtual class FBranchingPCFProjectionPixelShaderInterface* GetBranchingPCFModProjPixelShader() const = 0;
+#else
 	virtual class FBranchingPCFProjectionPixelShaderInterface* GetBranchingPCFModProjPixelShader(UBOOL bRenderingBeforeLight) const = 0;
+#endif
 
 	/**
 	* @return modulated shadow projection bound shader state for this light type
 	*/
+#if UE3_RETAIL_TD
+	virtual FGlobalBoundShaderState* GetModShadowProjBoundShaderState() const = 0;
+#else
 	virtual FGlobalBoundShaderState* GetModShadowProjBoundShaderState(UBOOL bRenderingBeforeLight) const = 0;
+#endif
 	/** Bound shader state for this light's modulated shadow projection. This is mutable because it is cached on first use, possibly when const */
 	mutable TStaticArray<FGlobalBoundShaderState,SFQ_Num> ModShadowProjBoundShaderStates;
 
 	/**
 	* @return PCF Branching modulated shadow projection bound shader state for this light type
 	*/
+#if UE3_RETAIL_TD
+	virtual FGlobalBoundShaderState* GetBranchingPCFModProjBoundShaderState() const = 0;
+#else
 	virtual FGlobalBoundShaderState* GetBranchingPCFModProjBoundShaderState(UBOOL bRenderingBeforeLight) const = 0;
+#endif
 	/** Bound shader state for this light's PCF Branching modulated shadow projection. This is mutable because it is cached on first use, possibly when const */
 	mutable TStaticArray<FGlobalBoundShaderState,SFQ_Num> ModBranchingPCFBoundShaderStates;
 
@@ -505,6 +582,7 @@ public:
 	}
 };
 
+#if !UE3_RETAIL_TD
 /** Defines how the light is stored in the scene's light octree. */
 struct FLightOctreeSemantics
 {
@@ -529,5 +607,6 @@ struct FLightOctreeSemantics
 		Element.LightSceneInfo->OctreeId = Id;
 	}
 };
+#endif
 
 #endif

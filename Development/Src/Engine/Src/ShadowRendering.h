@@ -14,6 +14,7 @@ extern void DrawStencilingSphere(const FSphere& Sphere, const FVector& PreViewTr
 /** Renders a cone with a spherical cap, used for rendering spot lights in deferred passes. */
 extern void DrawStencilingCone(const FMatrix& ConeToWorld, FLOAT ConeAngle, FLOAT SphereRadius, const FVector& PreViewTranslation);
 
+#if !UE3_RETAIL_TD
 /**
  * Outputs no color, but can be used to write the mesh's depth values to the depth buffer.
  */
@@ -170,12 +171,30 @@ public:
 	}
 };
 
+#endif
+
 /**
  * A projected shadow transform.
  */
 class FProjectedShadowInitializer
 {
 public:
+#if UE3_RETAIL_TD
+	FMatrix PreSubjectMatrix;
+	FMatrix SubjectMatrix;
+	FMatrix PostSubjectMatrix;
+	FLOAT MaxSubjectDepth;
+	BITFIELD bDirectionalLight : 1;
+
+	void CalcObjectShadowTransforms(
+		const FMatrix& WorldToLight,
+		const FVector& FaceDirection,
+		const FSphere& Subject,
+		const FVector4& WAxis,
+		FLOAT MinLightW,
+		FLOAT MaxLightW,
+		UBOOL bInDirectionalLight);
+#else
 
 	/** A translation that is applied to world-space before transforming by one of the shadow matrices. */
 	FVector PreShadowTranslation;
@@ -223,6 +242,7 @@ public:
 		UBOOL bInOnePassPointLight,
 		INT InSplitIndex
 		);
+#endif
 };
 
 /** A single static mesh element for shadow depth rendering. */
@@ -233,7 +253,11 @@ public:
 	FShadowStaticMeshElement(const FMaterialRenderProxy* InRenderProxy, const FStaticMesh* InMesh) :
 		RenderProxy(InRenderProxy),
 		Mesh(InMesh),
-		bIsTwoSided(InRenderProxy->GetMaterial()->IsTwoSided() || InMesh->PrimitiveSceneInfo->bCastShadowAsTwoSided)
+		bIsTwoSided(InRenderProxy->GetMaterial()->IsTwoSided()
+#if !UE3_RETAIL_TD
+			|| InMesh->PrimitiveSceneInfo->bCastShadowAsTwoSided
+#endif
+		)
 	{}
 
 	FShadowStaticMeshElement& operator = (const FShadowStaticMeshElement& Other)
@@ -262,6 +286,9 @@ public:
 	friend class FShadowProjectionVertexShader;
 	friend class FShadowProjectionPixelShader;
 	friend class FShadowDepthDrawingPolicyFactory;
+#if UE3_RETAIL_TD
+	friend class FSceneRenderer;
+#endif
 
 	typedef TArray<const FPrimitiveSceneInfo*,SceneRenderingAllocator> PrimitiveArrayType;
 
@@ -374,6 +401,23 @@ private:
 
 public:
 
+#if UE3_RETAIL_TD
+	FProjectedShadowInfo(
+		FLightSceneInfo* Light,
+		const FPrimitiveSceneInfo* Parent,
+		const FProjectedShadowInitializer& Initializer,
+		UBOOL bInPreShadow,
+		UINT Resolution,
+		FLOAT FadeAlpha);
+
+	FMatrix DepthMatrix;
+	FLOAT FadeAlpha;
+	PrimitiveArrayType ModulatedReceiverPrimitives;
+	TArray<const FStaticMesh*, SceneRenderingAllocator> StaticShadowSubjects;
+
+	void AddSubjectPrimitive(const FPrimitiveSceneInfo* Primitive);
+	void GetReceiverFrustumVertices(FVector* Vertices) const;
+#else
 	/** Initialization constructor for an individual primitive shadow. */
 	FProjectedShadowInfo(
 		FLightSceneInfo* InLightSceneInfo,
@@ -397,15 +441,26 @@ public:
 		const TArray<FLOAT, TInlineAllocator<2> >& InFadeAlphas
 		);
 
+#endif
+
 	/**
 	 * Renders the shadow subject depth.
 	 */
+#if UE3_RETAIL_TD
+	void RenderDepth(const FSceneRenderer& SceneRenderer, BYTE DepthPriorityGroup) const;
+#else
 	void RenderDepth(const class FSceneRenderer* SceneRenderer, BYTE DepthPriorityGroup, UBOOL bTranslucentPreShadow);
+#endif
 
 	/**
 	 * Projects the shadow onto the scene for a particular view.
 	 */
+#if UE3_RETAIL_TD
+	void RenderProjection(const FViewInfo& View, BYTE DepthPriorityGroup) const;
+	UBOOL DrawModulatedReceiverMask(const FViewInfo& View, BYTE DepthPriorityGroup, const PrimitiveArrayType& Primitives) const;
+#else
 	void RenderProjection(INT ViewIndex, const class FViewInfo* View, BYTE DepthPriorityGroup, UBOOL bRenderingBeforeLight) const;
+#endif
 
 	/** Render one pass point light shadow projections. */
 	void RenderOnePassPointLightProjection(INT ViewIndex, const FViewInfo& View, BYTE DepthPriorityGroup) const;
@@ -465,7 +520,11 @@ public:
 	}
 
 	/** Returns a matrix that transforms a screen space position into shadow space. */
+#if UE3_RETAIL_TD
+	FMatrix GetScreenToShadowMatrix(const FSceneView& View) const;
+#else
 	FMatrix GetScreenToShadowMatrix(const FSceneView& View, UBOOL bTranslucentPreShadow) const;
+#endif
 
 	/** Returns the resolution of the shadow buffer used for this shadow, based on the shadow's type. */
 	FIntPoint GetShadowBufferResolution(UBOOL bTranslucentPreShadow) const;
@@ -571,12 +630,25 @@ public:
 
 	static UBOOL ShouldCache(EShaderPlatform Platform);
 
+#if !UE3_RETAIL_TD
 	void SetParameters(const FSceneView& View, const FProjectedShadowInfo* ShadowInfo);
 	virtual UBOOL Serialize(FArchive& Ar);
 
 	FShaderParameter ScreenToShadowMatrixParameter;
+#endif
 };
 
+
+#if UE3_RETAIL_TD
+UBOOL ShouldUseBranchingPCF(BYTE ProjectionTechnique);
+void BindBranchingShadowProjection(class FShadowProjectionVertexShader* VertexShader, const FSceneView& View, const FProjectedShadowInfo& Shadow);
+void BindModulatedShadowProjection(const FSceneView& View, const FProjectedShadowInfo& Shadow);
+template<BYTE LightType>
+class FShadowProjectionPixelShaderInterface* GetRetailModulatedProjectionShader(BYTE Quality);
+template<BYTE LightType>
+class FBranchingPCFProjectionPixelShaderInterface* GetRetailBranchingModulatedProjectionShader(BYTE Quality);
+BYTE GetRetailEffectiveShadowQuality(BYTE Quality);
+#endif
 
 /**
 * A vertex shader for projecting a shadow depth buffer onto the scene.
@@ -598,6 +670,7 @@ public:
 	*/
 	FModShadowProjectionVertexShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer);
 
+#if !UE3_RETAIL_TD
 	/**
 	* Sets the current vertex shader
 	* @param View - current view
@@ -610,11 +683,13 @@ public:
 	* @param Ar - archive to serialize to
 	*/
 	virtual UBOOL Serialize(FArchive& Ar);
+#endif
 };
 
 /**
 * 
 */
+#if !UE3_RETAIL_TD
 class F4SampleHwPCF
 {
 public:
@@ -731,6 +806,8 @@ public:
 	}
 };
 
+#endif
+
 /**
  * Samples used with the SM3 version
  */
@@ -753,7 +830,11 @@ static const FVector2D FourSampleOffsets[] =
 
 class FShadowProjectionPixelShaderInterface : public FGlobalShader
 {
+#if !UE3_RETAIL_TD
 	DECLARE_SHADER_TYPE(FShadowProjectionPixelShaderInterface,Global);
+#else
+	typedef FGlobalShaderType ShaderMetaType;
+#endif
 public:
 
 	FShadowProjectionPixelShaderInterface() 
@@ -773,15 +854,20 @@ public:
 	 * @param View - current view
 	 * @param ShadowInfo - projected shadow info for a single light
 	 */
+#if UE3_RETAIL_TD
+	virtual void SetParameters(const FSceneView& View, const FProjectedShadowInfo& ShadowInfo) = 0;
+#else
 	virtual void SetParameters(
 		INT ViewIndex,
 		const FSceneView& View,
 		const FProjectedShadowInfo* ShadowInfo
 		)
 	{ }
+#endif
 
 };
 
+#if !UE3_RETAIL_TD
 /** Shadow projection parameters used by multiple shaders. */
 class FShadowProjectionShaderParameters
 {
@@ -979,6 +1065,7 @@ public:
 		OutEnvironment.Definitions.Set(TEXT("PER_FRAGMENT"),UniformPCFPolicy::bPerFragment ? TEXT("1") : TEXT("0"));
 	}
 
+#if !UE3_RETAIL_TD
 	virtual void SetLightChannelParameter(const FProjectedShadowInfo* ShadowInfo)
 	{
 		// Using the G buffer's lighting channels to implement self shadowing modes
@@ -995,6 +1082,7 @@ public:
 			SetPixelShaderValue(GetPixelShader(), LightingChannelMaskParameter, Mask);
 		}
 	}
+#endif
 
 	/**
 	 * Sets the pixel shader's parameters
@@ -1011,7 +1099,9 @@ public:
 
 		const FIntPoint ShadowBufferResolution = ShadowInfo->GetShadowBufferResolution(FALSE);
 
+#if !UE3_RETAIL_TD
 		SetLightChannelParameter(ShadowInfo);
+#endif
 
 #if WITH_REALD
 		SetPixelShaderValue(GetPixelShader(),ShadowFadeFractionParameter, ShadowInfo->FadeAlphas(0));
@@ -1170,6 +1260,7 @@ public:
         LightTypePolicy::ModShadowPixelParamsType::ModifyCompilationEnvironment(Platform, OutEnvironment);	
 	}
 
+#if !UE3_RETAIL_TD
 	virtual void SetLightChannelParameter(const FProjectedShadowInfo* ShadowInfo)
 	{
 		// Using the G buffer's lighting channels to implement self shadowing modes
@@ -1188,6 +1279,7 @@ public:
 			SetPixelShaderValue(FShader::GetPixelShader(), TShadowProjectionPixelShader<UniformPCFPolicy>::LightingChannelMaskParameter, Mask);
 		}
 	}
+#endif
 
 	/**
 	 * Sets the pixel shader's parameters
@@ -1406,6 +1498,8 @@ FShadowProjectionPixelShaderInterface* GetModProjPixelShaderRef(BYTE LightShadow
 		}
 	}
 }
+
+#endif
 
 /** 
  * ChooseBoundShaderState - decides which bound shader state should be used based on quality settings
