@@ -238,12 +238,20 @@ bool WxUnrealEdApp::OnInit()
 			FEditorFileUtils::LoadMap(InitialMap);
 		}
 	}
-	if (StartupTipDialog->GetShowAtStartup())
+	if (!GIsUnattended)
 	{
-		StartupTipDialog->Show();
+		if (StartupTipDialog->GetShowAtStartup())
+		{
+			StartupTipDialog->Show();
+		}
+		GWarn->MapCheck_ShowConditionally();
 	}
 
-	GWarn->MapCheck_ShowConditionally();
+	FString ExecFilename;
+	if (Parse(appCmdLine(), TEXT("EXEC="), ExecFilename))
+	{
+		GUnrealEd->DeferredCommands.AddItem(FString::Printf(TEXT("EXECFILE \"%s\""), *ExecFilename));
+	}
 	return true;
 }
 

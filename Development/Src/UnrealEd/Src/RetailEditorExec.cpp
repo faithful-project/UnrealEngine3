@@ -5,6 +5,7 @@
 #include "BusyCursor.h"
 #include "EngineSoundClasses.h"
 #include "LevelUtils.h"
+#include "FileHelpers.h"
 #include "EnginePrefabClasses.h"
 #include "LocalizationExport.h"
 #include "SystemSettings.h"
@@ -631,11 +632,44 @@ UBOOL UEditorEngine::Exec_Transaction(const TCHAR* Str, FOutputDevice&)
 	return TRUE;
 }
 
+void UEditorEngine::ExecFile( const TCHAR* InFilename, FOutputDevice& Ar )
+{
+	FString FileTextContents;
+	if( appLoadFileToString( FileTextContents, InFilename ) )
+	{
+		debugf( TEXT( "Execing file: %s..." ), InFilename );
+
+		const TCHAR* FileString = *FileTextContents;
+		FString LineString;
+		while( ParseLine( &FileString, LineString ) )
+		{
+			Exec( *LineString, Ar );
+		}
+	}
+	else
+	{
+		Ar.Logf( NAME_ExecWarning, LocalizeSecure( LocalizeError("FileNotFound",TEXT("Core")), InFilename ) );
+	}
+}
+
 UBOOL UEditorEngine::Exec(const TCHAR* Stream, FOutputDevice& Ar)
 {
 	TCHAR Buffer[MAX_EDCMD];
 	appStrncpy(Buffer, Stream, ARRAY_COUNT(Buffer));
 	const TCHAR* Cmd = Buffer;
+
+	if (ParseCommand(&Cmd, TEXT("EXECFILE")))
+	{
+		FString Filename;
+		if (!ParseToken(Cmd, Filename, FALSE))
+		{
+			Ar.Log(NAME_ExecWarning, *LocalizeUnrealEd(TEXT("MissingFilename")));
+			return FALSE;
+		}
+		ExecFile(*Filename, Ar);
+		return TRUE;
+	}
+	Cmd = Buffer;
 
 	if (SafeExec(Stream, Ar))
 	{
@@ -670,6 +704,21 @@ UBOOL UEditorEngine::Exec(const TCHAR* Stream, FOutputDevice& Ar)
 		if (ParseCommand(&Cmd, TEXT("BRUSH"))) return Map_Brush(Cmd, Ar);
 		if (ParseCommand(&Cmd, TEXT("SENDTO"))) return Map_Sendto(Cmd, Ar);
 		if (ParseCommand(&Cmd, TEXT("REBUILD"))) return Map_Rebuild(Cmd, Ar);
+		if (ParseCommand(&Cmd, TEXT("SAVE")))
+		{
+			FString Filename;
+			if (!Parse(Cmd, TEXT("FILE="), Filename) || Filename.IsEmpty())
+			{
+				Ar.Log(NAME_ExecWarning, *LocalizeUnrealEd(TEXT("MissingFilename")));
+				return FALSE;
+			}
+			if (!GWorld || !FEditorFileUtils::SaveMap(GWorld, FFilename(Filename)))
+			{
+				Ar.Logf(NAME_ExecWarning, TEXT("Could not save map to '%s'."), *Filename);
+				return FALSE;
+			}
+			return TRUE;
+		}
 		if (!ParseCommand(&Cmd, TEXT("NEW")))
 		{
 			if (ParseCommand(&Cmd, TEXT("LOAD"))) return Map_Load(Cmd, Ar);

@@ -5474,33 +5474,6 @@ UBOOL UEditorEngine::ClearUnreferenceAnimSetsFromGroups(ULevel* InLevel)
 
 IMPLEMENT_COMPARE_POINTER( USoundNodeWave, UnEdSrv, { return appStricmp(*A->GetPathName(), *B->GetPathName()); } )
 
-/**
- * Executes each line of text in a file sequentially, as if each were a separate command
- *
- * @param InFilename The name of the file to load and execute
- * @param Ar Output device
- */
-void UEditorEngine::ExecFile( const TCHAR* InFilename, FOutputDevice& Ar )
-{
-	FString FileTextContents;
-	if( appLoadFileToString( FileTextContents, InFilename ) )
-	{
-		debugf( TEXT( "Execing file: %s..." ), InFilename );
-
-		const TCHAR* FileString = *FileTextContents;
-		FString LineString;
-		while( ParseLine( &FileString, LineString ) )
-		{
-			Exec( *LineString, Ar );
-		}
-	}
-	else
-	{
-		Ar.Logf( NAME_ExecWarning, LocalizeSecure( LocalizeError("FileNotFound",TEXT("Core")), InFilename ) );
-	}
-}
-
-
 /*---------------------------------------------------------------------------------------
 	Component replacing for LOD
 ---------------------------------------------------------------------------------------*/
