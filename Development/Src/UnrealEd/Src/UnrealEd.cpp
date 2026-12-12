@@ -3,9 +3,17 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
-#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "Core.h"
 
-class UClass;
+/**
+ * Returns the path to the engine's editor resources directory (e.g. "/../../Engine/Editor/")
+ */
+const FString GetEditorResourcesDir()
+{
+	return FString( appBaseDir() ) * appEngineDir() * FString( TEXT("EditorResources") PATH_SEPARATOR );
+}
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 namespace UE3::RetailUnrealEd
 {
@@ -60,14 +68,6 @@ class FEditorModeTools& GEditorModeTools()
 FEditorLevelViewportClient* GCurrentLevelEditingViewportClient = NULL;
 /** Tracks the last level editing viewport client that received a key press. */
 FEditorLevelViewportClient* GLastKeyLevelEditingViewportClient = NULL;
-
-/**
- * Returns the path to the engine's editor resources directory (e.g. "/../../Engine/Editor/")
- */
-const FString GetEditorResourcesDir()
-{
-	return FString( appBaseDir() ) * appEngineDir() * FString( TEXT("EditorResources") PATH_SEPARATOR );
-}
 
 #define STATIC_LINKING_MOJO 1
 
