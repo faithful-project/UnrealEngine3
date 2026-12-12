@@ -753,9 +753,6 @@ void UShaderCache::Serialize(FArchive& Ar)
 	if(Ar.IsSaving())
 	{
 		Save(Ar);
-
-		// Mark the cache as not dirty.
-		bDirty = FALSE;
 	}
 	else if(Ar.IsLoading())
 	{
@@ -1789,6 +1786,18 @@ UShaderCache* GetLocalShaderCache( EShaderPlatform Platform )
 	}
 
 	return GShaderCaches[SC_Local][Platform];
+}
+
+UBOOL IsLocalShaderCachePackage(const UObject* Package)
+{
+	for (const UShaderCache* Cache : GShaderCaches[SC_Local])
+	{
+		if (Cache && Cache->GetOutermost() == Package)
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
 }
 
 #if !UE3_RETAIL_NATIVE_LOOKUP

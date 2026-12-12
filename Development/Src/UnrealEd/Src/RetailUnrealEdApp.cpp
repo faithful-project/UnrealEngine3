@@ -440,9 +440,9 @@ void WxUnrealEdApp::Send(ECallbackEventType Event, FEdMode* Mode)
 	}
 }
 
-void WxUnrealEdApp::Send(ECallbackEventType Event, const FString&, UObject*)
+void WxUnrealEdApp::Send(ECallbackEventType Event, const FString&, UObject* Package)
 {
-	if (Event == CALLBACK_PackageSaved)
+	if (Event == CALLBACK_PackageSaved && !IsLocalShaderCachePackage(Package))
 	{
 		SaveLocalShaderCaches();
 	}
