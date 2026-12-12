@@ -6,6 +6,7 @@
 #include "EngineSoundClasses.h"
 #include "LevelUtils.h"
 #include "FileHelpers.h"
+#include "EditorLevelDocument.h"
 #include "EnginePrefabClasses.h"
 #include "LocalizationExport.h"
 #include "SystemSettings.h"
@@ -1277,17 +1278,17 @@ void FinishEditorMapActorLoad(UWorld* World)
 UBOOL UEditorEngine::Map_Load(const TCHAR* Cmd, FOutputDevice& Ar)
 {
 	const FScopedMapPropagationPause Pause;
-	TCHAR Filename[256];
-	if (!Parse(Cmd, TEXT("FILE="), Filename, ARRAY_COUNT(Filename)))
+	FString Filename;
+	if (!Parse(Cmd, TEXT("FILE="), Filename) || Filename.IsEmpty())
 	{
 		Ar.Log(NAME_ExecWarning, *LocalizeUnrealEd("MissingFilename"));
-		return TRUE;
+		return FALSE;
 	}
 
 	const FScopedBusyCursor BusyCursor;
 	INT bPlayWorld = FALSE;
 	Parse(Cmd, TEXT("PLAYWORLD="), bPlayWorld);
-	if (!bPlayWorld && appStrstr(Filename, PLAYWORLD_PACKAGE_PREFIX))
+	if (!bPlayWorld && appStrstr(*Filename, PLAYWORLD_PACKAGE_PREFIX))
 	{
 		appMsgf(AMT_OK, *LocalizeUnrealEd("CannotOpenPIEMapsForEditing"));
 		return FALSE;
@@ -1307,7 +1308,7 @@ UBOOL UEditorEngine::Map_Load(const TCHAR* Cmd, FOutputDevice& Ar)
 	if (!bPlayWorld)
 	{
 		EdClearLoadErrors();
-		TearDownEditorWorld(*this, *LoadingMap, Filename);
+		TearDownEditorWorld(*this, *LoadingMap, *Filename);
 	}
 
 	TCHAR StreamingLevelList[16384];
@@ -1317,12 +1318,17 @@ UBOOL UEditorEngine::Map_Load(const TCHAR* Cmd, FOutputDevice& Ar)
 		FString(StreamingLevelList).ParseIntoArray(&StreamingFilenames, TEXT(";"), TRUE);
 	}
 
-	UWorld* World = UE3::RetailUnrealEd::LoadEditorMapPackages(*this, Filename, StreamingFilenames, bPlayWorld);
+	UWorld* World = UE3::RetailUnrealEd::LoadEditorMapPackages(*this, *Filename, StreamingFilenames, bPlayWorld);
 	if (!World)
 	{
+		Ar.Logf(NAME_ExecWarning, TEXT("Could not load map '%s'."), *Filename);
 		if (!bPlayWorld)
 		{
 			UWorld::CreateNew();
+			if (GApp && GApp->EditorFrame)
+			{
+				UE3::EditorLevelDocument::ResetLevelFilenames();
+			}
 			GCallbackEvent->Send(CALLBACK_MapChange, MapChangeEventFlags::NewMap);
 			GUnrealEd->NoteSelectionChange();
 		}

@@ -7,6 +7,8 @@
 #include "RetailUnrealEdEngine.h"
 #include "RetailEditorResourceIds.h"
 #include "Dialogs.h"
+#include "FileHelpers.h"
+#include "MRUList.h"
 #else
 #include "UnrealEd.h"
 #endif
@@ -293,6 +295,38 @@ void WxEditorFrame::MenuCleanBSPMaterials(wxCommandEvent& In)
 }
 
 #if UE3_RETAIL_TD
+void WxEditorFrame::MenuFileOpen(wxCommandEvent&)
+{
+	FEditorFileUtils::LoadMap();
+}
+
+void WxEditorFrame::MenuFileSave(wxCommandEvent&)
+{
+	if (GWorld && GWorld->CurrentLevel)
+	{
+		FEditorFileUtils::SaveLevel(GWorld->CurrentLevel);
+	}
+}
+
+void WxEditorFrame::MenuFileSaveAs(wxCommandEvent&)
+{
+	if (GWorld)
+	{
+		FEditorFileUtils::SaveAs(GWorld);
+	}
+}
+
+void WxEditorFrame::MenuFileMRU(wxCommandEvent& Event)
+{
+	FMRUList& Files = *GetMRUFiles();
+	const INT Index = Event.GetId() - UE3::RetailUnrealEd::IDM_MRU_START;
+	const FFilename Filename = Files.GetMRUItem(Index);
+	if (Files.VerifyMRUFile(Index) && GUnrealEd->SaveDirtyPackages(TRUE, FALSE))
+	{
+		FEditorFileUtils::LoadMap(Filename);
+	}
+}
+
 void WxEditorFrame::MenuEditCut(wxCommandEvent&)
 {
 	GUnrealEd->Exec(TEXT("EDIT CUT"), *GLog);

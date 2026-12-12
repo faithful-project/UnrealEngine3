@@ -7,10 +7,28 @@
 #include "RetailEditorFrame.h"
 #include "BusyCursor.h"
 #include "EditorLevelDocument.h"
+#include "FileDialog.h"
 #include "FileHelpers.h"
 #include "MRUList.h"
 #include "RetailEditorModes.h"
 #include "RetailUnrealEdEngine.h"
+
+FString FEditorFileUtils::GetFilterString(EFileInteraction Action)
+{
+	const FString Pattern = FString::Printf(TEXT("*.%s"), *GApp->DefaultMapExt);
+	const FString MapFilter = Pattern + TEXT("|") + Pattern;
+	return Action == FI_Load ? MapFilter + TEXT("|") + LocalizeUnrealEd("AllFiles") : MapFilter;
+}
+
+void FEditorFileUtils::LoadMap()
+{
+	WxFileDialog Dialog(GApp->EditorFrame, *LocalizeUnrealEd("Open"), *GApp->LastDir[LD_UNR],
+		wxEmptyString, *GetFilterString(FI_Load), wxOPEN | wxFILE_MUST_EXIST);
+	if (Dialog.ShowModal() == wxID_OK && GUnrealEd->SaveDirtyPackages(TRUE, FALSE))
+	{
+		LoadMap(FFilename(Dialog.GetPath().c_str()));
+	}
+}
 
 void FEditorFileUtils::LoadMap(const FFilename& Filename)
 {
@@ -37,7 +55,10 @@ void FEditorFileUtils::LoadMap(const FFilename& Filename)
 		KismetWindows(Index)->Close(true);
 	}
 
-	GUnrealEd->Exec(*FString::Printf(TEXT("MAP LOAD FILE=\"%s\""), *Filename), *GLog);
+	if (!GUnrealEd->Exec(*FString::Printf(TEXT("MAP LOAD FILE=\"%s\""), *Filename), *GLog))
+	{
+		return;
+	}
 	UE3::EditorLevelDocument::ResetLevelFilenames();
 	UE3::EditorLevelDocument::RegisterLevelFilename(GWorld, Filename);
 	GApp->LastDir[LD_UNR] = Filename.GetPath();
@@ -58,7 +79,6 @@ void FEditorFileUtils::LoadMap(const FFilename& Filename)
 
 	GCallbackEvent->Send(CALLBACK_RefreshEditor_AllBrowsers);
 	GEditor->Exec(TEXT("MAP CHECKDEP DONTCLEARMESSAGES"), *GLog);
-	GWarn->MapCheck_ShowConditionally();
 }
 
 #else
