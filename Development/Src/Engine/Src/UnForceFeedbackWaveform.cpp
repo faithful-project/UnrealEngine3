@@ -9,6 +9,49 @@
 IMPLEMENT_CLASS(UForceFeedbackWaveform);
 IMPLEMENT_CLASS(UForceFeedbackManager);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(FWaveformSample) == 8);
+static_assert(sizeof(UForceFeedbackWaveform) == 0x4c);
+static_assert(sizeof(UForceFeedbackManager) == 0x50);
+static_assert(offsetof(UForceFeedbackManager, FFWaveform) == 0x40);
+static_assert(offsetof(UForceFeedbackManager, CurrentSample) == 0x44);
+static_assert(offsetof(UForceFeedbackManager, ElapsedTime) == 0x48);
+static_assert(offsetof(UForceFeedbackManager, ScaleAllWaveformsBy) == 0x4c);
+#endif
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassForceFeedbackManager()
+{
+	return UForceFeedbackManager::StaticClass();
+}
+
+UClass* StaticClassForceFeedbackWaveform()
+{
+	return UForceFeedbackWaveform::StaticClass();
+}
+}
+#endif
+
+
+void UForceFeedbackWaveform::Serialize(FArchive& Ar)
+{
+	Super::Serialize(Ar);
+#if defined(UE3_RETAIL_TD)
+	Ar << bIsLooping;
+	Ar << Samples;
+#else
+	if (Ar.IsLoading() && Ar.Ver() < VER_FORCEFEEDBACKWAVERFORM_NOEXPORT_CHANGE)
+	{
+		INT Looping = 0;
+		Ar << Looping;
+		bIsLooping = Looping != 0;
+		Ar << Samples;
+	}
+#endif
+}
+
 /**
  * Updates which waveform sample to use
  *

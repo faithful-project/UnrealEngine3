@@ -9,12 +9,69 @@
 #include "TileRendering.h"
 #include "EngineMaterialClasses.h"
 #include "Localization.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+#endif
 
 #if DWTRIOVIZSDK
 	#include "DwTrioviz/DwTriovizImpl.h"
 #endif
 
 IMPLEMENT_CLASS(UCanvas);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UCanvas) == 0x88);
+static_assert(offsetof(UCanvas, Canvas) == 0x6c);
+static_assert(offsetof(UCanvas, SceneView) == 0x70);
+static_assert(offsetof(UCanvas, ColorModulate) == 0x74);
+static_assert(offsetof(UCanvas, DefaultTexture) == 0x84);
+
+namespace
+{
+const Native* FindCanvasNative(const TCHAR* Name)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Callback;
+	} Table[] = {
+		{ TEXT("intUCanvasexecDrawTextureDoubleLine"), static_cast<Native>(&UCanvas::execDrawTextureDoubleLine) },
+		{ TEXT("intUCanvasexecDrawTextureLine"), static_cast<Native>(&UCanvas::execDrawTextureLine) },
+		{ TEXT("intUCanvasexecDraw2DLine"), static_cast<Native>(&UCanvas::execDraw2DLine) },
+		{ TEXT("intUCanvasexecDrawRotatedMaterialTile"), static_cast<Native>(&UCanvas::execDrawRotatedMaterialTile) },
+		{ TEXT("intUCanvasexecDrawRotatedTile"), static_cast<Native>(&UCanvas::execDrawRotatedTile) },
+		{ TEXT("intUCanvasexecSetDrawColor"), static_cast<Native>(&UCanvas::execSetDrawColor) },
+		{ TEXT("intUCanvasexecSetPos"), static_cast<Native>(&UCanvas::execSetPos) },
+		{ TEXT("intUCanvasexecDrawColorizedTile"), static_cast<Native>(&UCanvas::execDrawColorizedTile) },
+		{ TEXT("intUCanvasexecDrawTileStretched"), static_cast<Native>(&UCanvas::execDrawTileStretched) },
+		{ TEXT("intUCanvasexecPopTransform"), static_cast<Native>(&UCanvas::execPopTransform) },
+		{ TEXT("intUCanvasexecPushTranslationMatrix"), static_cast<Native>(&UCanvas::execPushTranslationMatrix) },
+		{ TEXT("intUCanvasexecProject"), static_cast<Native>(&UCanvas::execProject) },
+		{ TEXT("intUCanvasexecDrawTileClipped"), static_cast<Native>(&UCanvas::execDrawTileClipped) },
+		{ TEXT("intUCanvasexecDrawTextClipped"), static_cast<Native>(&UCanvas::execDrawTextClipped) },
+		{ TEXT("intUCanvasexecDrawText"), static_cast<Native>(&UCanvas::execDrawText) },
+		{ TEXT("intUCanvasexecTextSize"), static_cast<Native>(&UCanvas::execTextSize) },
+		{ TEXT("intUCanvasexecStrLen"), static_cast<Native>(&UCanvas::execStrLen) },
+		{ TEXT("intUCanvasexecDrawMaterialTileClipped"), static_cast<Native>(&UCanvas::execDrawMaterialTileClipped) },
+		{ TEXT("intUCanvasexecDrawMaterialTile"), static_cast<Native>(&UCanvas::execDrawMaterialTile) },
+		{ TEXT("intUCanvasexecDrawTile"), static_cast<Native>(&UCanvas::execDrawTile) },
+
+	};
+	for (const auto& Entry : Table)
+	{
+		if (appStrcmp(Name, Entry.Name) == 0)
+			return &Entry.Callback;
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailCanvasRegistrant(INT& Lookup)
+{
+	UCanvas::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindCanvasNative);
+}
+#endif
 
 DECLARE_STATS_GROUP(TEXT("Canvas"),STATGROUP_Canvas);
 DECLARE_CYCLE_STAT(TEXT("Flush Time"),STAT_Canvas_FlushTime,STATGROUP_Canvas);
@@ -605,9 +662,15 @@ UBOOL FCanvasTileRendererItem::Render( const FCanvas* Canvas )
 		CurrentWorldTime,
 		DeltaWorldTime,
 		CurrentRealTime,
+#if UE3_RETAIL_TD
+		NULL,FALSE,FALSE,TRUE,TRUE,
+#else
 		FALSE,FALSE,FALSE,TRUE,TRUE,
-		CanvasRenderTarget->GetDisplayGamma(),
-		FALSE, FALSE
+#endif
+		CanvasRenderTarget->GetDisplayGamma()
+#if !UE3_RETAIL_TD
+		, FALSE, FALSE
+#endif
 		);
 
 	// make a temporary view
@@ -622,16 +685,22 @@ UBOOL FCanvasTileRendererItem::Render( const FCanvas* Canvas )
 		NULL, 
 		0, 
 		0, 
+#if !UE3_RETAIL_TD
 		0,
 		0,
+#endif
 		CanvasRenderTarget->GetSizeX(), 
 		CanvasRenderTarget->GetSizeY(), 
 		FMatrix::Identity,
 		Data->Transform.GetMatrix(), 
 		FLinearColor::Black, 
 		FLinearColor(0.f, 0.f, 0.f, 0.f), 
-		FLinearColor::White, 
+		FLinearColor::White,
+#if UE3_RETAIL_TD
+		TArray<FPrimitiveSceneInfo*>()
+#else
 		TSet<UPrimitiveComponent*>()
+#endif
 		);
 	// Render the batched elements.
 	if( IsInRenderingThread() )
@@ -2030,11 +2099,13 @@ INT DrawShadowedString(FCanvas* Canvas,FLOAT StartX,FLOAT StartY,const TCHAR* Te
 
 INT DrawShadowedStringZ(FCanvas* Canvas,FLOAT StartX,FLOAT StartY,FLOAT Z,const TCHAR* Text,class UFont* Font,const FLinearColor& Color)
 {
+#if !UE3_RETAIL_TD
 	if (Font->ImportOptions.bUseDistanceFieldAlpha)
 	{	
 		// just render text in single pass for distance field drop shadow
 		return DrawStringZ(Canvas,StartX,StartY,Z, Text,Font,Color,1.0f,1.0f,0.0f,NULL,SE_BLEND_MaskedDistanceFieldShadowed);
 	}
+#endif
 
 	// Draw a shadow of the text offset by 1 pixel in X and Y.
 	DrawStringZ(Canvas,StartX + 1,StartY + 1,Z,Text,Font,FLinearColor::Black);
@@ -2063,7 +2134,14 @@ INT DrawString(
     return DrawStringZ(Canvas, StartX, StartY, 1.0f, Text, Font, Color, XScale, YScale, HorizSpacingAdjust, ForcedViewportHeight, BlendMode, DoDraw, XShadowOffset, YShadowOffset, RenderInfo);
 }
 
-INT DrawStringZ(
+#if UE3_RETAIL_TD
+static FLOAT RetailCanvasFontHeight(FLOAT ViewportHeight)
+{
+	return ViewportHeight * 0.56249994f;
+}
+#endif
+
+static INT DrawStringDepth(
 	FCanvas* Canvas,
 	FLOAT StartX,
 	FLOAT StartY,
@@ -2074,12 +2152,13 @@ INT DrawStringZ(
 	FLOAT XScale, 
 	FLOAT YScale, 
 	FLOAT HorizSpacingAdjust, 
-	const FLOAT* ForcedViewportHeight/*=NULL*/,
-	ESimpleElementBlendMode BlendMode/*=SE_BLEND_Translucent*/,
-	UBOOL DoDraw/*=TRUE*/,
-	FLOAT XShadowOffset/*=0.f*/,
-	FLOAT YShadowOffset/*=1.f*/,
-	const FFontRenderInfo& RenderInfo/*=FFontRenderInfo(EC_EventParm)*/)
+	const FLOAT* ForcedViewportHeight,
+	ESimpleElementBlendMode BlendMode,
+	UBOOL DoDraw,
+	FLOAT XShadowOffset,
+	FLOAT YShadowOffset,
+	const FFontRenderInfo& RenderInfo,
+	UBOOL bForcePixelAlignment)
 {
 	SCOPE_CYCLE_COUNTER(STAT_Canvas_DrawStringTime);
 
@@ -2089,7 +2168,12 @@ INT DrawStringZ(
 	}
 
 	// Get the scaling and resolution information from the font.
+#if UE3_RETAIL_TD
+	const FLOAT FontResolutionTest = (ForcedViewportHeight && *ForcedViewportHeight != 0)
+		? *ForcedViewportHeight : RetailCanvasFontHeight(Canvas->GetRenderTarget()->GetSizeY());
+#else
 	const FLOAT FontResolutionTest = (ForcedViewportHeight && *ForcedViewportHeight != 0) ? *ForcedViewportHeight : Canvas->GetRenderTarget()->GetSizeY();
+#endif
 	const INT PageIndex = Font->GetResolutionPageIndex(FontResolutionTest);
 	const FLOAT FontScale = Font->GetScalingFactor(FontResolutionTest);
 
@@ -2101,6 +2185,7 @@ INT DrawStringZ(
 	ActualColor.A *= Canvas->AlphaModulate;
 
 	FBatchedElements* BatchedElements = NULL;
+#if !UE3_RETAIL_TD
 	if (Font->ImportOptions.bUseDistanceFieldAlpha)
 	{
 		// convert blend mode to distance field type
@@ -2114,6 +2199,7 @@ INT DrawStringZ(
 			break;
 		};
 	}	
+#endif
 	FHitProxyId HitProxyId = Canvas->GetHitProxyId();
 	FTexture* LastTexture = NULL;
 	UTexture2D* Tex = NULL;
@@ -2159,14 +2245,22 @@ INT DrawStringZ(
 					}
 					LastTexture = Tex->Resource;
 
-					const FLOAT X      = LineX + StartX;
-					const FLOAT Y      = StartY + Char.VerticalOffset * YScale;
+					const FLOAT X = bForcePixelAlignment ? appFloor(LineX + StartX + 0.5f) : LineX + StartX;
+					const FLOAT AlignedY = bForcePixelAlignment ? appFloor(StartY + 0.5f) : StartY;
+					const FLOAT Y = AlignedY + Char.VerticalOffset * YScale;
 					FLOAT SizeX = (Char.USize + XShadowOffset) * XScale;
 					const FLOAT SizeY = (Char.VSize + YShadowOffset) * YScale;
-					const FLOAT U     = Char.StartU / (FLOAT)Tex->OriginalSizeX;
-					const FLOAT V     = Char.StartV / (FLOAT)Tex->OriginalSizeY;
-					const FLOAT SizeU = (Char.USize + XShadowOffset) / (FLOAT)Tex->OriginalSizeX;
-					const FLOAT SizeV = (Char.VSize + YShadowOffset) / (FLOAT)Tex->OriginalSizeY;				
+#if UE3_RETAIL_TD
+					const FLOAT TextureWidth = Tex->SizeX;
+					const FLOAT TextureHeight = Tex->SizeY;
+#else
+					const FLOAT TextureWidth = Tex->OriginalSizeX;
+					const FLOAT TextureHeight = Tex->OriginalSizeY;
+#endif
+					const FLOAT U = Char.StartU / TextureWidth;
+					const FLOAT V = Char.StartV / TextureHeight;
+					const FLOAT SizeU = (Char.USize + XShadowOffset) / TextureWidth;
+					const FLOAT SizeV = (Char.VSize + YShadowOffset) / TextureHeight;
 
                     FLOAT Left, Top, Right, Bottom;
                     Left = X * Depth;
@@ -2189,6 +2283,9 @@ INT DrawStringZ(
 					// if we have another non-whitespace character to render, add the font's kerning.
 					if ( Text[i+1] && !appIsWhitespace(Text[i+1]) )
 					{
+#if UE3_RETAIL_TD
+						SizeX += Font->GetKerningPairAmount(PageIndex, Text[i], Text[i+1]) * XScale;
+#endif
 						SizeX += CharIncrement;
 					}
 
@@ -2219,6 +2316,9 @@ INT DrawStringZ(
 					// if we have another non-whitespace character to render, add the font's kerning.
 					if ( Text[i+1] && !appIsWhitespace(Text[i+1]) )
 					{
+#if UE3_RETAIL_TD
+						SizeX += Font->GetKerningPairAmount(PageIndex, Text[i], Text[i+1]) * XScale;
+#endif
 						SizeX += CharIncrement;
 					}
 
@@ -2231,6 +2331,40 @@ INT DrawStringZ(
 
 	return appTrunc(LineX);
 }
+
+INT DrawStringZ(
+	FCanvas* Canvas,
+	FLOAT StartX,
+	FLOAT StartY,
+    FLOAT Depth,
+	const TCHAR* Text,
+	class UFont* Font,
+	const FLinearColor& Color,
+	FLOAT XScale, 
+	FLOAT YScale, 
+	FLOAT HorizSpacingAdjust, 
+	const FLOAT* ForcedViewportHeight,
+	ESimpleElementBlendMode BlendMode,
+	UBOOL DoDraw,
+	FLOAT XShadowOffset,
+	FLOAT YShadowOffset,
+	const FFontRenderInfo& RenderInfo)
+{
+	return DrawStringDepth(Canvas, StartX, StartY, Depth, Text, Font, Color, XScale, YScale,
+		HorizSpacingAdjust, ForcedViewportHeight, BlendMode, DoDraw, XShadowOffset, YShadowOffset,
+		RenderInfo, FALSE);
+}
+
+#if UE3_RETAIL_TD
+INT DrawUIString(FCanvas* Canvas, FLOAT X, FLOAT Y, const TCHAR* Text, UFont* Font,
+	const FLinearColor& Color, FLOAT XScale, FLOAT YScale, FLOAT Spacing,
+	const FLOAT* ViewportHeight, UBOOL bForcePixelAlignment)
+{
+	return DrawStringDepth(Canvas, X, Y, 1.f, Text, Font, Color, XScale, YScale, Spacing,
+		ViewportHeight, SE_BLEND_Translucent, TRUE, 0.f, 0.f, FFontRenderInfo(EC_EventParm), bForcePixelAlignment);
+}
+#endif
+
 
 /**
 * Render string using both a font and a material. The material should have a font exposed as a 
@@ -2371,7 +2505,11 @@ void StringSize(UFont* Font,INT& XL,INT& YL,const TCHAR* Text)
  * @param	DefaultCharHeight	[out] will be set to the height of the typical character
  * @param	pDefaultChar		if specified, pointer to a single character to use for calculating the default character size
  */
-static void GetDefaultCharSize( UFont* DrawFont, FLOAT& DefaultCharWidth, FLOAT& DefaultCharHeight, FLOAT ViewportHeight, const TCHAR* pDefaultChar=NULL )
+#if UE3_RETAIL_TD
+void GetCanvasDefaultCharSize( UFont* DrawFont, FLOAT& DefaultCharWidth, FLOAT& DefaultCharHeight, FLOAT ViewportHeight, const TCHAR* pDefaultChar )
+#else
+static void GetCanvasDefaultCharSize( UFont* DrawFont, FLOAT& DefaultCharWidth, FLOAT& DefaultCharHeight, FLOAT ViewportHeight, const TCHAR* pDefaultChar=NULL )
+#endif
 {
 	// Get the scaling and resolution information from the font.
 	const INT PageIndex = DrawFont->GetResolutionPageIndex(ViewportHeight);
@@ -2409,14 +2547,22 @@ void UCanvas::CanvasStringSize( FTextSizingParameters& Parameters, const TCHAR* 
 		const TCHAR* pCurrentPos = pText;
 
 		// Get the scaling and resolution information from the font.
-		const FLOAT FontResolutionTest = GEngine != NULL && GEngine->GameViewport && GEngine->GameViewport->Viewport != NULL 
-			? GEngine->GameViewport->Viewport->GetSizeY() : 768.f;
+		const FViewport* Viewport = GEngine != NULL && GEngine->GameViewport ? GEngine->GameViewport->Viewport : NULL;
+#if UE3_RETAIL_TD
+		FLOAT FontResolutionTest = Viewport ? RetailCanvasFontHeight(Viewport->GetSizeY()) : 768.f;
+		if (Parameters.ViewportHeight > 0.f)
+		{
+			FontResolutionTest = Parameters.ViewportHeight;
+		}
+#else
+		const FLOAT FontResolutionTest = Viewport ? Viewport->GetSizeY() : 768.f;
+#endif
 		const INT PageIndex = Parameters.DrawFont->GetResolutionPageIndex(FontResolutionTest);
 		const FLOAT FontScale = Parameters.DrawFont->GetScalingFactor(FontResolutionTest);
 
 		// get a default character width and height to be used for non-renderable characters
 		FLOAT DefaultCharWidth, DefaultCharHeight;
-		GetDefaultCharSize( Parameters.DrawFont, DefaultCharWidth, DefaultCharHeight, FontResolutionTest );
+		GetCanvasDefaultCharSize( Parameters.DrawFont, DefaultCharWidth, DefaultCharHeight, FontResolutionTest );
 
 		// we'll need to use scaling in multiple places, so create a variable to hold it so that if we modify
 		// how the scale is calculated we only have to update these two lines
@@ -2461,6 +2607,9 @@ void UCanvas::CanvasStringSize( FTextSizingParameters& Parameters, const TCHAR* 
 				if ( *pCurrentPos || !bStripTrailingCharSpace )
 				{
 					CharWidth += CharIncrement;
+#if UE3_RETAIL_TD
+					CharWidth += Parameters.DrawFont->GetKerningPairAmount(PageIndex, Ch, *pCurrentPos) * ScaleX;
+#endif
 				}
 			}
 
@@ -2472,6 +2621,71 @@ void UCanvas::CanvasStringSize( FTextSizingParameters& Parameters, const TCHAR* 
 	}
 }
 
+
+#if UE3_RETAIL_TD
+void ClipUIString(FTextSizingParameters& Parameters, const FString& Text, UBOOL bFromRight,
+	UBOOL bEllipsis, FWrappedStringElement& OutLine, UBOOL bRoundToNearestGlyph)
+{
+	if (!Text.Len() || !Parameters.DrawFont)
+	{
+		return;
+	}
+
+	const FLOAT ClipWidth = Parameters.DrawXL;
+	FTextSizingParameters Measure = Parameters;
+	UCanvas::CanvasStringSize(Measure, *Text);
+	if (Measure.DrawXL <= ClipWidth)
+	{
+		OutLine = FWrappedStringElement(*Text, Measure.DrawXL, Measure.DrawYL);
+		return;
+	}
+	const TCHAR* Ellipsis = bEllipsis ? TEXT("...") : TEXT("");
+	FTextSizingParameters EllipsisSize = Parameters;
+	UCanvas::CanvasStringSize(EllipsisSize, Ellipsis);
+
+	const FLOAT ViewportHeight = Parameters.ViewportHeight > 0.f ? Parameters.ViewportHeight
+		: (GEngine && GEngine->GameViewport && GEngine->GameViewport->Viewport
+			? GEngine->GameViewport->Viewport->GetSizeY() : 768.f);
+	const INT PageIndex = Parameters.DrawFont->GetResolutionPageIndex(ViewportHeight);
+	const FLOAT Scale = Parameters.Scaling.X * Parameters.DrawFont->GetScalingFactor(ViewportHeight);
+	const FLOAT Kerning = (Parameters.DrawFont->Kerning + Parameters.SpacingAdjust.X) * Scale;
+	FLOAT Width = EllipsisSize.DrawXL;
+	INT Count = 0;
+	for (; Count < Text.Len(); ++Count)
+	{
+		const INT Index = bFromRight ? Text.Len() - Count - 1 : Count;
+		FLOAT GlyphWidth, GlyphHeight;
+		Parameters.DrawFont->GetCharSize(Text[Index], GlyphWidth, GlyphHeight, PageIndex);
+		FLOAT AddedWidth = GlyphWidth * Scale;
+		if (Count)
+		{
+			const INT AfterKerning = Index + (bFromRight ? 1 : 0);
+			if (!appIsWhitespace(Text[AfterKerning]))
+			{
+				AddedWidth += Kerning;
+			}
+		}
+		if (Width + AddedWidth > ClipWidth
+			&& (!bRoundToNearestGlyph || Width + AddedWidth * 0.5f >= ClipWidth + 0.0001))
+		{
+			break;
+		}
+		Width += AddedWidth;
+	}
+
+	FString Clipped;
+	if (bFromRight)
+	{
+		Clipped = FString(Ellipsis) + Text.Right(Count);
+	}
+	else
+	{
+		Clipped = Text.Left(Count) + Ellipsis;
+	}
+	UCanvas::CanvasStringSize(Measure, *Clipped);
+	OutLine = FWrappedStringElement(*Clipped, Measure.DrawXL, Measure.DrawYL);
+}
+#endif
 
 /**
  * Parses a single string into an array of strings that will fit inside the specified bounding region.
@@ -2525,7 +2739,7 @@ void UCanvas::WrapString( FTextSizingParameters& Parameters, FLOAT CurX, const T
 
 	// calculate the width of the default character for this font; this will be used as the size for non-printable characters
 	FLOAT DefaultCharWidth, DefaultCharHeight;
-	GetDefaultCharSize(Parameters.DrawFont, DefaultCharWidth, DefaultCharHeight, ViewportHeight, EOL);
+	GetCanvasDefaultCharSize(Parameters.DrawFont, DefaultCharWidth, DefaultCharHeight, ViewportHeight, EOL);
 	DefaultCharWidth *= ScaleX;
 	DefaultCharHeight *= ScaleY;
 
@@ -2616,6 +2830,9 @@ void UCanvas::WrapString( FTextSizingParameters& Parameters, FLOAT CurX, const T
 				if ( pText[CharIndex+1] && !appIsWhitespace(pText[CharIndex+1]) )
 				{
 					ChW += CharIncrement;
+#if UE3_RETAIL_TD
+					ChW += Parameters.DrawFont->GetKerningPairAmount(PageIndex, pText[CharIndex], pText[CharIndex+1]) * ScaleX;
+#endif
 				}
 
 				TestXL += ChW;
@@ -2770,12 +2987,31 @@ void UCanvas::Update()
 	UCanvas scaled sprites.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+
+void UCanvas::SetPos(FLOAT X, FLOAT Y)
+{
+	CurX = X;
+	CurY = Y;
+}
+
+static FLOAT CanvasDrawDepth(const UCanvas&)
+{
+	return 1.0f;
+}
+#else
 void UCanvas::SetPos(FLOAT X, FLOAT Y, FLOAT Z)
 {
 	CurX = X;
 	CurY = Y;
     CurZ = Z > 0.0f ? Z : 0.1f; // Ensure that Z is positive and non-zero.
 }
+
+static FLOAT CanvasDrawDepth(const UCanvas& Canvas)
+{
+	return Canvas.CurZ;
+}
+#endif
 
 void UCanvas::SetDrawColor(BYTE R, BYTE G, BYTE B, BYTE A)
 {
@@ -2841,12 +3077,14 @@ void UCanvas::DrawTile
 	if (XL > 0.f &&
 		YL > 0.f)
 	{
-		// here we use the original size of the texture, not the current size (for instance, 
-		// PVRTC textures, on some platforms anyway, need to be square), but the script code
-		// was written using 0..TexSize coordinates, not 0..1, so to make the 0..1 coords
-		// we divide by what the texture was when the script code was written
+#if UE3_RETAIL_TD
+		const FLOAT SizeX = Tex->GetSurfaceWidth();
+		const FLOAT SizeY = Tex->GetSurfaceHeight();
+#else
+		// Script texture coordinates use the uncooked dimensions (before platform padding).
 		FLOAT SizeX = Tex->GetOriginalSurfaceWidth();
 		FLOAT SizeY = Tex->GetOriginalSurfaceHeight();
+#endif
 
 		::DrawTileZ(
 			Canvas,
@@ -2908,7 +3146,7 @@ void UCanvas::DrawBlendedTile(UTexture* Tex, FLOAT XL, FLOAT YL, FLOAT U, FLOAT 
 {
 	if (Tex != NULL)
 	{
-		DrawTile(Tex, OrgX + CurX, OrgY + CurY, CurZ, XL, YL, U, V, UL, VL, DrawColor, (ECanvasBlendMode)Blend);
+		DrawTile(Tex, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL, DrawColor, (ECanvasBlendMode)Blend);
 	}
 }
 
@@ -2940,12 +3178,14 @@ void UCanvas::DrawTile
 	if (XL > 0.f &&
 		YL > 0.f)
 	{
-		// here we use the original size of the texture, not the current size (for instance, 
-		// PVRTC textures, on some platforms anyway, need to be square), but the script code
-		// was written using 0..TexSize coordinates, not 0..1, so to make the 0..1 coords
-		// we divide by what the texture was when the script code was written
+#if UE3_RETAIL_TD
+		const FLOAT SizeX = Tex->GetSurfaceWidth();
+		const FLOAT SizeY = Tex->GetSurfaceHeight();
+#else
+		// Script texture coordinates use the uncooked dimensions (before platform padding).
 		FLOAT SizeX = Tex->GetOriginalSurfaceWidth();
 		FLOAT SizeY = Tex->GetOriginalSurfaceHeight();
+#endif
 
 		::DrawTileZ(
 			Canvas,
@@ -3024,6 +3264,92 @@ void VARARGS UCanvas::WrappedStrLenf( UFont* Font, FLOAT ScaleX, FLOAT ScaleY, I
 // Compute size and optionally print text with word wrap.
 //!!For the next generation, redesign to ignore CurX,CurY.
 //
+#if UE3_RETAIL_TD
+void UCanvas::WrappedPrint(UBOOL Draw, INT& out_XL, INT& out_YL, UFont* Font, FLOAT ScaleX,
+	FLOAT ScaleY, UBOOL Center, const TCHAR* Text)
+{
+	if (ClipX < 0.0f || ClipY < 0.0f)
+	{
+		return;
+	}
+	if (!Font)
+	{
+		debugf(NAME_Warning, TEXT("UCanvas::WrappedPrint() called with a NULL Font!"));
+		return;
+	}
+
+	const FLOAT Height = RetailCanvasFontHeight(Canvas->GetRenderTarget()->GetSizeY());
+	const INT PageIndex = Font->GetResolutionPageIndex(Height);
+	const FLOAT FontScale = Font->GetScalingFactor(Height);
+	const FLOAT GlyphScaleX = ScaleX * FontScale;
+	const FLOAT GlyphScaleY = ScaleY * FontScale;
+	FLOAT MaxLineWidth = 0.0f;
+	FLOAT TotalHeight = 0.0f;
+
+	while (*Text)
+	{
+		FLOAT CursorX = CurX;
+		FLOAT LineHeight = 0.0f;
+		FLOAT BreakX = 0.0f;
+		FLOAT BreakHeight = 0.0f;
+		INT BreakLength = 0;
+		UBOOL bFoundWordBoundary = FALSE;
+		for (INT Length = 0; Text[Length] && Text[Length] != TEXT('\n'); ++Length)
+		{
+			FLOAT Width, GlyphHeight;
+			Font->GetCharSize(Text[Length], Width, GlyphHeight, PageIndex);
+			CursorX += Width * GlyphScaleX;
+			LineHeight = Max(LineHeight, GlyphHeight * GlyphScaleY);
+
+			const TCHAR Next = Text[Length + 1];
+			if (!appIsWhitespace(Next))
+			{
+				// Line fitting includes the lookahead adjustment even at end-of-text.
+				CursorX += Font->Kerning * GlyphScaleX;
+				CursorX += Font->GetKerningPairAmount(PageIndex, Text[Length], Next) * GlyphScaleX;
+			}
+			if (CursorX > ClipX)
+			{
+				break;
+			}
+
+			const UBOOL bBoundary = Next == TEXT(' ') || Next == TEXT('\n') || Next == 0;
+			if (bBoundary || !bFoundWordBoundary)
+			{
+				BreakLength = Length + 1;
+				BreakX = CursorX;
+				BreakHeight = LineHeight;
+				bFoundWordBoundary = bBoundary;
+			}
+		}
+		if (BreakLength == 0)
+		{
+			break;
+		}
+
+		if (Draw && CurY < ClipY && CurY + BreakHeight > 0.0f)
+		{
+			const FString Line(BreakLength, Text);
+			const FLOAT X = Center ? CurX + (ClipX - BreakX) * 0.5f : CurX;
+			DrawString(Canvas, OrgX + X, OrgY + CurY, *Line, Font, DrawColor, ScaleX, ScaleY);
+		}
+
+		MaxLineWidth = Max(MaxLineWidth, BreakX);
+		TotalHeight += BreakHeight;
+		CurY += BreakHeight;
+		CurX = 0.0f;
+
+		Text += BreakLength;
+		while (*Text == TEXT(' ') || *Text == TEXT('\n'))
+		{
+			++Text;
+		}
+	}
+
+	out_XL = appTrunc(MaxLineWidth);
+	out_YL = appTrunc(TotalHeight);
+}
+#else
 INT UCanvas::WrappedPrint(UBOOL Draw, INT& out_XL, INT& out_YL, UFont* Font, FLOAT ScaleX, FLOAT ScaleY, UBOOL Center, const TCHAR* Text, const FFontRenderInfo& RenderInfo) 
 {
 	if (ClipX < 0 || ClipY < 0)
@@ -3057,11 +3383,11 @@ INT UCanvas::WrappedPrint(UBOOL Draw, INT& out_XL, INT& out_YL, UFont* Font, FLO
 			LineWidth *= ScaleX;
 
 			FLOAT CenteredX = DrawX + ((RenderParms.DrawXL - LineWidth) * 0.5f);
-			LineXL = DrawStringZ(Canvas, CenteredX, DrawY, CurZ, *WrappedStrings(Idx).Value, Font, DrawColor, ScaleX, ScaleY, 0.0f, NULL, SE_BLEND_Translucent, Draw, 0.f, 1.f, RenderInfo);
+			LineXL = DrawStringZ(Canvas, CenteredX, DrawY, CanvasDrawDepth(*this), *WrappedStrings(Idx).Value, Font, DrawColor, ScaleX, ScaleY, 0.0f, NULL, SE_BLEND_Translucent, Draw, 0.f, 1.f, RenderInfo);
 		}
 		else
 		{
-			LineXL = DrawStringZ(Canvas, DrawX, DrawY, CurZ, *WrappedStrings(Idx).Value, Font, DrawColor, ScaleX, ScaleY, 0.0f, NULL, SE_BLEND_Translucent, Draw, 0.f, 1.f, RenderInfo);
+			LineXL = DrawStringZ(Canvas, DrawX, DrawY, CanvasDrawDepth(*this), *WrappedStrings(Idx).Value, Font, DrawColor, ScaleX, ScaleY, 0.0f, NULL, SE_BLEND_Translucent, Draw, 0.f, 1.f, RenderInfo);
 		}
 		XL = Max<FLOAT>(XL,LineXL);
 		DrawY += Font->GetMaxCharHeight() * ScaleY;
@@ -3073,6 +3399,7 @@ INT UCanvas::WrappedPrint(UBOOL Draw, INT& out_XL, INT& out_YL, UFont* Font, FLO
 	return WrappedStrings.Num();
 }
 
+#endif
 
 /*-----------------------------------------------------------------------------
 	UCanvas natives.
@@ -3081,6 +3408,23 @@ INT UCanvas::WrappedPrint(UBOOL Draw, INT& out_XL, INT& out_YL, UFont* Font, FLO
 
 void UCanvas::execDrawTile( FFrame& Stack, RESULT_DECL )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_OBJECT(UTexture2D, Tex);
+	P_GET_FLOAT(XL);
+	P_GET_FLOAT(YL);
+	P_GET_FLOAT(U);
+	P_GET_FLOAT(V);
+	P_GET_FLOAT(UL);
+	P_GET_FLOAT(VL);
+	P_FINISH;
+
+	if (Tex != NULL)
+	{
+		DrawTile(Tex, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL, DrawColor);
+		CurX += XL;
+		CurYL = Max(CurYL, YL);
+	}
+#else
 	P_GET_OBJECT(UTexture,Tex);
 	P_GET_FLOAT(XL);
 	P_GET_FLOAT(YL);
@@ -3118,7 +3462,7 @@ void UCanvas::execDrawTile( FFrame& Stack, RESULT_DECL )
 		Tex,
 		OrgX+CurX,
 		OrgY+CurY,
-        CurZ,
+        CanvasDrawDepth(*this),
 		XL,
 		YL,
 		U,
@@ -3130,6 +3474,7 @@ void UCanvas::execDrawTile( FFrame& Stack, RESULT_DECL )
 	);
 	CurX += XL;
 	CurYL = Max(CurYL,YL);
+#endif
 }
 
 /**
@@ -3165,6 +3510,23 @@ void UCanvas::execPreOptimizeDrawTiles( FFrame& Stack, RESULT_DECL )
 
 void UCanvas::execDrawMaterialTile( FFrame& Stack, RESULT_DECL )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_OBJECT(UMaterialInterface, Material);
+	P_GET_FLOAT(XL);
+	P_GET_FLOAT(YL);
+	P_GET_FLOAT_OPTX(U, 0.0f);
+	P_GET_FLOAT_OPTX(V, 0.0f);
+	P_GET_FLOAT_OPTX(UL, 1.0f);
+	P_GET_FLOAT_OPTX(VL, 1.0f);
+	P_FINISH;
+
+	if (Material != NULL)
+	{
+		DrawMaterialTile(Material, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL);
+		CurX += XL;
+		CurYL = Max(CurYL, YL);
+	}
+#else
 	P_GET_OBJECT(UMaterialInterface,Material);
 	P_GET_FLOAT(XL);
 	P_GET_FLOAT(YL);
@@ -3197,7 +3559,7 @@ void UCanvas::execDrawMaterialTile( FFrame& Stack, RESULT_DECL )
 		Material,
 		OrgX+CurX,
 		OrgY+CurY,
-        CurZ,
+        CanvasDrawDepth(*this),
 		XL,
 		YL,
 		U,
@@ -3207,7 +3569,119 @@ void UCanvas::execDrawMaterialTile( FFrame& Stack, RESULT_DECL )
 	);
 	CurX += XL;
 	CurYL = Max(CurYL,YL);
+#endif
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace
+{
+// Both native clipped tile variants use the same edge adjustment, before
+// adding the canvas origin or advancing the caller's cursor.
+void ClipRetailCanvasTileAxis(FLOAT& Position, FLOAT Clip, FLOAT& Extent, FLOAT& OriginUV, FLOAT& ExtentUV)
+{
+	if (Position < 0.0f)
+	{
+		const FLOAT Cut = Position / Extent * ExtentUV;
+		OriginUV -= Cut;
+		ExtentUV += Cut;
+		Extent += Position;
+		Position = 0.0f;
+	}
+	const FLOAT Remaining = Clip - Position;
+	if (Extent > Remaining)
+	{
+		ExtentUV *= (Remaining - Extent) / Extent + 1.0f;
+		Extent = Remaining;
+	}
+}
+}
+
+void UCanvas::execDrawTileClipped(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT(UTexture2D, Tex);
+	P_GET_FLOAT(XL);
+	P_GET_FLOAT(YL);
+	P_GET_FLOAT(U);
+	P_GET_FLOAT(V);
+	P_GET_FLOAT(UL);
+	P_GET_FLOAT(VL);
+	P_FINISH;
+
+	if (Tex == NULL)
+	{
+		Stack.Logf(TEXT("DrawTileClipped: Missing Material"));
+		return;
+	}
+
+	if (XL > 0.0f && YL > 0.0f)
+	{
+		ClipRetailCanvasTileAxis(CurX, ClipX, XL, U, UL);
+		ClipRetailCanvasTileAxis(CurY, ClipY, YL, V, VL);
+		DrawTile(Tex, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL, DrawColor);
+		CurX += XL;
+		CurYL = Max(CurYL, YL);
+	}
+}
+
+void UCanvas::execDrawMaterialTileClipped(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT(UMaterialInterface, Material);
+	P_GET_FLOAT(XL);
+	P_GET_FLOAT(YL);
+	P_GET_FLOAT_OPTX(U, 0.0f);
+	P_GET_FLOAT_OPTX(V, 0.0f);
+	P_GET_FLOAT_OPTX(UL, 1.0f);
+	P_GET_FLOAT_OPTX(VL, 1.0f);
+	P_FINISH;
+
+	if (Material != NULL)
+	{
+		ClipRetailCanvasTileAxis(CurX, ClipX, XL, U, UL);
+		ClipRetailCanvasTileAxis(CurY, ClipY, YL, V, VL);
+		DrawMaterialTile(Material, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL);
+		CurX += XL;
+		CurYL = Max(CurYL, YL);
+	}
+}
+
+void UCanvas::execDrawColorizedTile(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT(UTexture2D, Tex);
+	P_GET_FLOAT(XL);
+	P_GET_FLOAT(YL);
+	P_GET_FLOAT(U);
+	P_GET_FLOAT(V);
+	P_GET_FLOAT(UL);
+	P_GET_FLOAT(VL);
+	P_GET_STRUCT(FLinearColor, LColor);
+	P_FINISH;
+
+	if (Tex != NULL)
+	{
+		DrawTile(Tex, OrgX + CurX, OrgY + CurY, CanvasDrawDepth(*this), XL, YL, U, V, UL, VL, LColor);
+		CurX += XL;
+		CurYL = Max(CurYL, YL);
+	}
+}
+
+void UCanvas::execDrawTextClipped(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_STR(InText);
+	P_GET_UBOOL_OPTX(bCheckHotKey, FALSE);
+	P_GET_FLOAT_OPTX(XScale, 1.0f);
+	P_GET_FLOAT_OPTX(YScale, 1.0f);
+	P_FINISH;
+	// Retail consumes the argument but does not interpret hot-key markers here.
+	(void)bCheckHotKey;
+
+	if (Font == NULL)
+	{
+		Stack.Logf(TEXT("DrawTextClipped: No font"));
+		return;
+	}
+	DrawString(Canvas, appTrunc(OrgX + CurX), appTrunc(OrgY + CurY), *InText, Font, DrawColor, XScale, YScale);
+}
+#endif
 
 void UCanvas::DrawText(const FString &Text)
 {
@@ -3218,6 +3692,32 @@ void UCanvas::DrawText(const FString &Text)
 
 void UCanvas::execDrawText( FFrame& Stack, RESULT_DECL )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_STR(InText);
+	P_GET_UBOOL_OPTX(CR, TRUE);
+	P_GET_FLOAT_OPTX(XScale, 1.0f);
+	P_GET_FLOAT_OPTX(YScale, 1.0f);
+	P_FINISH;
+
+	if (Font == NULL)
+	{
+		Stack.Logf(NAME_Warning, TEXT("DrawText: No font"));
+		return;
+	}
+
+	INT XL = 0, YL = 0;
+	const FLOAT OldCurX = CurX;
+	const FLOAT OldCurY = CurY;
+	WrappedPrint(TRUE, XL, YL, Font, XScale, YScale, bCenter, *InText);
+	CurX += XL;
+	CurYL = Max(CurYL, FLOAT(YL));
+	if (CR)
+	{
+		CurX = OldCurX;
+		CurY = OldCurY + CurYL;
+		CurYL = 0.0f;
+	}
+#else
 	P_GET_STR(InText);
 	P_GET_UBOOL_OPTX(CR,1);
 	P_GET_FLOAT_OPTX(XScale,1.0f);
@@ -3244,7 +3744,7 @@ void UCanvas::execDrawText( FFrame& Stack, RESULT_DECL )
 
 	if (RenderInfo.bClipText)
 	{
-		DrawStringZ(Canvas, appTrunc(OrgX + CurX), appTrunc(OrgY + CurY), CurZ, *InText, Font, DrawColor, XScale, YScale, 0.0f, NULL, SE_BLEND_Translucent, TRUE, 0.f, 1.f, RenderInfo);
+		DrawStringZ(Canvas, appTrunc(OrgX + CurX), appTrunc(OrgY + CurY), CanvasDrawDepth(*this), *InText, Font, DrawColor, XScale, YScale, 0.0f, NULL, SE_BLEND_Translucent, TRUE, 0.f, 1.f, RenderInfo);
 	}
 	else
 	{
@@ -3262,10 +3762,28 @@ void UCanvas::execDrawText( FFrame& Stack, RESULT_DECL )
 		// otherwise just move x to the end of the draw text
 		CurX += XL;
 	}
+#endif
 }
 
 void UCanvas::execStrLen( FFrame& Stack, RESULT_DECL ) // wrapped 
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_STR(InText);
+	P_GET_FLOAT_REF(XL);
+	P_GET_FLOAT_REF(YL);
+	P_FINISH;
+
+	INT Width = 0, Height = 0;
+	const INT OldCurX = appTrunc(CurX);
+	const INT OldCurY = appTrunc(CurY);
+	CurX = 0.0f;
+	CurY = 0.0f;
+	WrappedStrLenf(Font, 1.0f, 1.0f, Width, Height, TEXT("%s"), *InText);
+	CurX = FLOAT(OldCurX);
+	CurY = FLOAT(OldCurY);
+	XL = FLOAT(Width);
+	YL = FLOAT(Height);
+#else
 	P_GET_STR(InText);
 	P_GET_FLOAT_REF(XL);
 	P_GET_FLOAT_REF(YL);
@@ -3307,10 +3825,28 @@ void UCanvas::execStrLen( FFrame& Stack, RESULT_DECL ) // wrapped
 		XL = XLi;
 		YL = YLi;
 	}
+#endif
 }
 
 void UCanvas::execTextSize( FFrame& Stack, RESULT_DECL ) // clipped
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_STR(InText);
+	P_GET_FLOAT_REF(XL);
+	P_GET_FLOAT_REF(YL);
+	P_FINISH;
+
+	if (Font == NULL)
+	{
+		Stack.Logf(TEXT("TextSize: No font"));
+		return;
+	}
+
+	INT Width, Height;
+	ClippedStrLen(Font, 1.0f, 1.0f, Width, Height, *InText);
+	XL = FLOAT(Width);
+	YL = FLOAT(Height);
+#else
 	P_GET_STR(InText);
 	P_GET_FLOAT_REF(XL);
 	P_GET_FLOAT_REF(YL);
@@ -3341,6 +3877,7 @@ void UCanvas::execTextSize( FFrame& Stack, RESULT_DECL ) // clipped
 	XL = XLi;
 	YL = YLi;
 
+#endif
 }
 
 void UCanvas::execProject( FFrame& Stack, RESULT_DECL )
@@ -3440,13 +3977,17 @@ void UCanvas::execDrawTileStretched( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(V);
 	P_GET_FLOAT(UL);
 	P_GET_FLOAT(VL);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_STRUCT(FLinearColor, TileDrawColor);
+#else
 	P_GET_STRUCT_OPTX(FLinearColor, TileDrawColor, DrawColor);
+#endif
 	P_GET_UBOOL_OPTX(bStretchHorizontally, TRUE);
 	P_GET_UBOOL_OPTX(bStretchVertically, TRUE);
 	P_GET_FLOAT_OPTX(ScalingFactor, 1.0);
 	P_FINISH;
 
-	DrawTileStretched(Tex, CurX, CurY, CurZ, AWidth, AHeight, U, V, UL, VL, TileDrawColor, bStretchHorizontally, bStretchVertically, ScalingFactor);
+	DrawTileStretched(Tex, CurX, CurY, CanvasDrawDepth(*this), AWidth, AHeight, U, V, UL, VL, TileDrawColor, bStretchHorizontally, bStretchVertically, ScalingFactor);
 
 }
 
@@ -3517,7 +4058,7 @@ void UCanvas::DrawRotatedTile(UTexture* Tex, FRotator Rotation, FLOAT XL, FLOAT 
 
 	Canvas->PushRelativeTransform(FinalTransform);
 
-	DrawTile(Tex,OrgX+CurX,OrgY+CurY,CurZ,XL,YL,U,V,UL,VL,DrawColor);
+	DrawTile(Tex,OrgX+CurX,OrgY+CurY,CanvasDrawDepth(*this),XL,YL,U,V,UL,VL,DrawColor);
 
 	Canvas->PopTransform();
 }
@@ -3540,7 +4081,7 @@ void UCanvas::DrawRotatedMaterialTile(UMaterialInterface* Tex, FRotator Rotation
 		VL = 1.0f;
 	}
 
-	FLOAT Z = CurZ;
+	FLOAT Z = CanvasDrawDepth(*this);
 	// due to rotation transform, the calculated stereoscopic disparity in DrawTileZ will be rotated, hurting the eyeballs,
 	// so in that case, we do it out here, before the rotation
 	FLOAT S3DDisparity = GetStereoscopicDisparity(Z);
@@ -3601,12 +4142,14 @@ void UCanvas::DrawTimer
 	if (XL > 0.f &&
 		YL > 0.f)
 	{
-		// here we use the original size of the texture, not the current size (for instance, 
-		// PVRTC textures, on some platforms anyway, need to be square), but the script code
-		// was written using 0..TexSize coordinates, not 0..1, so to make the 0..1 coords
-		// we divide by what the texture was when the script code was written
+#if UE3_RETAIL_TD
+		const FLOAT SizeX = Tex->GetSurfaceWidth();
+		const FLOAT SizeY = Tex->GetSurfaceHeight();
+#else
+		// Script texture coordinates use the uncooked dimensions (before platform padding).
 		FLOAT SizeX = Tex->GetOriginalSurfaceWidth();
 		FLOAT SizeY = Tex->GetOriginalSurfaceHeight();
+#endif
 
 		::DrawTimerZ(
 			Canvas,
@@ -3652,7 +4195,7 @@ void UCanvas::execDrawTimer( FFrame& Stack, RESULT_DECL )
 		TotalTime,
 		OrgX+CurX,
 		OrgY+CurY,
-		CurZ,
+		CanvasDrawDepth(*this),
 		XL,
 		YL,
 		U,

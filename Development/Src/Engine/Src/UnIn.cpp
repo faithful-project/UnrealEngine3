@@ -9,6 +9,58 @@
 
 IMPLEMENT_CLASS(UInput);
 IMPLEMENT_CLASS(UPlayerInput);
+#if defined(UE3_RETAIL_TD)
+#include "UnCoreNative.h"
+
+static_assert(sizeof(UUIRoot) == 0x3c);
+static_assert(sizeof(UInteraction) == 0x6c);
+static_assert(sizeof(FKeyBind) == 0x18);
+static_assert(sizeof(FInputOverridePair) == 0x20);
+static_assert(sizeof(UInput) == 0xe4);
+static_assert(offsetof(UInput, Bindings) == 0x6c);
+static_assert(offsetof(UInput, OverrideBindings) == 0x78);
+static_assert(offsetof(UInput, PressedKeys) == 0x84);
+static_assert(offsetof(UInput, CurrentEvent) == 0x90);
+static_assert(offsetof(UInput, NameToPtr) == 0x9c);
+static_assert(offsetof(UInput, AxisArray) == 0xd8);
+
+namespace
+{
+	const Native* FindInputNative(const TCHAR* Name)
+	{
+		if (appStrcmp(Name, TEXT("intUInputexecGetBind")) == 0)
+		{
+			static const Native GetBind = static_cast<Native>(&UInput::execGetBind);
+			return &GetBind;
+		}
+		if (appStrcmp(Name, TEXT("intUInputexecResetInput")) == 0)
+		{
+			static const Native ResetInput = static_cast<Native>(&UInput::execResetInput);
+			return &ResetInput;
+		}
+		return nullptr;
+	}
+}
+
+void InitializeRetailInputRegistrant(INT& Lookup)
+{
+	UInput::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindInputNative);
+}
+static_assert(sizeof(UPlayerInput) == 0x170);
+static_assert(offsetof(UPlayerInput, LastAxisKeyName) == 0xe8);
+static_assert(offsetof(UPlayerInput, SmoothedMouse) == 0x160);
+static_assert(offsetof(UPlayerInput, MouseSamples) == 0x168);
+static_assert(offsetof(UPlayerInput, MouseSamplingTotal) == 0x16c);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassPlayerInput()
+{
+    return UPlayerInput::StaticClass();
+}
+}
+#endif
 
 //
 //	UInput::FindButtonName - Find a button.
@@ -73,7 +125,11 @@ FLOAT* UInput::FindAxisName( const TCHAR* ButtonName )
 //
 //	UInput::GetBind
 //
+#if defined(UE3_RETAIL_TD)
+FString UInput::GetBind(FName Key)
+#else
 FString UInput::GetBind(const FName& Key)
+#endif
 {
 	const UBOOL bControlPressed = PressedKeys.ContainsItem(KEY_LeftControl)	|| PressedKeys.ContainsItem(KEY_RightControl);
 	const UBOOL bShiftPressed = PressedKeys.ContainsItem(KEY_LeftShift)		|| PressedKeys.ContainsItem(KEY_RightShift);
@@ -87,7 +143,10 @@ FString UInput::GetBind(const FName& Key)
 			// if the modifier key pressed [or this key-bind doesn't require that key], and the key-bind isn't
 			// configured to ignore they modifier key, we've found a match.
 			if ((!Bind.Control || bControlPressed) && (!Bind.Shift || bShiftPressed) && (!Bind.Alt || bAltPressed)
-			&&	(!Bind.bIgnoreCtrl || !bControlPressed) && (!Bind.bIgnoreShift || !bShiftPressed) && (!Bind.bIgnoreAlt || !bAltPressed))
+#if !defined(UE3_RETAIL_TD)
+			&&	(!Bind.bIgnoreCtrl || !bControlPressed) && (!Bind.bIgnoreShift || !bShiftPressed) && (!Bind.bIgnoreAlt || !bAltPressed)
+#endif
+			)
 			{
 				return Bindings(BindIndex).Command;
 			}
@@ -100,6 +159,16 @@ FString UInput::GetBind(const FName& Key)
 /** Returns the Name of a bind using the bind's Command as the key */
 FString UInput::GetBindNameFromCommand(const FString& KeyCommand, INT* StartBindIndex) const
 {
+#if UE3_RETAIL_TD
+	if (StartBindIndex && *StartBindIndex == INDEX_NONE)
+		*StartBindIndex = Bindings.Num() - 1;
+	return FindBindNameFromCommand(Bindings, KeyCommand, StartBindIndex);
+}
+
+FString UInput::FindBindNameFromCommand(const TArray<FKeyBind>& Bindings,
+	const FString& KeyCommand, INT* StartBindIndex)
+{
+#endif
 	FString NameResult;
 	FString SearchStr=KeyCommand;
 
@@ -108,7 +177,11 @@ FString UInput::GetBindNameFromCommand(const FString& KeyCommand, INT* StartBind
 	SearchStr.TrimTrailing();
 
 	// init the BindIndex based on whether one was passed in and whether it has a valid index assigned to it
-	INT BindIndex = (!StartBindIndex || *StartBindIndex==-1) ? Bindings.Num()-1 : *StartBindIndex;
+	#if UE3_RETAIL_TD
+	INT BindIndex = StartBindIndex ? *StartBindIndex : Bindings.Num() - 1;
+#else
+	INT BindIndex = (!StartBindIndex || *StartBindIndex == INDEX_NONE) ? Bindings.Num() - 1 : *StartBindIndex;
+#endif
 
 	// sanity check
 	if ( BindIndex > -1 && BindIndex < Bindings.Num() )
@@ -193,6 +266,7 @@ UBOOL UInput::IsAltPressed() const
  *
  * @return TRUE if the input was absorbed - the caller MUST NOT CONTINUE processing this input if TRUE is returned
  */
+#if !defined(UE3_RETAIL_TD)
 UBOOL UInput::ProcessInputKismetEvents(INT ControllerId, FName InputName, EInputEvent Event)
 {
 	// did the input get sucked up by Kismet?
@@ -313,13 +387,22 @@ UBOOL UInput::ProcessTouchKismetEvents(INT ControllerId, INT TouchIndex, EInputE
 //	UInput::ExecInputCommands - Execute input commands.
 //
 
+#endif
+
 void UInput::ExecInputCommands( const TCHAR* Cmd, FOutputDevice& Ar )
 {
+#if defined(UE3_RETAIL_TD)
+	const INT MaxBoundCommandLength = 256;
+	const INT CmdLen = Min(appStrlen(Cmd), MaxBoundCommandLength);
+	TCHAR* Line = (TCHAR*)appAlloca(sizeof(TCHAR) * (CmdLen + 1));
+#else
 	INT CmdLen = appStrlen(Cmd);
 	TCHAR* Line = (TCHAR*)appMalloc(sizeof(TCHAR)*(CmdLen+1));
+#endif
 
 	while( ParseLine( &Cmd, Line, CmdLen+1) )		// The ParseLine function expects the full array size, including the NULL character.
 	{
+#if !defined(UE3_RETAIL_TD)
 		FName InputName(Line, FNAME_Find);
 		if (InputName != NAME_None)
 		{
@@ -330,6 +413,7 @@ void UInput::ExecInputCommands( const TCHAR* Cmd, FOutputDevice& Ar )
 			}
 		}
 
+#endif
 		const TCHAR* Str = Line;
 		if(CurrentEvent == IE_Pressed || (CurrentEvent == IE_Released && ParseCommand(&Str,TEXT("OnRelease"))))
 		{
@@ -354,7 +438,9 @@ void UInput::ExecInputCommands( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 	}
 
+#if !defined(UE3_RETAIL_TD)
 	appFree(Line);
+#endif
 }
 
 static UBOOL bExecutingBindCommand=FALSE;
@@ -520,7 +606,9 @@ UBOOL UInput::InputKey(INT ControllerId,FName Key,EInputEvent Event,FLOAT Amount
 	case IE_Pressed:
 		if(PressedKeys.FindItemIndex(Key) != INDEX_NONE)
 		{
+#if !defined(UE3_RETAIL_TD)
 			debugf(NAME_Input, TEXT("Received pressed event for key %s that was already pressed (%s)"), *Key.ToString(), *GetFullName());
+#endif
 			return FALSE;
 		}
 		PressedKeys.AddUniqueItem(Key);
@@ -529,7 +617,9 @@ UBOOL UInput::InputKey(INT ControllerId,FName Key,EInputEvent Event,FLOAT Amount
 	case IE_Released:
 		if(!PressedKeys.RemoveItem(Key))
 		{
+#if !defined(UE3_RETAIL_TD)
 			debugf(NAME_Input, TEXT("Received released event for key %s but key was never pressed (%s)"), *Key.ToString(), *GetFullName());
+#endif
 			return FALSE;
 		}
 		break;
@@ -538,17 +628,21 @@ UBOOL UInput::InputKey(INT ControllerId,FName Key,EInputEvent Event,FLOAT Amount
 	};
 
 
+#if !defined(UE3_RETAIL_TD)
 	CurrentControllerId = ControllerId;
+#endif
 	CurrentEvent		= Event;
 	CurrentDelta		= 0.0f;
 	CurrentDeltaTime	= 0.0f;
 
+#if !defined(UE3_RETAIL_TD)
 	// if kismet absorbs/traps the key, don't process it
 	if (ProcessInputKismetEvents(ControllerId, Key, Event))
 	{
 		return TRUE;
 	}
 
+#endif
 	const FString Command = GetBind(Key);
 	if(Command.Len())
 	{
@@ -566,6 +660,7 @@ UBOOL UInput::InputKey(INT ControllerId,FName Key,EInputEvent Event,FLOAT Amount
 //
 UBOOL UInput::InputAxis(INT ControllerId,FName Key,FLOAT Delta,FLOAT DeltaTime, UBOOL bGamepad)
 {
+#if !defined(UE3_RETAIL_TD)
 	// let Kismet process before moving on
 	FLOAT KismetValue = Delta * DeltaTime;
 	if (ProcessAnalogKismetEvents(ControllerId, Key, &KismetValue, NULL))
@@ -574,6 +669,7 @@ UBOOL UInput::InputAxis(INT ControllerId,FName Key,FLOAT Delta,FLOAT DeltaTime, 
 	}
 
 	CurrentControllerId = ControllerId;
+#endif
 	CurrentEvent		= IE_Axis;
 	CurrentDelta		= Delta;
 	CurrentDeltaTime	= DeltaTime;
@@ -606,6 +702,9 @@ void UInput::Tick(FLOAT DeltaTime)
 		// Update held keys with IE_Repeat.
 		for(UINT PressedIndex = 0;PressedIndex < (UINT)PressedKeys.Num();PressedIndex++)
 		{
+#if defined(UE3_RETAIL_TD)
+			InputAxis(0, PressedKeys(PressedIndex), 1.f, DeltaTime);
+#else
 			// repeat the key presses to kismet, and if it's handled, then don't process it further
 			if (ProcessInputKismetEvents(CurrentControllerId, PressedKeys(PressedIndex), IE_Repeat) == FALSE)
 			{
@@ -613,6 +712,7 @@ void UInput::Tick(FLOAT DeltaTime)
 				// is only filled by InputKey.
 				InputAxis(0,PressedKeys(PressedIndex),1,DeltaTime);
 			}
+#endif
 		}
 	}
 	else
@@ -640,6 +740,7 @@ void UInput::Tick(FLOAT DeltaTime)
 	}
 
 
+#if !defined(UE3_RETAIL_TD)
 	// look for any held down touches
 	for (INT TouchIndex = 0; TouchIndex < CurrentTouches.Num(); TouchIndex++)
 	{
@@ -647,6 +748,7 @@ void UInput::Tick(FLOAT DeltaTime)
 		ProcessTouchKismetEvents(0, TouchIndex, (EInputEvent)IE_Repeat);
 	}
 
+#endif
 	Super::Tick(DeltaTime);
 }
 
@@ -670,6 +772,7 @@ void UInput::ResetInput()
 	}
 }
 
+#if !defined(UE3_RETAIL_TD)
 /* ==========================================================================================================
 	UPlayerInput
 ========================================================================================================== */
@@ -995,3 +1098,91 @@ UBOOL UPlayerInput::InputTouch(INT ControllerId, UINT Handle, ETouchType Type, F
 void UPlayerInput::CancelMobileInput()
 {
 }
+
+#else
+
+namespace
+{
+UBOOL IsRetailGamepadInput(FName Key)
+{
+    return Key == KEY_XboxTypeS_LeftX || Key == KEY_XboxTypeS_LeftY ||
+        Key == KEY_XboxTypeS_RightX || Key == KEY_XboxTypeS_RightY ||
+        Key == KEY_XboxTypeS_LeftThumbstick || Key == KEY_XboxTypeS_RightThumbstick ||
+        Key == KEY_XboxTypeS_Back || Key == KEY_XboxTypeS_Start ||
+        Key == KEY_XboxTypeS_A || Key == KEY_XboxTypeS_B ||
+        Key == KEY_XboxTypeS_X || Key == KEY_XboxTypeS_Y ||
+        Key == KEY_XboxTypeS_LeftShoulder || Key == KEY_XboxTypeS_RightShoulder ||
+        Key == KEY_XboxTypeS_LeftTrigger || Key == KEY_XboxTypeS_RightTrigger ||
+        Key == KEY_XboxTypeS_DPad_Up || Key == KEY_XboxTypeS_DPad_Down ||
+        Key == KEY_XboxTypeS_DPad_Right || Key == KEY_XboxTypeS_DPad_Left ||
+        Key == KEY_Gamepad_LeftStick_Up || Key == KEY_Gamepad_LeftStick_Down ||
+        Key == KEY_Gamepad_LeftStick_Right || Key == KEY_Gamepad_LeftStick_Left ||
+        Key == KEY_Gamepad_RightStick_Up || Key == KEY_Gamepad_RightStick_Down ||
+        Key == KEY_Gamepad_RightStick_Right || Key == KEY_Gamepad_RightStick_Left ||
+        Key == KEY_SIXAXIS_AccelX || Key == KEY_SIXAXIS_AccelY ||
+        Key == KEY_SIXAXIS_AccelZ || Key == KEY_SIXAXIS_Gyro;
+}
+}
+
+void UPlayerInput::FlushPressedKeys()
+{
+    if (ULocalPlayer* LocalPlayer = Cast<ULocalPlayer>(GetOuterAPlayerController()->Player))
+    {
+        if (PressedKeys.Num() > 0)
+        {
+            bExecutingBindCommand = FALSE;
+        }
+
+        const TArray<FName> PressedKeyCopy = PressedKeys;
+        for (INT Index = 0; Index < PressedKeyCopy.Num(); ++Index)
+        {
+            const FName Key = PressedKeyCopy(Index);
+            if (DELEGATE_IS_SET(OnReceivedNativeInputKey))
+            {
+                delegateOnReceivedNativeInputKey(LocalPlayer->ControllerId, Key, IE_Released, 0.0f);
+            }
+            InputKey(LocalPlayer->ControllerId, Key, IE_Released, 0.0f, bUsingGamepad);
+        }
+    }
+    Super::FlushPressedKeys();
+}
+
+UBOOL UPlayerInput::InputKey(INT ControllerId, FName Key, EInputEvent Event, FLOAT AmountDepressed, UBOOL bGamepad)
+{
+    if (Key != KEY_LeftShift && Key != KEY_RightShift &&
+        Key != KEY_LeftControl && Key != KEY_RightControl &&
+        Key != KEY_LeftAlt && Key != KEY_RightAlt)
+    {
+        bUsingGamepad = !!bGamepad;
+    }
+    if (IsRetailGamepadInput(LastAxisKeyName))
+    {
+        bUsingGamepad = TRUE;
+    }
+    const UBOOL Result = Super::InputKey(ControllerId, Key, Event, AmountDepressed, bGamepad);
+    LastAxisKeyName = NAME_Name;
+    return Result;
+}
+
+UBOOL UPlayerInput::InputAxis(INT ControllerId, FName Key, FLOAT Delta, FLOAT DeltaTime, UBOOL bGamepad)
+{
+    if (Key == KEY_MouseX && SmoothedMouse[0] > 0.0f)
+    {
+        MouseSamplingTotal += DeltaTime;
+        ++MouseSamples;
+    }
+    LastAxisKeyName = Key;
+    return Super::InputAxis(ControllerId, Key, Delta, DeltaTime, bGamepad);
+}
+
+void UPlayerInput::UpdateAxisValue(FLOAT* Axis, FLOAT Delta)
+{
+    if (Delta != 0.0f)
+    {
+        bUsingGamepad = IsRetailGamepadInput(LastAxisKeyName);
+    }
+    Super::UpdateAxisValue(Axis, Delta);
+    LastAxisKeyName = NAME_Name;
+}
+
+#endif
