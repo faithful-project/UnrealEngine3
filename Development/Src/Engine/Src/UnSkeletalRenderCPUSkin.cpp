@@ -20,11 +20,13 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#include "ShadowVolumeRendering.h"
 #include "EngineAnimClasses.h"
 #include "EnginePhysicsClasses.h"
 #include "UnSkeletalRenderCPUSkin.h"
-#if WITH_NOVODEX
-#include "UnNovodexSupport.h"
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include <xmmintrin.h>
 #endif
 
 #if XBOX
@@ -33,14 +35,84 @@
 
 #define DEBUG_CPU_SKINNING 0
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+using FSkinningBone = FMatrix;
+
+static FORCEINLINE const FMatrix& GetSkinningMatrix(const FMatrix& Bone)
+{
+	return Bone;
+}
+
+#else
+using FSkinningBone = FBoneAtom;
+
+static FORCEINLINE FMatrix GetSkinningMatrix(const FBoneAtom& Bone)
+{
+	return Bone.ToMatrix();
+}
+#endif
+
+static void CopySkinUVs(FFinalSkinVertex& Dest, const FSkeletalMeshVertexBuffer& Buffer, UINT VertexIndex)
+{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	for (UINT UVIndex = 0; UVIndex < ARRAY_COUNT(Dest.UVs); ++UVIndex)
+	{
+		Dest.UVs[UVIndex] = UVIndex < Buffer.GetNumTexCoords()
+			? Buffer.GetVertexUV(VertexIndex, UVIndex) : FVector2D(0.f, 0.f);
+	}
+#else
+	const FVector2D UV = Buffer.GetVertexUV(VertexIndex, 0);
+	Dest.U = UV.X;
+	Dest.V = UV.Y;
+#endif
+}
+
+static FVector2D GetSkinUV(const FFinalSkinVertex& Vertex)
+{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return Vertex.UVs[0];
+#else
+	return FVector2D(Vertex.U, Vertex.V);
+#endif
+}
+
+template<class VertexFactoryType>
+static void SetSkinVertexStreams(VertexFactoryType& Factory, FVertexBuffer& Buffer)
+{
+	typename VertexFactoryType::DataType Data;
+	Data.PositionComponent = FVertexStreamComponent(&Buffer, STRUCT_OFFSET(FFinalSkinVertex, Position), sizeof(FFinalSkinVertex), VET_Float3);
+	Data.TangentBasisComponents[0] = FVertexStreamComponent(&Buffer, STRUCT_OFFSET(FFinalSkinVertex, TangentX), sizeof(FFinalSkinVertex), VET_PackedNormal);
+	Data.TangentBasisComponents[1] = FVertexStreamComponent(&Buffer, STRUCT_OFFSET(FFinalSkinVertex, TangentZ), sizeof(FFinalSkinVertex), VET_PackedNormal);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	for (UINT UVIndex = 0; UVIndex < 3; ++UVIndex)
+	{
+		Data.TextureCoordinates.AddItem(FVertexStreamComponent(&Buffer,
+			STRUCT_OFFSET(FFinalSkinVertex, UVs) + UVIndex * sizeof(FVector2D), sizeof(FFinalSkinVertex), VET_Float2));
+	}
+#else
+	Data.TextureCoordinates.AddItem(FVertexStreamComponent(&Buffer, STRUCT_OFFSET(FFinalSkinVertex, U), sizeof(FFinalSkinVertex), VET_Float2));
+#endif
+	Factory.SetData(Data);
+}
+
 /** optimized skinning */
-#if DEBUG_CPU_SKINNING
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static FORCEINLINE void SkinVertices(FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs);
+#elif DEBUG_CPU_SKINNING
 
 template<typename VertexType>
-static void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap );
+static void SkinVertices( FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap
+#endif
+	);
 #else
 template<typename VertexType>
-static FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap );
+static FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap
+#endif
+	);
 #endif
 /** 
  * Modify the vertex buffer to store bone weights in the UV coordinates for rendering 
@@ -97,9 +169,7 @@ void FFinalSkinVertexBuffer::InitDynamicRHI()
 		// w component of TangentZ should already have sign of the tangent basis determinant
 		DestVertex->TangentZ = SrcVertex->TangentZ;
 
-		FVector2D UVs = LodModel.VertexBufferGPUSkin.GetVertexUV(VertexIdx,0);
-		DestVertex->U = UVs.X;
-		DestVertex->V = UVs.Y;
+		CopySkinUVs(*DestVertex, LodModel.VertexBufferGPUSkin, VertexIdx);
 
 		DestVertex++;
 	}
@@ -129,7 +199,11 @@ void FFinalDynamicIndexBuffer::InitDynamicRHI()
 	
 	UINT Size = LodModel.MultiSizeIndexContainer.GetIndexBuffer()->Num();
 	IndexBufferSize = LodModel.MultiSizeIndexContainer.GetDataTypeSize();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (!SkelMesh->bEnableClothTearing || Size == 0 || SkelMesh->ClothWeldingMap.Num() != 0)
+#else
 	if((!SkelMesh->bEnableClothTearing && !SkelMesh->bEnableValidBounds) || Size == 0 || (SkelMesh->ClothWeldingMap.Num() != 0))
+#endif
 	{
 		return;
 	}
@@ -185,7 +259,12 @@ FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectCPUSkin(USkeletalMeshComponent* I
 :	FSkeletalMeshObject(InSkeletalMeshComponent)
 ,	DynamicData(NULL)
 ,	CachedVertexLOD(INDEX_NONE)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+,	CachedShadowVertexLOD(INDEX_NONE)
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 ,	RenderColorMode(ESCRM_None)
+#endif
 {
 	// create LODs to match the base mesh
 	for( INT LODIndex=0;LODIndex < SkeletalMesh->LODModels.Num();LODIndex++ )
@@ -213,8 +292,12 @@ void FSkeletalMeshObjectCPUSkin::InitResources()
 	for( INT LODIndex=0;LODIndex < LODs.Num();LODIndex++ )
 	{
 		FSkeletalMeshObjectLOD& SkelLOD = LODs(LODIndex);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		SkelLOD.InitResources();
+#else
 		const FSkelMeshObjectLODInfo& MeshLODInfo = LODInfo(LODIndex);
 		SkelLOD.InitResources(MeshLODInfo.bUseInstancedVertexInfluences);
+#endif
 	}
 }
 
@@ -235,16 +318,19 @@ void FSkeletalMeshObjectCPUSkin::ReleaseResources()
 * Enable color mode rendering in the editor
 * @param color mode index - 
 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void FSkeletalMeshObjectCPUSkin::EnableColorModeRendering(SkinColorRenderMode ColorIndex)
 {
 	RenderColorMode = ColorIndex;
 }
+#endif
 
 /** 
  * Enable blend weight rendering in the editor
  * @param bEnabled - turn on or off the rendering mode
  * @param BonesOfInterest - array of bone indices to capture weights for
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void FSkeletalMeshObjectCPUSkin::EnableBlendWeightRendering(UBOOL bEnabled, const TArray<INT>& InBonesOfInterest)
 {
 	if ( bEnabled )
@@ -259,6 +345,7 @@ void FSkeletalMeshObjectCPUSkin::EnableBlendWeightRendering(UBOOL bEnabled, cons
 	BonesOfInterest.Empty(InBonesOfInterest.Num());
 	BonesOfInterest.Append(InBonesOfInterest);
 }
+#endif
 
 /**
 * Called by the game thread for any dynamic data updates for this skel mesh object
@@ -270,7 +357,18 @@ void FSkeletalMeshObjectCPUSkin::Update(INT LODIndex,USkeletalMeshComponent* InS
 {
 	// create the new dynamic data for use by the rendering thread
 	// this data is only deleted when another update is sent
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const DWORD Frame = static_cast<DWORD>(GFrameCounter);
+	if (LastUpdateFrame == GFrameCounter)
+	{
+		return;
+	}
+	LastUpdateFrame = Frame;
+	FDynamicSkelMeshObjectData* NewDynamicData =
+		new FDynamicSkelMeshObjectDataCPUSkin(InSkeletalMeshComponent, LODIndex, ActiveMorphs);
+#else
 	FDynamicSkelMeshObjectData* NewDynamicData = new FDynamicSkelMeshObjectDataCPUSkin(InSkeletalMeshComponent,LODIndex,ActiveMorphs,&DecalRequiredBoneIndices);
+#endif
 	
 #if !NX_DISABLE_CLOTH
 	((FDynamicSkelMeshObjectDataCPUSkin*)NewDynamicData)->bRemoveNonSimulatedTriangles = (InSkeletalMeshComponent->ClothSim != NULL);
@@ -286,12 +384,14 @@ void FSkeletalMeshObjectCPUSkin::Update(INT LODIndex,USkeletalMeshComponent* InS
 	}
 	);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( GIsEditor )
 	{
 		// this does not need thread-safe update
 		ProgressiveDrawingFraction = InSkeletalMeshComponent->ProgressiveDrawingFraction;
 		CustomSortAlternateIndexMode = (ECustomSortAlternateIndexMode)InSkeletalMeshComponent->CustomSortAlternateIndexMode;
 	}
+#endif
 }
 
 /**
@@ -307,7 +407,11 @@ void FSkeletalMeshObjectCPUSkin::UpdateDynamicData_RenderThread(FDynamicSkelMesh
 	check(DynamicData);
 
 	// update vertices using the new data
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	CacheVertices(DynamicData->LODIndex, TRUE, FALSE);
+#else
 	CacheVertices(DynamicData->LODIndex,TRUE,TRUE);
+#endif
 }
 
 /** 
@@ -315,6 +419,7 @@ void FSkeletalMeshObjectCPUSkin::UpdateDynamicData_RenderThread(FDynamicSkelMesh
  * @param bEnabled - TRUE to enable the usage of influence weights
  * @param LODIdx - Index of the influences to toggle
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void FSkeletalMeshObjectCPUSkin::ToggleVertexInfluences(UBOOL bEnabled, INT LODIdx)
 {
 	FSkelMeshObjectLODInfo& MeshLODInfo = LODInfo(LODIdx);
@@ -424,6 +529,8 @@ void FSkeletalMeshObjectCPUSkin::UpdateVertexInfluences_RenderThread(FDynamicUpd
 	}
 }
 
+#endif
+
 /**
  * Adds a decal interaction to the primitive.  This is called in the rendering thread by the skeletal mesh proxy's AddDecalInteraction_RenderingThread.
  */
@@ -497,7 +604,18 @@ static inline INT ClothIdxToGraphics(INT ClothIndex, const TArray<INT>& ClothToG
  * @param	bForce - force update even if LOD index hasn't changed
  * @param	bUpdateDecalVertices - whether to update the decal vertices
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void FSkeletalMeshObjectCPUSkin::GetShadowPlaneDots(FLOAT* PlaneDots, const FVector4& LocalLightPosition, INT LODIndex) const
+{
+	const TArray<WORD>& TriangleIndices = SkeletalMesh->LODModels(LODIndex).ShadowIndices;
+	CalcSkinnedShadowVolumePlaneDots(PlaneDots, TriangleIndices.GetTypedData(), TriangleIndices.Num(), LocalLightPosition,
+		CachedFinalVertices.GetTypedData(), sizeof(FFinalSkinVertex));
+}
+
+void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL bUpdateShadowVertices) const
+#else
 void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL bUpdateDecalVertices) const
+#endif
 {
 	// Source skel mesh and static lod model
 	FStaticLODModel& LOD = SkeletalMesh->LODModels(LODIndex);
@@ -508,12 +626,18 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 	// only recache if lod changed
 	if ( (LODIndex != CachedVertexLOD || bForce) &&
 		DynamicData && 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		IsValidRef(MeshLOD.VertexBuffer.VertexBufferRHI) && IsValidRef(MeshLOD.AlternateVertexBuffer.VertexBufferRHI) )
+#else
 		IsValidRef(MeshLOD.VertexBuffer.VertexBufferRHI) )
+#endif
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		const FSkelMeshObjectLODInfo& MeshLODInfo = LODInfo(LODIndex);
+#endif
 
 		// bone matrices
-		FBoneAtom* ReferenceToLocal = &DynamicData->ReferenceToLocal(0);
+		const FSkinningBone* ReferenceToLocal = &DynamicData->ReferenceToLocal(0);
 
 		INT CachedFinalVerticesNum = LOD.NumVertices;
 		if(SkeletalMesh->bEnableClothTearing && (SkeletalMesh->ClothWeldingMap.Num() == 0))
@@ -530,6 +654,9 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 		if (DestVertex)
 		{
 			SCOPE_CYCLE_COUNTER(STAT_SkinningTime);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			SkinVertices(DestVertex, ReferenceToLocal, DynamicData->LODIndex, LOD, DynamicData->ActiveMorphs);
+#else
 			if (LOD.VertexBufferGPUSkin.GetUseFullPrecisionUVs())
 			{
 				// do actual skinning
@@ -540,12 +667,15 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 				// do actual skinning
 				SkinVertices< TGPUSkinVertexFloat16Uvs<> >( DestVertex, ReferenceToLocal, DynamicData->LODIndex, LOD, DynamicData->ActiveMorphs, MeshLODInfo.bUseInstancedVertexInfluences, MeshLOD.VertexInfluenceBuffer.Influences, MeshLODInfo.InstanceWeightUsage == IWU_FullSwap );
 			}
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (RenderColorMode!=ESCRM_None)
 			{
 				//Transfer bone weights we're interested in to the UV channels
 				CalculateBoneWeights(DestVertex, LOD, BonesOfInterest, RenderColorMode, MeshLODInfo.bUseInstancedVertexInfluences, MeshLOD.VertexInfluenceBuffer.Influences, MeshLODInfo.InstanceWeightUsage == IWU_FullSwap);
 			}
+#endif
 		}
 
 #if !NX_DISABLE_CLOTH
@@ -601,8 +731,15 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 
 					INT OrigGraphicsIndex = SkeletalMesh->ClothToGraphicsVertMap(OrigIndex);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					for (UINT UVIndex = 0; UVIndex < ARRAY_COUNT(DestVertex[GraphicsIndex].UVs); ++UVIndex)
+					{
+						DestVertex[GraphicsIndex].UVs[UVIndex] = DestVertex[OrigGraphicsIndex].UVs[UVIndex];
+					}
+#else
 					DestVertex[GraphicsIndex].U = DestVertex[OrigGraphicsIndex].U;
 					DestVertex[GraphicsIndex].V = DestVertex[OrigGraphicsIndex].V;
+#endif
 				}
 
 				// Transform into local space
@@ -626,7 +763,7 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 				const FFinalSkinVertex &B = DestVertex[BI];
 				const FFinalSkinVertex &C = DestVertex[CI];
 				FVector Tangent;
-				if(ComputeTangent(Tangent, A.Position, FVector2D(A.U, A.V), B.Position, FVector2D(B.U, B.V), C.Position, FVector2D(C.U, C.V)))
+				if(ComputeTangent(Tangent, A.Position, GetSkinUV(A), B.Position, GetSkinUV(B), C.Position, GetSkinUV(C)))
 				{
 					ClothTangentData(AI) += Tangent;
 					ClothTangentData(BI) += Tangent;
@@ -656,7 +793,7 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 		}
 #endif //!NX_DISABLE_CLOTH
 
-#if !NX_DISABLE_SOFTBODY
+#if !NX_DISABLE_SOFTBODY && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Update graphics verts from physics info if we are running soft-bodies.
 		if(DynamicData->SoftBodyTetraPosData.Num() > 0 && LODIndex == 0)
 		{
@@ -757,10 +894,17 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 
 		// set lod level currently cached
 		CachedVertexLOD = LODIndex;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		CachedShadowVertexLOD = INDEX_NONE;
+#endif
 
 #if !NX_DISABLE_CLOTH
 		// copy to the vertex buffer
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (SkeletalMesh->bEnableClothTearing && SkeletalMesh->ClothWeldingMap.Num() == 0)
+#else
 		if((SkeletalMesh->bEnableClothTearing || SkeletalMesh->bEnableValidBounds) && (SkeletalMesh->ClothWeldingMap.Num() == 0))
+#endif
 		{
 			check(LOD.NumVertices <= (UINT)CachedFinalVertices.Num());
 			MeshLOD.UpdateFinalSkinVertexBuffer( &CachedFinalVertices(0), CachedFinalVerticesNum * sizeof(FFinalSkinVertex) );
@@ -911,6 +1055,14 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 			MeshLOD.UpdateFinalSkinVertexBuffer( &CachedFinalVertices(0), LOD.NumVertices * sizeof(FFinalSkinVertex) );
 		}
 	}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (bUpdateShadowVertices && CachedVertexLOD == LODIndex && CachedShadowVertexLOD != LODIndex
+		&& IsValidRef(MeshLOD.ShadowVertexBuffer.VertexBufferRHI))
+	{
+		MeshLOD.ShadowVertexBuffer.Update(CachedFinalVertices.GetTypedData(), sizeof(FFinalSkinVertex));
+		CachedShadowVertexLOD = LODIndex;
+	}
+#endif
 }
 
 /**
@@ -921,7 +1073,12 @@ void FSkeletalMeshObjectCPUSkin::CacheVertices(INT LODIndex, UBOOL bForce, UBOOL
 const FVertexFactory* FSkeletalMeshObjectCPUSkin::GetVertexFactory(INT LODIndex,INT /*ChunkIdx*/) const
 {
 	check( LODs.IsValidIndex(LODIndex) );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const FSkeletalMeshObjectLOD& LOD = LODs(LODIndex);
+	return LOD.bAlternateVertexBuffer ? &LOD.AlternateVertexFactory : &LOD.VertexFactory;
+#else
 	return &LODs(LODIndex).VertexFactory;
+#endif
 }
 
 /**
@@ -931,17 +1088,34 @@ FDecalVertexFactoryBase* FSkeletalMeshObjectCPUSkin::GetDecalVertexFactory(INT L
 {
 	check( bDecalFactoriesEnabled );
 	FDecalVertexFactoryBase* DecalVertexFactory = LODs(LODIndex).GetDecalVertexFactory( Decal->Decal );
+	#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (DecalVertexFactory)
+	{
+		SetSkinVertexStreams(*static_cast<FLocalDecalVertexFactory*>(DecalVertexFactory), LODs(LODIndex).GetActiveVertexBuffer());
+	}
+#endif
 	return DecalVertexFactory;
 }
 
 /** 
  * Init rendering resources for this LOD 
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::InitResources()
+#else
 void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::InitResources(UBOOL bUseInstancedVertexWeights)
+#endif
 {
 	// upload vertex buffer
 	BeginInitResource(&VertexBuffer);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	BeginInitResource(&AlternateVertexBuffer);
+	if (ShouldUseShadowVolumes())
+	{
+		BeginInitResource(&ShadowVertexBuffer);
+	}
+#else
 	// queue a call to update the vertex influence buffer
 	ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
 		SkelMeshObjectUpdateInfluencesCommand,
@@ -971,29 +1145,27 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::InitResources(UBOOL bUs
 	}
 	);
 
+#endif
+
 	// update vertex factory components and sync it
 	ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
 		InitSkeletalMeshCPUSkinVertexFactory,
 		FLocalVertexFactory*,VertexFactory,&VertexFactory,
 		FVertexBuffer*,VertexBuffer,&VertexBuffer,
 		{
-			FLocalVertexFactory::DataType Data;
-
-			// position
-			Data.PositionComponent = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,Position),sizeof(FFinalSkinVertex),VET_Float3);
-			// tangents
-			Data.TangentBasisComponents[0] = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentX),sizeof(FFinalSkinVertex),VET_PackedNormal);
-			Data.TangentBasisComponents[1] = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentZ),sizeof(FFinalSkinVertex),VET_PackedNormal);
-			// uvs
-			Data.TextureCoordinates.AddItem(FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,U),sizeof(FFinalSkinVertex),VET_Float2));
-
-			VertexFactory->SetData(Data);
+			SetSkinVertexStreams(*VertexFactory, *VertexBuffer);
 		});
 	BeginInitResource(&VertexFactory);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
+		InitSkeletalMeshAlternateSkinVertexFactory,
+		FLocalVertexFactory*, VertexFactory, &AlternateVertexFactory,
+		FVertexBuffer*, VertexBuffer, &AlternateVertexBuffer,
+		{
+			SetSkinVertexStreams(*VertexFactory, *VertexBuffer);
+		});
+	BeginInitResource(&AlternateVertexFactory);
+#endif
 
 	// Initialize resources for decals drawn at this LOD.
 	for ( INT DecalIndex = 0 ; DecalIndex < Decals.Num() ; ++DecalIndex )
@@ -1013,43 +1185,18 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::FDecalLOD::InitResource
 		FLocalDecalVertexFactory*,VertexFactory,&DecalVertexFactory,
 		FVertexBuffer*,VertexBuffer,&LODObject->VertexBuffer,
 		{
-			FLocalDecalVertexFactory::DataType Data;
-
-			// position
-			Data.PositionComponent = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,Position),sizeof(FFinalSkinVertex),VET_Float3);
-			// tangents
-			Data.TangentBasisComponents[0] = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentX),sizeof(FFinalSkinVertex),VET_PackedNormal);
-			Data.TangentBasisComponents[1] = FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentZ),sizeof(FFinalSkinVertex),VET_PackedNormal);
-			// uvs
-			Data.TextureCoordinates.AddItem(FVertexStreamComponent(
-				VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,U),sizeof(FFinalSkinVertex),VET_Float2));
-
-			VertexFactory->SetData(Data);
+			SetSkinVertexStreams(*VertexFactory, *VertexBuffer);
 		});
 	BeginInitResource(&DecalVertexFactory);
 }
 
 void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::FDecalLOD::InitResources_RenderingThread(FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD* LODObject)
 {
-	FLocalDecalVertexFactory::DataType Data;
-
-	// position
-	Data.PositionComponent = FVertexStreamComponent(
-		&LODObject->VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,Position),sizeof(FFinalSkinVertex),VET_Float3);
-	// tangents
-	Data.TangentBasisComponents[0] = FVertexStreamComponent(
-		&LODObject->VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentX),sizeof(FFinalSkinVertex),VET_PackedNormal);
-	Data.TangentBasisComponents[1] = FVertexStreamComponent(
-		&LODObject->VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,TangentZ),sizeof(FFinalSkinVertex),VET_PackedNormal);
-	// uvs
-	Data.TextureCoordinates.AddItem(FVertexStreamComponent(
-		&LODObject->VertexBuffer,STRUCT_OFFSET(FFinalSkinVertex,U),sizeof(FFinalSkinVertex),VET_Float2));
-
-	// copy it
-	DecalVertexFactory.SetData(Data);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	SetSkinVertexStreams(DecalVertexFactory, LODObject->GetActiveVertexBuffer());
+#else
+	SetSkinVertexStreams(DecalVertexFactory, LODObject->VertexBuffer);
+#endif
 	DecalVertexFactory.InitResource();
 }
 
@@ -1060,6 +1207,11 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::ReleaseResources()
 {	
 	BeginReleaseResource(&VertexFactory);
 	BeginReleaseResource(&VertexBuffer);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	BeginReleaseResource(&AlternateVertexFactory);
+	BeginReleaseResource(&AlternateVertexBuffer);
+	BeginReleaseResource(&ShadowVertexBuffer);
+#endif
 
 	BeginReleaseResource(&DynamicIndexBuffer);
 
@@ -1071,6 +1223,7 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::ReleaseResources()
 	}
 
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// queue a call to empty the influence weights buffer
 	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
 		SkelMeshObjectDeleteInfluencesCommand,
@@ -1079,6 +1232,8 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::ReleaseResources()
 		MeshObject->VertexInfluenceBuffer.Influences.Empty();
 	}
 	);
+
+#endif
 
 	bResourcesInitialized = FALSE;
 }
@@ -1090,9 +1245,17 @@ void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::ReleaseResources()
  */
 void FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::UpdateFinalSkinVertexBuffer(void* NewVertices, DWORD Size) const
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const FFinalSkinVertexBuffer& NextVertexBuffer = bAlternateVertexBuffer ? VertexBuffer : AlternateVertexBuffer;
+	void* Buffer = RHILockVertexBuffer(NextVertexBuffer.VertexBufferRHI, 0, Size, FALSE);
+	appMemcpy(Buffer, NewVertices, Size);
+	RHIUnlockVertexBuffer(NextVertexBuffer.VertexBufferRHI);
+	bAlternateVertexBuffer = !bAlternateVertexBuffer;
+#else
 	void* Buffer = RHILockVertexBuffer(VertexBuffer.VertexBufferRHI,0,Size,FALSE);
 	appMemcpy(Buffer,NewVertices,Size);
 	RHIUnlockVertexBuffer(VertexBuffer.VertexBufferRHI);
+#endif
 }
 
 /** Creates resources for drawing the specified decal at this LOD. */
@@ -1160,6 +1323,7 @@ INT FSkeletalMeshObjectCPUSkin::FSkeletalMeshObjectLOD::FindDecalObjectIndex(con
  *	Get the array of component-space bone transforms. 
  *	Not safe to hold this point between frames, because it exists in dynamic data passed from main thread.
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 TArray<FBoneAtom>* FSkeletalMeshObjectCPUSkin::GetSpaceBases() const
 {
 #if !FINAL_RELEASE
@@ -1173,14 +1337,16 @@ TArray<FBoneAtom>* FSkeletalMeshObjectCPUSkin::GetSpaceBases() const
 		return NULL;
 	}
 }
+#endif
 
 /** 
  *	Get the array of tetrahedron vertex positions. 
  *	Not safe to hold this point between frames, because it exists in dynamic data passed from main thread.
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 TArray<FVector>* FSkeletalMeshObjectCPUSkin::GetSoftBodyTetraPosData() const
 {
-#if !NX_DISABLE_SOFTBODY
+#if !NX_DISABLE_SOFTBODY && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if(DynamicData)
 	{
 		return &(DynamicData->SoftBodyTetraPosData);
@@ -1191,11 +1357,34 @@ TArray<FVector>* FSkeletalMeshObjectCPUSkin::GetSoftBodyTetraPosData() const
 		return NULL;
 	}
 }
+#endif
 
 /**
  * Transforms the decal from refpose space to local space, in preparation for application
  * to post-skinned (ie local space) verts on the GPU.
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void FSkeletalMeshObjectCPUSkin::TransformDecalState(const FDecalState& DecalState,
+	FMatrix& OutDecalMatrix, FVector& OutDecalLocation, FVector2D& OutDecalOffset)
+{
+	OutDecalOffset = FVector2D(DecalState.OffsetX, DecalState.OffsetY);
+	if (DynamicData && DecalState.HitBoneIndex != INDEX_NONE)
+	{
+		const FMatrix& RefToLocal = DynamicData->ReferenceToLocal(DecalState.HitBoneIndex);
+		OutDecalLocation = RefToLocal.TransformFVector(DecalState.HitLocation);
+		OutDecalMatrix = FMatrix(
+			RefToLocal.TransformNormal(DecalState.HitTangent) / DecalState.Width,
+			RefToLocal.TransformNormal(DecalState.HitBinormal) / DecalState.Height,
+			RefToLocal.TransformNormal(DecalState.HitNormal),
+			FVector(0.f, 0.f, 0.f)).Transpose();
+	}
+	else
+	{
+		OutDecalMatrix = DecalState.WorldTexCoordMtx;
+		OutDecalLocation = DecalState.HitLocation;
+	}
+}
+#else
 void FSkeletalMeshObjectCPUSkin::TransformDecalState(const FDecalState& DecalState,
 													 FMatrix& OutDecalMatrix,
 													 FVector& OutDecalLocation,
@@ -1235,10 +1424,12 @@ void FSkeletalMeshObjectCPUSkin::TransformDecalState(const FDecalState& DecalSta
 		OutDecalRefToLocal = FBoneAtom::Identity; // default
 	}
 }
+#endif
 
 /**
  * Get the origin and direction vectors for TRISORT_CustomLeftRight sections
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 const FTwoVectors& FSkeletalMeshObjectCPUSkin::GetCustomLeftRightVectors(INT SectionIndex) const
 {
 	if( DynamicData && DynamicData->CustomLeftRightVectors.IsValidIndex(SectionIndex) )
@@ -1251,6 +1442,7 @@ const FTwoVectors& FSkeletalMeshObjectCPUSkin::GetCustomLeftRightVectors(INT Sec
 		return Bad;
 	}
 }
+#endif
 
 /*-----------------------------------------------------------------------------
 FDynamicSkelMeshObjectDataCPUSkin
@@ -1267,8 +1459,12 @@ FDynamicSkelMeshObjectDataCPUSkin
 FDynamicSkelMeshObjectDataCPUSkin::FDynamicSkelMeshObjectDataCPUSkin(
 	USkeletalMeshComponent* InSkelMeshComponent,
 	INT InLODIndex,
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const TArray<FActiveMorph>& InActiveMorphs
+#else
 	const TArray<FActiveMorph>& InActiveMorphs,
 	const TArray<WORD>* DecalRequiredBoneIndices
+#endif
 	)
 :	LODIndex(InLODIndex)
 ,	ActiveMorphs(InActiveMorphs)
@@ -1277,12 +1473,17 @@ FDynamicSkelMeshObjectDataCPUSkin::FDynamicSkelMeshObjectDataCPUSkin(
 ,	bRemoveNonSimulatedTriangles(TRUE)
 #endif
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UpdateRefToLocalMatrices(ReferenceToLocal, InSkelMeshComponent, LODIndex);
+#else
 	UpdateRefToLocalMatrices( ReferenceToLocal, InSkelMeshComponent, LODIndex, DecalRequiredBoneIndices );
 
 	UpdateCustomLeftRightVectors( CustomLeftRightVectors, InSkelMeshComponent, LODIndex );
 
 #if !FINAL_RELEASE
 	MeshSpaceBases = InSkelMeshComponent->SpaceBases;
+#endif
+
 #endif
 
 #if !NX_DISABLE_CLOTH
@@ -1329,7 +1530,7 @@ FDynamicSkelMeshObjectDataCPUSkin::FDynamicSkelMeshObjectDataCPUSkin(
 #endif
 
 
-#if !NX_DISABLE_SOFTBODY
+#if !NX_DISABLE_SOFTBODY && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		
 	if(InSkelMeshComponent->SoftBodyTetraPosData.Num() > 0 && LODIndex == 0)
 	{
@@ -1399,16 +1600,83 @@ const VectorRegister		VECTOR_0001				= { 0.f, 0.f, 0.f, 1.f };
 
 
 
-#if DEBUG_CPU_SKINNING
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace
+{
+struct FRetailCPUSkinVertex
+{
+	const FGPUSkinVertexBase* Source;
+	FVector Position;
+	FPackedNormal TangentX;
+	FPackedNormal TangentZ;
+};
+
+FORCEINLINE FRetailCPUSkinVertex ReadRetailCPUSkinVertex(const FSkeletalMeshVertexBuffer& Vertices,
+	INT VertexIndex, INT BaseVertexIndex, INT LODIndex, const TArray<FActiveMorph>& ActiveMorphs,
+	TArray<INT>& MorphVertexIndices, UBOOL bApplyMorphs)
+{
+	const FGPUSkinVertexBase* Source = Vertices.GetVertexPtr(VertexIndex);
+	PREFETCH_NEXT_CACHE_LINE(Source);
+	FRetailCPUSkinVertex Result = { Source, Vertices.GetVertexPosition(Source), Source->TangentX, Source->TangentZ };
+	if (!bApplyMorphs)
+	{
+		return Result;
+	}
+
+	for (INT MorphIndex = 0; MorphIndex < MorphVertexIndices.Num(); ++MorphIndex)
+	{
+		INT& Next = MorphVertexIndices(MorphIndex);
+		if (Next == INDEX_NONE)
+		{
+			continue;
+		}
+		const FActiveMorph& Active = ActiveMorphs(MorphIndex);
+		const FMorphTargetLODModel& Model = Active.Target->MorphLODModels(LODIndex);
+		if (Model.Vertices.IsValidIndex(Next) && Model.Vertices(Next).SourceIdx == BaseVertexIndex)
+		{
+			const FMorphTargetVertex& Delta = Model.Vertices(Next++);
+			Result.Position += Delta.PositionDelta * Active.Weight;
+			const FVector Normal = FVector(Result.TangentZ) + FVector(Delta.TangentZDelta) * Min(Active.Weight, 1.0f);
+			Result.TangentZ = Normal.UnsafeNormal();
+		}
+	}
+
+	// Rebuild the actual pre-skin basis and hand its sign to LocalVertexFactory.
+	const FVector Normal(Result.TangentZ);
+	FVector Tangent(Result.TangentX);
+	const FLOAT AlongNormal = (Tangent.X * Normal.X + Tangent.Z * Normal.Z) + Tangent.Y * Normal.Y;
+	Tangent -= Normal * AlongNormal;
+	Tangent.Normalize();
+	Result.TangentX = Tangent;
+	Result.TangentZ.Vector.W = GetBasisDeterminantSign(Tangent, Normal ^ Tangent, Normal) < 0.0f ? 0 : 255;
+	return Result;
+}
+}
+
+static FORCEINLINE void SkinVertices(FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs)
+#elif DEBUG_CPU_SKINNING
 template<typename VertexType>
-void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap )
+void SkinVertices( FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap
+#endif
+	)
 #else
 template<typename VertexType>
-FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap )
+FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, const FSkinningBone* ReferenceToLocal, INT LODIndex, FStaticLODModel& LOD, TArray<FActiveMorph>& ActiveMorphs
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	, UBOOL bUseBoneInfluences, const TArray<FVertexInfluence>& VertexInfluences, UBOOL bFullSwap
+#endif
+	)
 #endif
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const DWORD StatusRegister = _mm_getcsr();
+	_mm_setcsr(StatusRegister | _MM_ROUND_TOWARD_ZERO);
+#else
 	DWORD StatusRegister = VectorGetControlRegister();
 	VectorSetControlRegister( StatusRegister | VECTOR_ROUND_TOWARD_ZERO );
+#endif
 
 	TArray<INT> MorphVertIndices;
 	UINT NumValidMorphs = GetMorphVertexIndices(ActiveMorphs,LODIndex,MorphVertIndices);
@@ -1420,11 +1688,22 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 	}
 
 	INT CurBaseVertIdx = 0;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// VertexCopy for morph. Need to allocate right struct
 	// To avoid re-allocation, create 2 statics, and assign right struct
 	VertexType  VertexCopy;
+#endif
 
 	const INT RigidInfluenceIndex = SkinningTools::GetRigidInfluenceIndex();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const INT VertexBufferBaseIndex = 0;
+	FFinalSkinVertex* const VertexData = DestVertex;
+	for (INT ChunkIndex = 0; ChunkIndex < LOD.Chunks.Num(); ++ChunkIndex)
+	{
+		FSkelMeshChunk& Chunk = LOD.Chunks(ChunkIndex);
+		DestVertex = VertexData + Chunk.BaseVertexIndex;
+		CurBaseVertIdx = Chunk.BaseVertexIndex;
+#else
 	INT VertexBufferBaseIndex=0;
 
 	for(INT SectionIndex= 0;SectionIndex< LOD.Sections.Num();SectionIndex++)
@@ -1451,6 +1730,8 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			}
 		}
 
+#endif
+
 		// Prefetch all bone indices
 		WORD* BoneMap = Chunk.BoneMap.GetTypedData();
 		PREFETCH( BoneMap );
@@ -1461,7 +1742,9 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 		INC_DWORD_STAT_BY(STAT_CPUSkinVertices,Chunk.GetNumRigidVertices());
 		INC_DWORD_STAT_BY(STAT_CPUSkinVertices,Chunk.GetNumSoftVertices());
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		VertexType* SrcRigidVertex = NULL;
+#endif
 		if (Chunk.GetNumRigidVertices() > 0)
 		{
 			// Prefetch first vertex
@@ -1471,6 +1754,10 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 		for(INT VertexIndex = VertexBufferBaseIndex;VertexIndex < Chunk.GetNumRigidVertices();VertexIndex++,DestVertex++)
 		{
 			INT VertexBufferIndex = Chunk.GetRigidVertexBufferIndex() + VertexIndex;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			const FRetailCPUSkinVertex MorphedVertex = ReadRetailCPUSkinVertex(LOD.VertexBufferGPUSkin,
+				VertexBufferIndex, CurBaseVertIdx, LODIndex, ActiveMorphs, MorphVertIndices, NumValidMorphs != 0);
+#else
 			SrcRigidVertex = (VertexType*)LOD.VertexBufferGPUSkin.GetVertexPtr(VertexBufferIndex);
 			PREFETCH_NEXT_CACHE_LINE( SrcRigidVertex );	// Prefetch next vertices
 			VertexType* MorphedVertex = SrcRigidVertex;
@@ -1479,15 +1766,25 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 				MorphedVertex = &VertexCopy;
 				UpdateMorphedVertex<VertexType>( &LOD.VertexBufferGPUSkin, ActiveMorphs, *MorphedVertex, *SrcRigidVertex, CurBaseVertIdx, LODIndex, MorphVertIndices );
 			}
+#endif
 
 			VectorRegister SrcNormals[3];
 			VectorRegister DstNormals[3];
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			SrcNormals[0] = VectorLoadFloat3_W1(&MorphedVertex.Position);
+			SrcNormals[1] = Unpack3(&MorphedVertex.TangentX.Vector.Packed);
+			SrcNormals[2] = Unpack4(&MorphedVertex.TangentZ.Vector.Packed);
+#else
 			const FVector VertexPosition = LOD.VertexBufferGPUSkin.GetVertexPosition(MorphedVertex);
 			SrcNormals[0] = VectorLoadFloat3_W1( &VertexPosition );
 			SrcNormals[1] = Unpack3( &MorphedVertex->TangentX.Vector.Packed );
 			SrcNormals[2] = Unpack4( &MorphedVertex->TangentZ.Vector.Packed );
+#endif
 			VectorResetFloatRegisters(); // Need to call this to be able to use regular floating point registers again after Unpack().
 			
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			const BYTE BoneIndex = MorphedVertex.Source->InfluenceBones[RigidInfluenceIndex];
+#else
 			BYTE BoneIndex;
 			if (bUseBoneInfluences)
 			{
@@ -1497,8 +1794,9 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			{
 				BoneIndex =	MorphedVertex->InfluenceBones[RigidInfluenceIndex];
 			}
+#endif
 
-			const FMatrix BoneMatrix = ReferenceToLocal[BoneMap[BoneIndex]].ToMatrix();
+			const FMatrix BoneMatrix = GetSkinningMatrix(ReferenceToLocal[BoneMap[BoneIndex]]);
 			VectorRegister M00	= VectorLoadAligned( &BoneMatrix.M[0][0] );
 			VectorRegister M10	= VectorLoadAligned( &BoneMatrix.M[1][0] );
 			VectorRegister M20	= VectorLoadAligned( &BoneMatrix.M[2][0] );
@@ -1529,14 +1827,14 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			VectorResetFloatRegisters(); // Need to call this to be able to use regular floating point registers again after Pack().
 		
 			// Copy UVs.
-			FVector2D UVs = LOD.VertexBufferGPUSkin.GetVertexUV(VertexBufferIndex,0);
-			DestVertex->U = UVs.X;
-			DestVertex->V = UVs.Y;
+			CopySkinUVs(*DestVertex, LOD.VertexBufferGPUSkin, VertexBufferIndex);
 
 			CurBaseVertIdx++;
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		VertexType* SrcSoftVertex = NULL;
+#endif
 		if (Chunk.GetNumSoftVertices() > 0)
 		{
 			// Prefetch first vertex
@@ -1545,6 +1843,10 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 		for(INT VertexIndex = VertexBufferBaseIndex;VertexIndex < Chunk.GetNumSoftVertices();VertexIndex++,DestVertex++)
 		{
 			const INT VertexBufferIndex = Chunk.GetSoftVertexBufferIndex() + VertexIndex;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			const FRetailCPUSkinVertex MorphedVertex = ReadRetailCPUSkinVertex(LOD.VertexBufferGPUSkin,
+				VertexBufferIndex, CurBaseVertIdx, LODIndex, ActiveMorphs, MorphVertIndices, NumValidMorphs != 0);
+#else
 			SrcSoftVertex = (VertexType*)LOD.VertexBufferGPUSkin.GetVertexPtr(VertexBufferIndex);
 			PREFETCH_NEXT_CACHE_LINE( SrcSoftVertex );	// Prefetch next vertices
 			VertexType* MorphedVertex = SrcSoftVertex;
@@ -1553,7 +1855,12 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 				MorphedVertex = &VertexCopy;
 				UpdateMorphedVertex<VertexType>( &LOD.VertexBufferGPUSkin, ActiveMorphs, *MorphedVertex, *SrcSoftVertex, CurBaseVertIdx, LODIndex, MorphVertIndices );
 			}
+#endif
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			const BYTE* RESTRICT BoneIndices = MorphedVertex.Source->InfluenceBones;
+			const BYTE* RESTRICT BoneWeights = MorphedVertex.Source->InfluenceWeights;
+#else
 			const BYTE* RESTRICT BoneIndices;
 			const BYTE* RESTRICT BoneWeights;
 			if (bUseBoneInfluences)
@@ -1567,12 +1874,19 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 				BoneWeights = MorphedVertex->InfluenceWeights;
 			}
 
+#endif
 			static VectorRegister	SrcNormals[3];
 			VectorRegister			DstNormals[3];
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			SrcNormals[0] = VectorLoadFloat3_W1(&MorphedVertex.Position);
+			SrcNormals[1] = Unpack3(&MorphedVertex.TangentX.Vector.Packed);
+			SrcNormals[2] = Unpack4(&MorphedVertex.TangentZ.Vector.Packed);
+#else
 			const FVector VertexPosition = LOD.VertexBufferGPUSkin.GetVertexPosition(MorphedVertex);
 			SrcNormals[0] = VectorLoadFloat3_W1( &VertexPosition );
 			SrcNormals[1] = Unpack3( &MorphedVertex->TangentX.Vector.Packed );
 			SrcNormals[2] = Unpack4( &MorphedVertex->TangentZ.Vector.Packed );
+#endif
 			VectorRegister Weights = VectorMultiply( VectorLoadByte4(BoneWeights), VECTOR_INV_255 );
 			VectorResetFloatRegisters(); // Need to call this to be able to use regular floating point registers again after Unpack and VectorLoadByte4.
 
@@ -1683,7 +1997,7 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			DstNormals[1] = VectorMultiplyAdd(VECTOR_2222, VectorCross(BlendDQ0YZW, VectorMultiplyAdd(BlendDQ0XXXX, SrcNormals[1], VectorCross(BlendDQ0YZW, SrcNormals[1]))), SrcNormals[1]);
 			DstNormals[2] = VectorMultiplyAdd(VECTOR_2222, VectorCross(BlendDQ0YZW, VectorMultiplyAdd(BlendDQ0XXXX, SrcNormals[2], VectorCross(BlendDQ0YZW, SrcNormals[2]))), SrcNormals[2]);
 #else
-			const FMatrix BoneMatrix0 = ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_0]]].ToMatrix();
+			const FMatrix BoneMatrix0 = GetSkinningMatrix(ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_0]]]);
 			VectorRegister Weight0 = VectorReplicate( Weights, INFLUENCE_0 );
 			VectorRegister M00	= VectorMultiply( VectorLoadAligned( &BoneMatrix0.M[0][0] ), Weight0 );
 			VectorRegister M10	= VectorMultiply( VectorLoadAligned( &BoneMatrix0.M[1][0] ), Weight0 );
@@ -1692,7 +2006,7 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 
 			if ( Chunk.MaxBoneInfluences > 1 )
 			{
-				const FMatrix BoneMatrix1 = ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_1]]].ToMatrix();
+				const FMatrix BoneMatrix1 = GetSkinningMatrix(ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_1]]]);
 				VectorRegister Weight1 = VectorReplicate( Weights, INFLUENCE_1 );
 				M00	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix1.M[0][0] ), Weight1, M00 );
 				M10	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix1.M[1][0] ), Weight1, M10 );
@@ -1701,7 +2015,7 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 
 				if ( Chunk.MaxBoneInfluences > 2 )
 				{
-					const FMatrix BoneMatrix2 = ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_2]]].ToMatrix();
+					const FMatrix BoneMatrix2 = GetSkinningMatrix(ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_2]]]);
 					VectorRegister Weight2 = VectorReplicate( Weights, INFLUENCE_2 );
 					M00	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix2.M[0][0] ), Weight2, M00 );
 					M10	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix2.M[1][0] ), Weight2, M10 );
@@ -1710,7 +2024,7 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 
 					if ( Chunk.MaxBoneInfluences > 3 )
 					{
-						const FMatrix BoneMatrix3 = ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_3]]].ToMatrix();
+						const FMatrix BoneMatrix3 = GetSkinningMatrix(ReferenceToLocal[BoneMap[BoneIndices[INFLUENCE_3]]]);
 						VectorRegister Weight3 = VectorReplicate( Weights, INFLUENCE_3 );
 						M00	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix3.M[0][0] ), Weight3, M00 );
 						M10	= VectorMultiplyAdd( VectorLoadAligned( &BoneMatrix3.M[1][0] ), Weight3, M10 );
@@ -1729,13 +2043,21 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			N_xxxx = VectorReplicate( SrcNormals[1], 0 );
 			N_yyyy = VectorReplicate( SrcNormals[1], 1 );
 			N_zzzz = VectorReplicate( SrcNormals[1], 2 );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			DstNormals[1] = VectorMultiplyAdd(N_xxxx, M00, VectorMultiplyAdd(N_yyyy, M10, VectorMultiply(N_zzzz, M20)));
+#else
 			DstNormals[1] = VectorNormalize(VectorMultiplyAdd( N_xxxx, M00, VectorMultiplyAdd( N_yyyy, M10, VectorMultiply( N_zzzz, M20 ) ) ));
+#endif
 
 			N_xxxx = VectorReplicate( SrcNormals[2], 0 );
 			N_yyyy = VectorReplicate( SrcNormals[2], 1 );
 			N_zzzz = VectorReplicate( SrcNormals[2], 2 );
 			DstNormals[2] = VectorZero();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			DstNormals[2] = VectorMultiplyAdd(N_xxxx, M00, VectorMultiplyAdd(N_yyyy, M10, VectorMultiply(N_zzzz, M20)));
+#else
 			DstNormals[2] = VectorNormalize(VectorMultiplyAdd( N_xxxx, M00, VectorMultiplyAdd( N_yyyy, M10, VectorMultiply( N_zzzz, M20 ) ) ));
+#endif
 
 
 			// carry over the W component (sign of basis determinant) 
@@ -1749,20 +2071,23 @@ FORCEINLINE void SkinVertices( FFinalSkinVertex* DestVertex, FBoneAtom* Referenc
 			VectorResetFloatRegisters(); // Need to call this to be able to use regular floating point registers again after Pack().
 				
 			// Copy UVs.
-			FVector2D UVs = LOD.VertexBufferGPUSkin.GetVertexUV(Chunk.GetSoftVertexBufferIndex()+VertexIndex,0);
-			DestVertex->U = UVs.X;
-			DestVertex->V = UVs.Y;
+			CopySkinUVs(*DestVertex, LOD.VertexBufferGPUSkin, Chunk.GetSoftVertexBufferIndex() + VertexIndex);
 
 			CurBaseVertIdx++;
 		}
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	_mm_setcsr(StatusRegister);
+#else
 	VectorSetControlRegister( StatusRegister );
+#endif
 }
 
 /**
  * Convert FPackedNormal to 0-1 FVector4
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 FVector4 GetTangetToColor(FPackedNormal Tangent)
 {
 	VectorRegister VectorToUnpack = Tangent.GetVectorRegister();
@@ -2015,3 +2340,5 @@ void CalculateBoneWeights(FFinalSkinVertex* DestVertex, FStaticLODModel& LOD, co
 #pragma warning(pop)
 
 
+
+#endif

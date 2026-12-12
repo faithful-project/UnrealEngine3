@@ -11,7 +11,7 @@
 #include "UnSkeletalRenderGPUSkin.h"
 #include "UnDecalRenderData.h"
 #include "NvApexManager.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "AnimationEncodingFormat.h"
 
@@ -19,7 +19,89 @@
 #include "NvApexScene.h"
 #endif
 
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+#include "UnRetailFaceFX.h"
+#include "../FaceFX/RetailFaceFXPlayer.h"
+#include <utility>
+
+namespace
+{
+constexpr FLOAT FaceFXSubtitlePriority = 10000.f;
+
+using UE3::FaceFX::FAnim;
+using UE3::FaceFX::FAnimSet;
+using UE3::FaceFX::FActor;
+using UE3::FaceFX::FPlayer;
+
+struct FComponentFaceFX
+{
+	const USkeletalMesh* Mesh = NULL;
+	const FActor* Actor = NULL;
+	FPlayer Player;
+	DOUBLE StartTime = 0.0;
+	FLOAT SampleTime = 0.f;
+	UBOOL bStartedAudio = FALSE;
+	UBOOL bStartedClock = FALSE;
+	TArray<INT> BoneIndices;
+	std::uint64_t BoneLinkRevision = 0;
+};
+
+DOUBLE FaceFXTime(const AActor* Owner)
+{
+	return Owner && Owner->WorldInfo ? Owner->WorldInfo->AudioTimeSeconds : appSeconds();
+}
+
+USoundCue* ResolveFaceFXSound(const FAnim& Anim, const UFaceFXAsset& Asset, const UFaceFXAnimSet* Set)
+{
+	const TArray<USoundCue*>& Cues = Set ? Set->ReferencedSoundCues : Asset.ReferencedSoundCues;
+	if (Cues.IsValidIndex(Anim.CueIndex))
+	{
+		return Cues(Anim.CueIndex);
+	}
+	return NULL;
+}
+
+void DestroyFaceFXInstance(USkeletalMeshComponent& Component)
+{
+	Component.StopFaceFXAnim();
+	delete static_cast<FComponentFaceFX*>(Component.FaceFXActorInstance);
+	Component.FaceFXActorInstance = NULL;
+}
+
+FComponentFaceFX* PrepareFaceFXInstance(USkeletalMeshComponent& Component)
+{
+	USkeletalMesh* Mesh = Component.SkeletalMesh;
+	const FActor* Actor = Mesh != NULL && Mesh->FaceFXAsset != NULL
+		? UE3::FaceFX::GetRetailActor(*Mesh->FaceFXAsset) : NULL;
+	FComponentFaceFX* State = static_cast<FComponentFaceFX*>(Component.FaceFXActorInstance);
+	if (State != NULL && (State->Mesh != Mesh || State->Actor != Actor))
+	{
+		DestroyFaceFXInstance(Component);
+		State = NULL;
+	}
+	if (State == NULL && Actor != NULL)
+	{
+		State = new FComponentFaceFX;
+		State->Mesh = Mesh;
+		State->Actor = Actor;
+		Component.FaceFXActorInstance = State;
+	}
+	if (State && (State->BoneLinkRevision != Actor->BoneLinkRevision || State->BoneIndices.Num() != INT(Actor->Bones.size())))
+	{
+		State->BoneIndices.Empty();
+		for (const UE3::FaceFX::FBone& Bone : Actor->Bones)
+		{
+			const FName Name(ANSI_TO_TCHAR(Bone.Name.c_str()), FNAME_Find, TRUE);
+			State->BoneIndices.AddItem(Name == NAME_None ? INDEX_NONE : Mesh->MatchRefBone(Name));
+		}
+		State->BoneLinkRevision = Actor->BoneLinkRevision;
+	}
+	return State;
+}
+}
+#endif
+
+#if WITH_FACEFX_SDK
 	#include "UnFaceFXSupport.h"
 	#include "UnFaceFXRegMap.h"
 	#include "UnFaceFXMaterialParameterProxy.h"
@@ -57,9 +139,131 @@
 	// Priority with which to display sounds triggered by FaceFX.
 	#define SUBTITLE_PRIORITY_FACEFX	10000
 
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 IMPLEMENT_CLASS(USkeletalMeshComponent);
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+
+namespace
+{
+const Native* FindRetailSkeletalMeshComponentNative(const TCHAR* Name)
+{
+	struct FEntry
+	{
+		const TCHAR* Name;
+		Native Callback;
+	};
+	static const FEntry Entries[] = {
+#define RETAIL_SKELETAL_COMPONENT_NATIVE(Function) 	{TEXT("intUSkeletalMeshComponent" #Function), static_cast<Native>(&USkeletalMeshComponent::Function)}
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetFaceFXRegisterEx),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetFaceFXRegister),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetFaceFXRegister),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execDeclareFaceFXRegister),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execIsPlayingFaceFXAnim),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execStopFaceFXAnim),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execPlayFaceFXAnim),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBonesWithinRadius),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execUpdateAnimations),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execForceSkelUpdate),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execUpdateRBBonesFromSpaceBases),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetHasPhysicsAssetInstance),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindBodyInstanceNamed),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindConstraintBoneName),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindConstraintIndex),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execInitSkelControls),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execUpdateParentBoneMap),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetParentAnimComponent),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetAnimTreeTemplate),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindClosestBone),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execTransformFromBoneSpace),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execTransformToBoneSpace),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBoneAxis),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBoneNames),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetParentBone),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBoneMatrix),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execMatchRefBone),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBoneLocation),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetBoneQuaternion),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindMorphNode),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindSkelControl),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAllAnimNodes),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindAnimNode),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindMorphTarget),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execRestoreSavedAnimSets),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSaveAnimSets),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindAnimSequence),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothValidBounds),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execEnableClothValidBounds),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAttachClothToCollidingShapes),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothVelocity),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothPosition),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothSleep),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothThickness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothTearFactor),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothStretchingStiffness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothSolverIterations),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothSleepLinearVelocity),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothPressure),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothFriction),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothFlags),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothDampingCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothCollisionResponseCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothBendingStiffness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothAttachmentTearFactor),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothAttachmentResponseCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothThickness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothTearFactor),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothStretchingStiffness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothSolverIterations),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothSleepLinearVelocity),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothPressure),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothFriction),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothFlags),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothDampingCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothCollisionResponseCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothBendingStiffness),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothAttachmentTearFactor),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetClothAttachmentResponseCoefficient),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAddImpulseAtClothPos),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execResetClothVertsToRefPose),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetAttachClothVertsToBaseBody),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothExternalForce),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execUpdateClothParams),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetClothFrozen),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetEnableClothSimulation),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetForceRefPose),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetPhysicsAsset),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execSetSkeletalMesh),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAttachedComponents),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execIsComponentAttached),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execFindComponentAttachedToBone),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetSocketByName),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execGetSocketWorldLocationAndRotation),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAttachComponentToSocket),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execDetachComponent),
+		RETAIL_SKELETAL_COMPONENT_NATIVE(execAttachComponent),
+#undef RETAIL_SKELETAL_COMPONENT_NATIVE
+	};
+	for (const FEntry& Entry : Entries)
+	{
+		if (appStrcmp(Name, Entry.Name) == 0)
+		{
+			return &Entry.Callback;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailSkeletalMeshComponentRegistrant(INT& Lookup)
+{
+	USkeletalMeshComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindRetailSkeletalMeshComponentNative);
+}
+#endif
+
 
 /** Whether to show drop rates for skeletal mesh components using colored glow. */
 UBOOL GVisualizeSkeletalMeshTickOptimization = FALSE;
@@ -137,6 +341,58 @@ void PrintOutSkelMeshLODs()
 	USkeletalMeshComponent.
 -----------------------------------------------------------------------------*/
 
+// UObject interface
+// Override to have counting working better
+void USkeletalMeshComponent::Serialize(FArchive& Ar)
+{
+	Super::Serialize(Ar);
+		 	
+	if(Ar.IsCountingMemory())
+ 	{
+		// add all native variables - mostly bigger chunks 
+ 		SpaceBases.CountBytes(Ar);
+ 		LocalAtoms.CountBytes(Ar);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		CachedLocalAtoms.CountBytes(Ar);
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		CachedSpaceBases.CountBytes(Ar);
+#endif
+ 		RequiredBones.CountBytes(Ar);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+ 		ComposeOrderedRequiredBones.CountBytes(Ar);
+#endif
+ 		ParentBoneMap.CountBytes(Ar);
+ 		TemporarySavedAnimSets.CountBytes(Ar);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+ 		MorphTargetIndexMap.CountBytes(Ar);
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+ 		InstanceVertexWeightBones.CountBytes(Ar);
+#endif
+ 		ClothMeshWeldedPosData.CountBytes(Ar);
+ 		ClothMeshWeldedNormalData.CountBytes(Ar);
+ 		ClothMeshWeldedIndexData.CountBytes(Ar);
+ 	}
+}
+
+/**
+* Returns the size of the object/ resource for display to artists/ LDs in the Editor.
+*
+* @return size of resource as to be displayed to artists/ LDs in the Editor.
+*/
+INT USkeletalMeshComponent::GetResourceSize()
+{
+	INT ResourceSize = 0;
+ 	// Get Mesh Object's memory
+ 	if(MeshObject)
+ 	{
+ 		ResourceSize += MeshObject->GetResourceSize();
+ 	}
+
+	return ResourceSize;
+}
+
 void USkeletalMeshComponent::PostLoad()
 {
 	// Skeletal mesh components do not support using precomputed shadows. Disable them
@@ -147,47 +403,60 @@ void USkeletalMeshComponent::PostLoad()
 	Super::PostLoad();
 }
 
-void USkeletalMeshComponent::DeleteAnimTree()
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::Attach()
 {
-	// make sure any playing camera anims are cleaned up
-	UINT const NumAnimNodes = AnimTickArray.Num();
-	for(UINT i=0; i<NumAnimNodes; i++)
+	if (SkeletalMesh)
 	{
-		UAnimNodeSequence* const SeqNode = Cast<UAnimNodeSequence>(AnimTickArray(i));
-		if (SeqNode && SeqNode->ActiveCameraAnimInstance)
+		if (SkeletalMesh->IsCPUSkinned() || (MorphSets.Num() && GRHIShaderPlatform == SP_PCD3D_SM2))
 		{
-			SeqNode->StopCameraAnim();
+			MeshObject = new FSkeletalMeshObjectCPUSkin(this);
+		}
+		else
+		{
+			MeshObject = new FSkeletalMeshObjectGPUSkin(this);
 		}
 	}
-	
-	// make sure skel component to be released from pool
-	UAnimNodeSlot::ReleaseSequenceNodes(this);
 
-	UAnimTree* RESTRICT Tree			= Cast<UAnimTree>(Animations);
-	if (Tree)
-	{	
-		// Return it to the object pool if needed
-		Tree->ReturnToPool();
+	Super::Attach();
+	if (GWorld->HasBegunPlay() && !Animations && AnimTreeTemplate)
+	{
+		SetAnimTreeTemplate(AnimTreeTemplate);
+	}
+	else
+	{
+		InitAnimTree(FALSE);
 	}
 
-	// Just release the reference to the existing AnimTree. GC will take care of actually freeing the AnimNodes, 
-	// as this should have been the only reference to them!
-	Animations = NULL;
+#if UE3_RETAIL_OPEN_FACEFX
+	PrepareFaceFXInstance(*this);
+#elif WITH_FACEFX_SDK
+	if (SkeletalMesh && SkeletalMesh->FaceFXAsset)
+	{
+		OC3Ent::Face::FxActor* const Actor = SkeletalMesh->FaceFXAsset->GetFxActor();
+		if (!FaceFXActorInstance)
+		{
+			FaceFXActorInstance = new FxActorInstance();
+		}
+		if (FaceFXActorInstance->GetActor() != Actor)
+		{
+			FaceFXActorInstance->SetActor(Actor);
+		}
+	}
+	else if (FaceFXActorInstance)
+	{
+		delete FaceFXActorInstance;
+		FaceFXActorInstance = NULL;
+	}
+#endif
 
-	// Clear flag
-	bAnimTreeInitialised = FALSE;
-
-	// Also clear refs to nodes in tree.
-	AnimTickArray.Empty();
-	AnimAlwaysTickArray.Empty();
-	SkelControlTickArray.Empty();
-
-	// clear morph target index map
-	MorphTargetIndexMap.Empty();
-	ActiveMorphs.Empty();
-	ActiveCurveMorphs.Empty();
+	bRequiredBonesUpToDate = FALSE;
+	UpdateParentBoneMap();
+	UpdateLODStatus();
+	UpdateSkelPose();
+	ConditionalUpdateTransform();
 }
-
+#else
 void USkeletalMeshComponent::Attach()
 {
 	if( SkeletalMesh )
@@ -274,7 +543,13 @@ void USkeletalMeshComponent::Attach()
 		InitAnimTree(bForceInit);
 	}
 
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	if (FaceFXActorInstance != NULL &&
+		(bDisableFaceFX || static_cast<FComponentFaceFX*>(FaceFXActorInstance)->Mesh != SkeletalMesh))
+	{
+		DestroyFaceFXInstance(*this);
+	}
+#elif WITH_FACEFX_SDK
 	// Are we using FaceFX features?
 	if( !bDisableFaceFX && SkeletalMesh != NULL && SkeletalMesh->FaceFXAsset != NULL && SkeletalMesh->FaceFXAsset->FaceFXActor != NULL )
 	{
@@ -303,7 +578,7 @@ void USkeletalMeshComponent::Attach()
 			FaceFXActorInstance = NULL;
 		}
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 	bRequiredBonesUpToDate = FALSE;
 	bUpdatedFixedClothVerts = FALSE;
@@ -325,6 +600,7 @@ void USkeletalMeshComponent::Attach()
 	ConditionalUpdateTransform();
 	bForceMeshObjectUpdate = FALSE;
 }
+#endif
 
 #if USE_GAMEPLAY_PROFILER
 /** 
@@ -396,6 +672,30 @@ void USkeletalMeshComponent::BeginPlay()
 }
 
 /** Calculate the up-to-date transform of the supplied SkeletalMeshComponent, which should be attached to this component. */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+FMatrix USkeletalMeshComponent::CalcAttachedSkelCompMatrix(const USkeletalMeshComponent* AttachedComp)
+{
+	const FMatrix ParentToWorld = AttachedToSkelComponent ? AttachedToSkelComponent->CalcAttachedSkelCompMatrix(this) : LocalToWorld;
+	for (INT Index = 0; Index < Attachments.Num(); ++Index)
+	{
+		const FAttachment& Attachment = Attachments(Index);
+		if (Attachment.Component != AttachedComp)
+		{
+			continue;
+		}
+
+		const INT BoneIndex = MatchRefBone(Attachment.BoneName);
+		if (BoneIndex != INDEX_NONE)
+		{
+			const FVector Scale = Attachment.RelativeScale == FVector::ZeroVector ? FVector(1.f) : Attachment.RelativeScale;
+			return FScaleRotationTranslationMatrix(Scale,Attachment.RelativeRotation,Attachment.RelativeLocation) *
+				SpaceBases(BoneIndex) * ParentToWorld;
+		}
+		break;
+	}
+	return AttachedComp->LocalToWorld;
+}
+#else
 FMatrix USkeletalMeshComponent::CalcAttachedSkelCompMatrix(const USkeletalMeshComponent* AttachedComp)
 {
 	// First, find what our up-to-date transform should be
@@ -445,6 +745,7 @@ FMatrix USkeletalMeshComponent::CalcAttachedSkelCompMatrix(const USkeletalMeshCo
 		return AttachedComp->LocalToWorld;
 	}
 }
+#endif
 
 #if CHART_DISTANCE_FACTORS
 static void AddDistanceFactorToChart(FLOAT DistanceFactor)
@@ -476,6 +777,101 @@ static void AddDistanceFactorToChart(FLOAT DistanceFactor)
 }
 #endif // CHART_DISTANCE_FACTORS
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::UpdateTransform()
+{
+	const UBOOL bRecentlyRendered = LastRenderTime > GWorld->GetTimeSeconds() - 1.f;
+	if (ParentAnimComponent && bTransformFromAnimParent)
+	{
+		Super::SetParentToWorld(ParentAnimComponent->LocalToWorld);
+	}
+
+	if (PhysicsAssetInstance && !bHasHadPhysicsBlendedIn && GWorld->InTick && GWorld->bPostTickComponentUpdate)
+	{
+		if (bRecentlyRendered || bUpdateSkelWhenNotRendered)
+		{
+			BlendInPhysics();
+		}
+		bHasHadPhysicsBlendedIn = TRUE;
+	}
+
+	Super::UpdateTransform();
+
+	const UBOOL bFinalUpdate = !((PhysicsAssetInstance ||
+		(ParentAnimComponent && ParentAnimComponent->PhysicsAssetInstance)) &&
+		GWorld->InTick && !GWorld->bPostTickComponentUpdate);
+	if (!bFinalUpdate)
+	{
+		BeginDeferredUpdateTransform();
+	}
+
+	if (bFinalUpdate || bForceUpdateAttachmentsInTick)
+	{
+		for (INT Index = 0; Index < Attachments.Num(); ++Index)
+		{
+			if (UActorComponent* Component = Attachments(Index).Component)
+			{
+				Component->BeginDeferredUpdateTransform();
+			}
+		}
+		if (GIsEditor)
+		{
+			UpdateChildComponents();
+		}
+
+		if (Owner && GWorld->HasBegunPlay())
+		{
+			for (INT Index = 0; Index < Owner->Attached.Num(); ++Index)
+			{
+				AActor* const Actor = Owner->Attached(Index);
+				if (!Actor || Actor->BaseSkelComponent != this)
+				{
+					continue;
+				}
+				const ULevel* const Level = Actor->GetLevel();
+				if (!Level || Level->bHasVisibilityRequestPending)
+				{
+					continue;
+				}
+				const INT BoneIndex = MatchRefBone(Actor->BaseBoneName);
+				if (BoneIndex == INDEX_NONE)
+				{
+					continue;
+				}
+				FMatrix Bone = GetBoneMatrix(BoneIndex);
+				Bone.RemoveScaling();
+				const FMatrix Target = FRotationTranslationMatrix(Actor->RelativeRotation,Actor->RelativeLocation) * Bone;
+				const FRotator Rotation = Target.Rotator();
+				FCheckResult Hit(1.f);
+				GWorld->MoveActor(Actor,Target.GetOrigin() - Actor->Location,Rotation,MOVE_IgnoreBases,Hit);
+
+				if (APawn* Pawn = Cast<APawn>(Actor))
+				{
+					if (APlayerController* Controller = Cast<APlayerController>(Pawn->Controller))
+					{
+						if (Controller->bCinematicMode)
+						{
+							Controller->Rotation = Rotation;
+						}
+					}
+				}
+				if (!Owner || Owner->bDeleteMe)
+				{
+					break;
+				}
+			}
+		}
+	}
+
+	if (bFinalUpdate && MeshObject &&
+		(bForceMeshObjectUpdates || bRecentlyRendered || GIsEditor || !MeshObject->bHasBeenUpdatedAtLeastOnce))
+	{
+		const INT LOD = ParentAnimComponent ? Clamp(ParentAnimComponent->PredictedLODLevel,0,SkeletalMesh->LODModels.Num()-1) : PredictedLODLevel;
+		MeshObject->Update(LOD,this,ActiveMorphs);
+		MeshObject->bHasBeenUpdatedAtLeastOnce = TRUE;
+	}
+}
+#else
 void USkeletalMeshComponent::UpdateTransform()
 {
 	SCOPE_CYCLE_COUNTER(STAT_SkelCompUpdateTransform);
@@ -673,11 +1069,13 @@ void USkeletalMeshComponent::UpdateTransform()
 		}
 #endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Are morph targets disabled for this LOD?
 		if ( SkeletalMesh->LODInfo( UseLOD ).bHasBeenSimplified)
 		{
 			ActiveMorphs.Empty();
 		}
+#endif
 		if (GEmulateMobileRendering && ActiveMorphs.Num())
 		{
 			ActiveMorphs.Empty();
@@ -755,7 +1153,7 @@ void USkeletalMeshComponent::UpdateTransform()
 	}
 
 }
-
+#endif
 
 void USkeletalMeshComponent::UpdateChildComponents()
 {
@@ -768,13 +1166,47 @@ void USkeletalMeshComponent::UpdateChildComponents()
 		if( Attachment.Component && BoneIndex != INDEX_NONE && BoneIndex < SpaceBases.Num() )
 		{
 			FVector RelativeScale = (Attachment.RelativeScale == FVector(0)) ? FVector(1) : Attachment.RelativeScale;
-			const FMatrix& AttachmentToWorld = FScaleRotationTranslationMatrix( RelativeScale, Attachment.RelativeRotation, Attachment.RelativeLocation ) * SpaceBases(BoneIndex).ToMatrix() * LocalToWorld;
+			const FMatrix& AttachmentToWorld = FScaleRotationTranslationMatrix(RelativeScale,Attachment.RelativeRotation,Attachment.RelativeLocation)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				* SpaceBases(BoneIndex)
+#else
+				* SpaceBases(BoneIndex).ToMatrix()
+#endif
+				* LocalToWorld;
 			SetAttachmentOwnerVisibility(Attachment.Component);
 			Attachment.Component->UpdateComponent(Scene, GetOwner(), AttachmentToWorld);
 		}
 	}
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::Detach(UBOOL bWillReattach)
+{
+	Super::Detach(bWillReattach);
+	for (INT Index = 0; Index < Attachments.Num(); ++Index)
+	{
+		if (UActorComponent* Component = Attachments(Index).Component)
+		{
+			Component->ConditionalDetach(FALSE);
+		}
+	}
+	if (!bWillReattach && FaceFXActorInstance)
+	{
+#if UE3_RETAIL_OPEN_FACEFX
+		DestroyFaceFXInstance(*this);
+#elif WITH_FACEFX_SDK
+		delete FaceFXActorInstance;
+		FaceFXActorInstance = NULL;
+#endif
+	}
+	if (MeshObject)
+	{
+		MeshObject->ReleaseResources();
+		BeginCleanup(MeshObject);
+		MeshObject = NULL;
+	}
+}
+#else
 void USkeletalMeshComponent::Detach( UBOOL bWillReattach )
 {
 #if WITH_APEX
@@ -834,7 +1266,12 @@ void USkeletalMeshComponent::Detach( UBOOL bWillReattach )
 		}
 	}
 
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	if (!bWillReattach)
+	{
+		DestroyFaceFXInstance(*this);
+	}
+#elif WITH_FACEFX_SDK
 	// NOTE: Our FaceFX actor instance persists during reattachments, because we want the actor to retain it's current
 	//   animation state even during lighting, material and interp property changes!
   	if( !bWillReattach )
@@ -846,7 +1283,7 @@ void USkeletalMeshComponent::Detach( UBOOL bWillReattach )
 			FaceFXActorInstance = NULL;
 		}
   	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 #if WITH_APEX
   	if( !bWillReattach && (ApexClothing != NULL) )
@@ -867,7 +1304,9 @@ void USkeletalMeshComponent::Detach( UBOOL bWillReattach )
 		MeshObject = NULL;
 	}
 }
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Check if this actor is used by Matinee or not 
  * @param : ActorToCheck 
  * @return : TRUE if so, FALSE otherwise
@@ -986,13 +1425,16 @@ void USkeletalMeshComponent::PostEditChangeProperty(FPropertyChangedEvent& Prope
 	// Push cloth params to cloth sim
 	UpdateClothParams();
 }
+#endif
 
 /**
  * Called to finish destroying the object.  After UObject::FinishDestroy is called, the object's memory should no longer be accessed.
  */
 void USkeletalMeshComponent::FinishDestroy()
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	DestroyFaceFXInstance(*this);
+#elif WITH_FACEFX_SDK
 	// Destroy our FaceFX instance if we have one.  We can't always rely on Detach() cleaning this up, because of
 	// cases where a 'Reattach' was enqueued but we never had a chance to get around to doing that
 	if( FaceFXActorInstance != NULL )
@@ -1000,8 +1442,9 @@ void USkeletalMeshComponent::FinishDestroy()
 		delete FaceFXActorInstance;
 		FaceFXActorInstance = NULL;
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// make sure cloth is always cleaned up before we destroy the arrays that the cloth sim
 	// has pointers into
 	if (ClothSim)
@@ -1014,255 +1457,13 @@ void USkeletalMeshComponent::FinishDestroy()
 	{
 		TermSoftBodySim(NULL);
 	}
+#endif
 
 	// Call parent implementation
 	Super::FinishDestroy();
 }
 
-void USkeletalMeshComponent::TickAnimNodes(FLOAT DeltaTime)
-{
-	// before start ticking, clear unused for released node from last tick
-	// I can't do after tick since other component is still referencing - i.e. sound notifier
-	UAnimNodeSlot::FlushReleasedSequenceNodes(this);
-
-	// Get AnimTree, and if we are using saved pose, skip ticking altogether
-	UAnimTree* RESTRICT AnimTree = Cast<UAnimTree>(Animations);
-	if( AnimTree && AnimTree->bUseSavedPose && ParentAnimComponent )
-	{
-		return;
-	}
-
-	// SyncGroup pre tick update
-	if( AnimTree )
-	{
-		AnimTree->SyncGroupPreTickUpdate();
-	}
-
-	check( AnimTickArray.Num() == AnimTickWeightsArray.Num() && AnimTickRelevancyArray.Num() == AnimTickArray.Num() );
-	const INT AnimNodeCount = AnimTickArray.Num();
-
-	// Reset weights
-	appMemzero((BYTE*)AnimTickWeightsArray.GetData(), AnimNodeCount * sizeof(FLOAT));
-
-	TickTag++;
-	check(Animations->SkelComponent == this);
-
-	AnimTickWeightsArray(0) = 1.f;
-
-	for(INT i=0; i<AnimNodeCount; ++i)
-	{
-		INT& bRelevant = AnimTickRelevancyArray(i);
-		const FLOAT& NodeWeight = AnimTickWeightsArray(i);
-
-		// Call final blend relevancy notifications
-		if( !bRelevant )
-		{
-			// Node not relevant, skip to next one
-			if( NodeWeight <= ZERO_ANIMWEIGHT_THRESH )
-			{
-				continue;
-			}
-			// node becoming relevant this frame.
-			else
-			{
-				bRelevant = TRUE;
-
-				UAnimNode* Node = AnimTickArray(i);
-				Node->bRelevant = TRUE;
-				Node->bJustBecameRelevant = TRUE;
-				Node->OnBecomeRelevant();
-			}
-		}
-		else
-		{
-			UAnimNode* Node = AnimTickArray(i);
-
-			if( NodeWeight <= ZERO_ANIMWEIGHT_THRESH )
-			{
-				bRelevant = FALSE;
-
-				// Node is not going to be ticked, but still update NodeTickTag, if we do things in OnCeaseRelevant that rely on that.
-				Node->NodeTickTag = TickTag;
-				Node->OnCeaseRelevant();
-				Node->bRelevant = FALSE;
-				Node->bJustBecameRelevant = FALSE;
-				// Update the node's new weight too.
-				Node->NodeTotalWeight = NodeWeight;
-
-				// not relevant, not going to be ticked, go to next one.
-				continue;
-			}
-
-			Node->bJustBecameRelevant = FALSE;
-		}
-
-		// Clear just became relevant flag
-		UAnimNode* Node = AnimTickArray(i);
-		// Set proper weight on the node.
-		Node->NodeTotalWeight = NodeWeight;
-
-		// Call Deferred InitAnim if we have to.
-		if( Node->NodeInitTag != InitTag )
-		{
-			Node->NodeInitTag = InitTag;
-			Node->DeferredInitAnim();
-		}
-
-		// If we are not skipping because of zero weight, call the Tick function.
-		// Also check if all anims are paused, or this is ticked anyway
-		if( !bPauseAnims || Node->bTickDuringPausedAnims )
-		{
-			Node->NodeTickTag = TickTag;
-
-#if !FINAL_RELEASE && PERF_SHOW_ANIMNODE_TICK_TIMES
-			DOUBLE Start = 0.f;
-			if( GShouldLogOutAFrameOfSkelCompTick )
-			{
-				Start = appSeconds();
-			}
-#endif
-
-			// Call Tick() on node, to update child weights.
-			Node->TickAnim(DeltaTime);
-
-#if !FINAL_RELEASE && PERF_SHOW_ANIMNODE_TICK_TIMES
-			if( GShouldLogOutAFrameOfSkelCompTick )
-			{
-				DOUBLE End = appSeconds();
-				debugf(TEXT("-- %s - %s:\t%fms"), SkeletalMesh?*SkeletalMesh->GetName():TEXT("None"), *Node->GetName(), (End-Start)*1000.f);
-			}
-#endif
-		}
-	}
-
-	// Handle Nodes that should always be ticked even when not relevant.
-	INT NumAlwaysTickNode = AnimAlwaysTickArray.Num();
-	for(INT i=0; i<AnimAlwaysTickArray.Num(); i++)
-	{
-		UAnimNode* Node = AnimAlwaysTickArray(i);
-
-		// Call Deferred InitAnim if we have to.
-		if( Node->NodeInitTag != InitTag )
-		{
-			Node->NodeInitTag = InitTag;
-			Node->DeferredInitAnim();
-		}
-
-		// Only tick nodes which haven't been ticked previously.
-		if( Node->NodeTickTag != TickTag )
-		{
-			Node->NodeTickTag = TickTag;
-			Node->TickAnim(DeltaTime);
-
-			// If NodeCount changed, one or more nodes have been removed.
-			// Restart from beginning in that case.
-			if( NumAlwaysTickNode != AnimAlwaysTickArray.Num() )
-			{
-				i = 0;
-				// Set new size
-				NumAlwaysTickNode = AnimAlwaysTickArray.Num();
-			}
-		}
-	}
-
-	// After all nodes have been ticked, and weights have been updated, take another pass for AnimNodeSequence groups.
-	// (Anim Synchronization, and notification groups).
-	if( AnimTree && !bPauseAnims)
-	{
-		SCOPE_CYCLE_COUNTER(STAT_AnimSyncGroupTime);
-		AnimTree->UpdateAnimNodeSeqGroups(DeltaTime);
-	}
-}
-
-/** Update the PredictedLODLevel and MaxDistanceFactor in the component from its MeshObject. */
-UBOOL USkeletalMeshComponent::UpdateLODStatus()
-{
-	// Predict the best (min) LOD level we are going to need. Basically we use the Min (best) LOD the renderer desired last frame.
-	// Because we update bones based on this LOD level, we have to update bones to this LOD before we can allow rendering at it.
-
-	// Support forcing to a particular LOD.
-	if(ForcedLodModel > 0)
-	{
-		PredictedLODLevel = ::Clamp(ForcedLodModel - 1, 0, SkeletalMesh->LODModels.Num()-1);
-	}
-	else
-	{
-		// If no MeshObject - just assume lowest LOD.
-		if(MeshObject)
-		{
-			PredictedLODLevel = ::Clamp(MeshObject->MinDesiredLODLevel + GSystemSettings.SkeletalMeshLODBias, 0, SkeletalMesh->LODModels.Num()-1);
-		}
-		else
-		{
-			PredictedLODLevel = SkeletalMesh->LODModels.Num()-1;
-		}
-	}
-
-	// now check to see if we have a MinLODLevel
-	if( ( MinLodModel > 0 ) && ( MinLodModel <= SkeletalMesh->LODModels.Num()-1 ) )
-	{
-		PredictedLODLevel = ::Clamp(PredictedLODLevel, MinLodModel, SkeletalMesh->LODModels.Num()-1);
-	}
-
-	// See if LOD has changed. 
-	UBOOL bLODChanged = (PredictedLODLevel != OldPredictedLODLevel);
-	OldPredictedLODLevel = PredictedLODLevel;
-
-	//If so, we need to recalc required bones.	
-	if( bLODChanged )
-	{
-		bRequiredBonesUpToDate = FALSE;
-	}
-
-	// Read back MaxDistanceFactor from the render object.
-	if(MeshObject)
-	{
-		MaxDistanceFactor = MeshObject->MaxDistanceFactor;
-
-#if CHART_DISTANCE_FACTORS
-		// Only chart DistanceFactor if it was actually rendered recently
-		if(bChartDistanceFactor && ((LastRenderTime > GWorld->GetWorldInfo()->TimeSeconds - 1.0f) || bUpdateSkelWhenNotRendered))
-		{
-			AddDistanceFactorToChart(MaxDistanceFactor);
-		}
-#endif // CHART_DISTANCE_FACTORS
-
-		// Cloth LOD
-		if ( ClothSim )
-		{
-			ClothDynamicBlendWeight = ClothBlendWeight;
-
-			// If using cloth distance factor
-			if(ClothBlendMinDistanceFactor >= 0.0f)
-			{
-				if ( MaxDistanceFactor < ClothBlendMinDistanceFactor )
-				{
-					ClothDynamicBlendWeight = 0.0f;
-				}
-				else if ( MaxDistanceFactor < ClothBlendMaxDistanceFactor )
-				{
-					ClothDynamicBlendWeight = (MaxDistanceFactor - ClothBlendMinDistanceFactor) / (ClothBlendMaxDistanceFactor - ClothBlendMinDistanceFactor);
-					ClothDynamicBlendWeight *= ClothBlendWeight;
-				}
-			}
-		}
-
-#if WITH_APEX
-		if(bLODChanged)
-		{
-			FIApexClothing *Clothing = GetApexClothing();
-			if ( Clothing )
-			{
-				Clothing->SetGraphicalLod(PredictedLODLevel);
-			}
-		}
-#endif
-
-	}
-
-	return bLODChanged;
-}
-
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Initialize the LOD entries for the component */
 void USkeletalMeshComponent::InitLODInfos()
 {
@@ -1298,479 +1499,7 @@ void USkeletalMeshComponent::InitLODInfos()
 		}
 	}	
 }
-
-void USkeletalMeshComponent::Tick(FLOAT DeltaTime)
-{
-	INC_DWORD_STAT(STAT_SkelComponentTickCount);
-
-	SCOPE_CYCLE_COUNTER(STAT_SkelComponentTickTime);
-
-	AWorldInfo* WorldInfo = GWorld->GetWorldInfo();
-
-	// See if this mesh was rendered recently.
-	bRecentlyRendered = !WorldInfo || (LastRenderTime > WorldInfo->TimeSeconds - 1.0f);
-	// SkelMeshComp to use for optimizations. For attachments, use our base skeletalmeshcomponent. So everything is in sync.
-	USkeletalMeshComponent* BaseSkelMeshComp = AttachedToSkelComponent ? AttachedToSkelComponent : this;
-
-    // Adjust this based on LOD, distance, etc
-    SkipRateForTickAnimNodesAndGetBoneAtoms = 0;
-	// Do not perform distance based optimizations during cinematics. Art team is responsible for performance.
-	if( WorldInfo && !WorldInfo->bInteractiveMode && bUseTickOptimization )
-	{
-		if( !bRecentlyRendered )
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms = 4;
-		}
-		else if( MaxDistanceFactor > .3 )
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms = 0;
-		}
-		else if( MaxDistanceFactor > .15 )
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms = 1;
-		}
-		else if( MaxDistanceFactor > .075 )
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms = 2;
-		}
-		else 
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms = 3;
-		}
-		
-		// Be more aggressive if in split screen
-		const UBOOL bInSplitScreen = GEngine->IsSplitScreen();
-		if( bInSplitScreen )
-		{
-			SkipRateForTickAnimNodesAndGetBoneAtoms++;
-		}
-
-		// we will only adjust LastDropRate once a second (with random variation), then keep using that for a second
-		if( WorldInfo->TimeSeconds - LastDropRateChange > 1.0f )
-		{
-			LastDropRateChange = WorldInfo->TimeSeconds + appFrand()* 0.5f - 0.25f; // randomize this a bit
-			LastDropRate = WorldInfo->bDropDetail ? 1 : 0;
-		}
-		SkipRateForTickAnimNodesAndGetBoneAtoms += LastDropRate;
-
-		APawn* PawnOwner = BaseSkelMeshComp->Owner ? BaseSkelMeshComp->Owner->GetAPawn() : NULL;
-		if( PawnOwner )
-		{
-			// Locally controlled human player - never skip a beat there.
-			if( PawnOwner->IsHumanControlled() && PawnOwner->IsLocallyControlled() )
-			{
-				SkipRateForTickAnimNodesAndGetBoneAtoms = 0;
-			}
-			//  We can be more aggressive with dead Pawns.
-			else if( !PawnOwner->IsAliveAndWell() )
-			{
-				SkipRateForTickAnimNodesAndGetBoneAtoms++;
-			}
-		}
-
-		// 4 is max right now for non rendered and 3 for rendered, we're losing too much beyond that point @ 30FPS.
-		SkipRateForTickAnimNodesAndGetBoneAtoms = Min<FLOAT>(SkipRateForTickAnimNodesAndGetBoneAtoms, bRecentlyRendered ? 3 : 4);
-	}
-
-#if !FINAL_RELEASE
-	// Visualize skeletal meshes using colored glow.
-	if( GVisualizeSkeletalMeshTickOptimization )
-	{
-		UDynamicLightEnvironmentComponent* DynLightEnv = Cast<UDynamicLightEnvironmentComponent>( LightEnvironment );
-		if( DynLightEnv )
-		{
-			// If we are sharing this light environment don't override the color. We'll just let the master SkelMesh drive the color for its attachments.
-			if( !AttachedToSkelComponent || (AttachedToSkelComponent->LightEnvironment != DynLightEnv) )
-			{
-				FLinearColor NewColor = FLinearColor(0,0,0,1);
-				switch( SkipRateForTickAnimNodesAndGetBoneAtoms )
-				{
-					case 2 : // Green
-						NewColor.G = 10;
-						break;
-
-					case 3 : // Yellow
-						NewColor.R = 10;
-						NewColor.G = 10;
-						break;
-
-					case 4 : // Red
-						NewColor.R = 10;
-						break;
-
-					default:
-						// no glow
-						break;
-				}
-
-				if( DynLightEnv->AmbientGlow != NewColor )
-				{
-					DynLightEnv->AmbientGlow = NewColor;
-					DynLightEnv->ResetEnvironment();
-				}
-			}
-		}
-	}
-#endif // !FINAL_RELEASE
-
-	INT EffectiveSkipRateForTickAnimNodesAndGetBoneAtoms = SkipRateForTickAnimNodesAndGetBoneAtoms;
-	// Leave this at one for the existing tweakable optimizations, LowUpdateFrameRate and AnimationLODFrameRate
-	INT EffectiveSkipRateForGetBoneAtoms = 1;
-	{
-		if (!BaseSkelMeshComp->bRecentlyRendered)
-		{
-			EffectiveSkipRateForGetBoneAtoms = Max<FLOAT>( EffectiveSkipRateForGetBoneAtoms, BaseSkelMeshComp->LowUpdateFrameRate);
-		}
-
-		if (BaseSkelMeshComp->MaxDistanceFactor < BaseSkelMeshComp->AnimationLODDistanceFactor)
-		{
-			EffectiveSkipRateForGetBoneAtoms = Max<FLOAT>( EffectiveSkipRateForGetBoneAtoms, BaseSkelMeshComp->AnimationLODFrameRate);
-		}
-	}
-
-	// don't skip if we are doing root motion
-	if (RootMotionMode != RMM_Ignore || PreviousRMM != RMM_Ignore || RootMotionRotationMode != RMRM_Ignore)
-	{
-		EffectiveSkipRateForTickAnimNodesAndGetBoneAtoms = 0;
-		EffectiveSkipRateForGetBoneAtoms = 0;
-	}
-
-	// Update FrameCount.
-	TickCount++;
-	INT FrameCount = TickCount;
-	{
-		AActor* ActorOwner = BaseSkelMeshComp->Owner;
-		if( ActorOwner )
-		{
-			// Spread the load per Owner.
-			if( (ActorOwner->SkelMeshCompTickTag == 0) && WorldInfo )
-			{
-				ActorOwner->SkelMeshCompTickTag = (++WorldInfo->SkelMeshCompTickTagCount);
-			}
-
-			FrameCount += ActorOwner->SkelMeshCompTickTag;
-		}
-	}
-
-	// periodic frame skip
-	bSkipTickAnimNodes = FALSE;
-	bSkipGetBoneAtoms = FALSE;
-	{
-		if ( EffectiveSkipRateForTickAnimNodesAndGetBoneAtoms > 1 )
-		{
-			if ((FrameCount % EffectiveSkipRateForTickAnimNodesAndGetBoneAtoms) > 0)
-			{
-				bSkipTickAnimNodes = TRUE;
-				bSkipGetBoneAtoms = TRUE;
-			}
-		}
-		else if ( EffectiveSkipRateForGetBoneAtoms > 1 )
-		{
-			if ((FrameCount % EffectiveSkipRateForGetBoneAtoms) > 0)
-			{
-				bSkipGetBoneAtoms = TRUE;
-			}
-		}
-
-		// Never skip ticking AnimNodes for human controlled pawns on server.
-		// Gameplay depends on animations for events to do special moves, to be able to fire, etc.
-		// So we don't want to delay those and keep network play and replication to client as responsive as possible.
-		// This only matters to this mesh, not BaseSkelMeshComp.
-		APawn* PawnOwner = Owner ? Owner->GetAPawn() : NULL;
-		if( bSkipTickAnimNodes && PawnOwner && PawnOwner->IsHumanControlled() )
-		{
-			bSkipTickAnimNodes = FALSE;
-		}
-	}
-
-	// Interpolate if we are skipping and we are visible
-	bInterpolateBoneAtoms = bRecentlyRendered && ((EffectiveSkipRateForTickAnimNodesAndGetBoneAtoms > 1) || (EffectiveSkipRateForGetBoneAtoms > 1));
-
-	// Skip component ticking altogether if not visible and skipping TickAnimNodes.
-	if( bSkipTickAnimNodes && bSkipGetBoneAtoms && !bRecentlyRendered &&
-		bRequiredBonesUpToDate && // and we have the right set of bones
-		SkeletalMesh && SkeletalMesh->RefSkeleton.Num() == LocalAtoms.Num() && SkeletalMesh->RefSkeleton.Num() == SpaceBases.Num() ) // and the arrays are the right size
-	{
-		ComponentDroppedDeltaTime += DeltaTime;
-		return;
-	}
-	// Otherwise tick...
-	DeltaTime += ComponentDroppedDeltaTime;
-	ComponentDroppedDeltaTime = 0.f;
-
-	FLOAT TimeDilation = GetOwner() ? GetOwner()->CustomTimeDilation : 1.f;
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-	const DOUBLE TickStart = appSeconds();	
-	DOUBLE UpdatePoseTotal = 0.0;
-	DOUBLE TickNodesTotal = 0.0;
-	DOUBLE UpdateTransformTotal = 0.0;
-	DOUBLE UpdateRBTotal = 0.0;
 #endif
-
-	// If in-game, tick all animation channels in our anim nodes tree. Dont want to play animation in level editor.
-	const UBOOL bHasBegunPlay = GWorld->HasBegunPlay();
-
-	if( !bSkipTickAnimNodes  )
-	{
-		if( Animations && bHasBegunPlay && !bNoSkeletonUpdate && IsAttached() )
-		{
-			SCOPE_CYCLE_COUNTER(STAT_AnimTickTime);
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-			TickNodesTotal -= appSeconds();
-#endif
-
-			// we should not tick anim nodes if we are have not been rendered recently and are not updating when skel is not rendered (aka bUpdateSkelWhenNotRendered = FALSE )
-			const UBOOL bShouldTickAnimNodes = (bRecentlyRendered || bTickAnimNodesWhenNotRendered);
-			
-			if( bShouldTickAnimNodes == TRUE )
-			{
-				INC_DWORD_STAT(STAT_SkelComponentTickNodesCount);
-				TickAnimNodes((DeltaTime + AccumulatedDroppedDeltaTime) * TimeDilation);
-			}
-
-			// skel controls always need to be ticked.  And then on the specific skel control there is a flag to not update
-			// if it has not been recently rendered.  We still pay the iteration cost.
-			TickSkelControls((DeltaTime + AccumulatedDroppedDeltaTime) * TimeDilation);
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-			TickNodesTotal += appSeconds();
-			TickNodesTotal *= 1000.f;
-#endif
-		}
-		AccumulatedDroppedDeltaTime = 0.0f;
-	}
-	else
-	{
-		AccumulatedDroppedDeltaTime += DeltaTime;
-	}
-	DeltaTime *= TimeDilation;
-
-	// If we have cloth, apply wind forces to make it flutter, each frame.
-	if(ClothSim)
-	{
-		// Do 'auto freeezing'
-		if( bAutoFreezeClothWhenNotRendered )
-		{
-			// If we have not been rendered for a while, or we are fully animated, freeze cloth
-			if ( !bRecentlyRendered || (ClothDynamicBlendWeight <= 0.0f) )
-			{
-				if ( !bClothFrozen )
-				{
-					SetClothFrozen(TRUE);
-				}
-			}
-			else if ( bClothFrozen )
-			{
-				SetClothFrozen(FALSE);
-			}
-		}
-
-		// If not frozen - update wind forces.
-		if(!bClothFrozen)
-		{
-			UpdateClothWindForces(DeltaTime);
-		}
-	}
-
-	if(SoftBodySim)
-	{
-		if(bAutoFreezeSoftBodyWhenNotRendered)
-		{
-			// If we have not been rendered for a while, and are not yet frozen, do it now
-			if(!bRecentlyRendered && !bSoftBodyFrozen)
-			{
-				SetSoftBodyFrozen(TRUE);
-			}
-			// If we have been rendered recently, and are still frozen, unfreeze.
-			else if(bRecentlyRendered && bSoftBodyFrozen)
-			{
-				SetSoftBodyFrozen(FALSE);
-			}
-		}
-	}
-
-	// Save this off before we call BeginDeferredUpdateTransform.
-	const UBOOL bNeedsUpdateTransform = NeedsUpdateTransform();
-
-	// See if we are going to need to update kinematics
-	const UBOOL bUpdateKinematics = (!bUseSingleBodyPhysics && PhysicsAssetInstance && bUpdateKinematicBonesFromAnimation && !bNotUpdatingKinematicDueToDistance);
-
-	// If we need it, find the up-to-date transform for this component. 
-	FMatrix ParentTransform = FMatrix::Identity;
-	// Work with an updated LocalToWorld matrix, as we might need one for bone controllers
-	if( bNeedsUpdateTransform && Owner )
-	{
-		// We have a special case for when its attached to another SkelComp.
-		if( AttachedToSkelComponent )
-		{
-			ParentTransform = AttachedToSkelComponent->CalcAttachedSkelCompMatrix(this);
-		}
-		else
-		{
-			ParentTransform = Owner->LocalToWorld();
-		}
-		
-		// Update CachedParentToWorld
-		SetParentToWorld(ParentTransform);
-		// Updates LocalToWorld matrix based on CachedParentToWorld
-		SetTransformedToWorld();
-	}
-
-	// Update component's LOD settings
-	const UBOOL bLODHasChanged = UpdateLODStatus();
-
-	// We can skip doing some work when using PHYS_RigidBody and we have physics that are asleep
-	if(Owner && Owner->Physics == PHYS_RigidBody && (BodyInstance || PhysicsAssetInstance))
-	{
-		// Update count of how long physics for this actor has been asleep.
-		const UBOOL bAsleep = !RigidBodyIsAwake();
-		if(bAsleep)
-		{
-			FramesPhysicsAsleep++;
-		}
-		else
-		{
-			FramesPhysicsAsleep = 0;
-		}
-	}
-	else
-	{
-		FramesPhysicsAsleep = 0;
-	}
-
-	// update the instanced influence weights if needed
-	for (INT LODIdx=0; LODIdx<LODInfo.Num(); LODIdx++)
-	{
-		if( LODInfo(LODIdx).bNeedsInstanceWeightUpdate )
-		{
-			UpdateInstanceVertexWeights(LODIdx);
-		}
-	}
-
-	// If we have been recently rendered, and bForceRefPose has been on for at least a frame, or the LOD changed, update bone matrices.
-	if(((bRecentlyRendered || bUpdateSkelWhenNotRendered) && !(bForceRefpose && bOldForceRefPose)) || bLODHasChanged)
-	{
-		// Do not update bones if we are taking bone transforms from another SkelMeshComp
-		if(!ParentAnimComponent && !bNoSkeletonUpdate)
-		{
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-			DOUBLE UpdatePoseStart = appSeconds();
-#endif
-			// Update the mesh-space bone transforms held in SpaceBases array from animation data.
-			UpdateSkelPose( DeltaTime ); 
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-			UpdatePoseTotal = (appSeconds() - UpdatePoseStart) * 1000.f;
-#endif
-		}
-		else if (bUpdateMorphWhenParentAnimComponentExists)
-		{
-			UpdateMorph( DeltaTime );
-		}
-
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-		UpdateTransformTotal -= appSeconds();
-#endif
-
-		// If desired, force attachments into the correct position now.
-		if( bForceUpdateAttachmentsInTick )
-		{
-			if( bNeedsUpdateTransform && Owner )
-			{
-				ConditionalUpdateTransform(ParentTransform);
-			}
-			else
-			{
-				ConditionalUpdateTransform();
-			}
-			UpdateChildComponents();
-		}
-		// Otherwise, make sure that we do call UpdateTransform later this frame, as that is where transforms are sent to rendering thread
-		else
-		{
-			BeginDeferredUpdateTransform();
-		}
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES		
-		UpdateTransformTotal += appSeconds();
-		UpdateTransformTotal *= 1000.f;
-#endif
-	}
-
-	// Update bOldForceRefPose
-	bOldForceRefPose = bForceRefpose;
-
-	// If desired, update physics bodies associated with skeletal mesh component to match.
-	// should not be in the above bUpdateSkelWhenNotRendered block so that physics gets properly updated if the bodies are moving due to other sources (e.g. actor movement)
-	if( bUpdateKinematics )
-	{
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-		UpdateRBTotal -= appSeconds();
-#endif
-
-		UpdateRBBonesFromSpaceBases(LocalToWorld, FALSE, FALSE);
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-		UpdateRBTotal += appSeconds();
-		UpdateRBTotal *= 1000.f;
-#endif
-	}
-
-	// Update fixed vertices in cloth to match graphics location.
-	UpdateFixedClothVerts();
-
-#if PERF_SHOW_SKELETAL_MESH_COMPONENT_TICK_TIME || LOOKING_FOR_PERF_ISSUES
-	const DOUBLE TickTotal = (appSeconds() - TickStart) * 1000.f;
-	if( GShouldLogOutAFrameOfSkelCompTick == TRUE )
-	{
-		static bool bShouldLogColumnHeadings = TRUE;
-		if( bShouldLogColumnHeadings == TRUE )
-		{
-			bShouldLogColumnHeadings = FALSE;
-			debugf(NAME_DevAnim,TEXT( "SkelMeshComp: Name SkelMeshName Owner TickTotal UpdatePoseTotal TickNodesTotal UpdateTransformTotal UpdateRBTotal" ) );
-		}
-
-		debugf(NAME_DevAnim,TEXT( "SkelMeshComp: %s %s %s %f %f %f %f %f" ), *this->GetPathName(), *SkeletalMesh->GetPathName(), *GetOwner()->GetName(), TickTotal, UpdatePoseTotal, TickNodesTotal, UpdateTransformTotal, UpdateRBTotal );
-	}
-#endif
-#if WITH_APEX
-	TickApexClothing(DeltaTime);
-#endif
-
-#if !FINAL_RELEASE
-	extern UBOOL GShouldLogOutAFrameOfSkelMeshLODs;
-	if( GShouldLogOutAFrameOfSkelMeshLODs == TRUE )
-	{
-		if (SkeletalMesh)
-		{		
-			SkeletalMesh->DebugVerifySkeletalMeshLOD();
-		}
-	}
-
-	extern UBOOL GShouldLogOutAFrameOfFaceFXDebug;
-	extern UBOOL GShouldTraceFaceFX;
-	if ( GShouldLogOutAFrameOfFaceFXDebug == TRUE )
-	{
-		if ( GShouldTraceFaceFX == TRUE )
-		{
-			// Once trace, please turn the log off since this does not need to be done for every skeletalmesh
-			TraceFaceFX( TRUE );
-
-			debugf(TEXT("============================================================"));
-			GShouldLogOutAFrameOfFaceFXDebug = FALSE;
-		}
-	}
-
-	extern UBOOL GShouldLogOutAFrameOfFaceFXBones;
-	if ( GShouldLogOutAFrameOfFaceFXBones == TRUE )
-	{
-		DebugVerifyFaceFXBoneList();
-	}
-
-#endif // !FINAL_RELEASE
-}
 
 INT USkeletalMeshComponent::GetNumElements() const
 {
@@ -1839,24 +1568,32 @@ void USkeletalMeshComponent::AttachComponent(UActorComponent* Component,FName Bo
 		INT BoneIndex = MatchRefBone(BoneName);
 		if( BoneIndex != INDEX_NONE && BoneIndex < SpaceBases.Num() )
 		{
-			const FMatrix& AttachmentToWorld = FScaleRotationTranslationMatrix(RelativeScale,RelativeRotation,RelativeLocation) * SpaceBases(BoneIndex).ToMatrix() * LocalToWorld;
+			const FMatrix& AttachmentToWorld = FScaleRotationTranslationMatrix(RelativeScale,RelativeRotation,RelativeLocation)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				* SpaceBases(BoneIndex)
+#else
+				* SpaceBases(BoneIndex).ToMatrix()
+#endif
+				* LocalToWorld;
 			SetAttachmentOwnerVisibility(Component);
 			Component->ConditionalAttach(Scene,Owner,AttachmentToWorld);
 		}
 		else
 		{
 #if !PS3 // hopefully will be found on PC
-			debugf(NAME_DevAnim,TEXT("USkeletalMeshComponent::AttachComponent : Could not find bone '%s' index: %d SpaceBases: %d in %s attaching: %s (%s %s)"), *BoneName.ToString(), BoneIndex, SpaceBases.Num(), *GetOwner()->GetName(), *Component->TemplateName.ToString(), *Component->GetName(), *Component->GetDetailedInfo() );
+			debugf(NAME_DevAnim,TEXT("USkeletalMeshComponent::AttachComponent : Could not find bone '%s' index: %d SpaceBases: %d in %s attaching: %s (%s %s)"), *BoneName.ToString(), BoneIndex, SpaceBases.Num(), *GetNameSafe(GetOwner()), *Component->TemplateName.ToString(), *Component->GetName(), *Component->GetDetailedInfo() );
 #endif
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// Notify the texture streaming system about the new component
 	const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(Component);
 	if ( Primitive )
 	{
 		GStreamingManager->NotifyPrimitiveAttached( Primitive, DPT_Spawned );
 	}
+#endif
 }
 
 /**
@@ -1906,12 +1643,14 @@ void USkeletalMeshComponent::DetachComponent(UActorComponent* Component)
 		{
 			if(Attachments(AttachmentIndex).Component == Component)
 			{
+#if !UE3_RETAIL_TD
 				// Notify the texture streaming system
 				const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(Component);
 				if ( Primitive )
 				{
 					GStreamingManager->NotifyPrimitiveDetached( Primitive );
 				}
+#endif
 
 				// This attachment is the specified component, detach it from the scene and remove it from the attachments array.
 				Component->ConditionalDetach();
@@ -1991,8 +1730,11 @@ void USkeletalMeshComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePri
 {
 	if( SkeletalMesh )
 	{
-		const FLOAT LocalTexelFactor = SkeletalMesh->GetStreamingTextureFactor(0) * StreamingDistanceMultiplier;
-		const FLOAT WorldTexelFactor = LocalTexelFactor * LocalToWorld.GetMaximumAxisScale();
+#if UE3_RETAIL_TD
+		const FLOAT WorldTexelFactor = BIG_NUMBER;
+#else
+		const FLOAT WorldTexelFactor = SkeletalMesh->GetStreamingTextureFactor(0) * StreamingDistanceMultiplier * LocalToWorld.GetMaximumAxisScale();
+#endif
 		const INT NumMaterials = Max(SkeletalMesh->Materials.Num(), Materials.Num());
 		for( INT MatIndex = 0; MatIndex < NumMaterials; MatIndex++ )
 		{
@@ -2001,7 +1743,11 @@ void USkeletalMeshComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePri
 			{
 				TArray<UTexture*> Textures;
 				
+#if UE3_RETAIL_TD
+				MaterialInterface->GetUsedTextures(Textures, TRUE);
+#else
 				MaterialInterface->GetUsedTextures(Textures, MSQ_UNSPECIFIED, TRUE);
+#endif
 				for(INT TextureIndex = 0; TextureIndex < Textures.Num(); TextureIndex++ )
 				{
 					FStreamingTexturePrimitiveInfo& StreamingTexture = *new(OutStreamingTextures) FStreamingTexturePrimitiveInfo;
@@ -2096,7 +1842,9 @@ void USkeletalMeshComponent::SetTransformedToWorld()
 {
 	LocalToWorld = CalcCurrentLocalToWorld(CachedParentToWorld);
 	// cache localToWorldBoneAtom
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	LocalToWorldBoneAtom.SetMatrixWithScale(LocalToWorld);
+#endif
 	LocalToWorldDeterminant = LocalToWorld.Determinant();
 }
 
@@ -2112,6 +1860,7 @@ UBOOL USkeletalMeshComponent::IsValidComponent() const
 // An identical function was defined in UnAnimTree.cpp, so use that (can break Unity builds if it's defined twice)
 extern void IntersectByteArrays(TArray<BYTE>& Output, const TArray<BYTE>& A, const TArray<BYTE>& B);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** 
  * Separated RequiredBones Array in three Arrays, 
  * to "compose" skeleton, and apply controllers in three different passes.
@@ -2307,452 +2056,138 @@ void USkeletalMeshComponent::BuildComposeSkeletonPasses()
 #endif
 
 }
+#endif
 
-TArray<INT>				AffectedBones;
-TArray<FBoneAtom>	NewBoneTransforms;
-TArray<FLOAT>			NewBoneScales;
-
-void USkeletalMeshComponent::ApplyControllersForBoneIndex(INT BoneIndex, UBOOL bPrePhysControls, UBOOL bPostPhysControls, const UAnimTree* Tree, UBOOL bRenderedRecently, const BYTE* BoneProcessed)
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL USkeletalMeshComponent::SeekFaceFXPreview(const FString& GroupName, const FString& SeqName, FLOAT InPosition)
 {
-	checkSlow(Tree);
-
-	TArray<BYTE>& ControlIndexMap = (!bPrePhysControls && bPostPhysControls) ? PostPhysSkelControlIndex : SkelControlIndex;
-
-	// Temp relative transform
-	FBoneAtom RelativeTransform;
-
-	// If the ControlIndex array is not empty, and we have controllers for this bone, apply it now.
-	if( (ControlIndexMap.Num() > 0) && (ControlIndexMap(BoneIndex) != 255) )
+#if UE3_RETAIL_OPEN_FACEFX
+	FComponentFaceFX* State = static_cast<FComponentFaceFX*>(FaceFXActorInstance);
+	if (State == NULL || SkeletalMesh == NULL || SkeletalMesh->FaceFXAsset == NULL)
 	{
-		const INT ControlIndex = ControlIndexMap(BoneIndex);
-		check( ControlIndex < Tree->SkelControlLists.Num() );
-
-		// Iterate over linked list of controls, calculate desired transforms for each.
-		USkelControlBase* Control = Tree->SkelControlLists(ControlIndex).ControlHead;
-		while( Control )
-		{
-			FLOAT const ControlWeight = Control->bControlledByAnimMetada ? Control->ControlStrength * Control->GetControlMetadataWeight() :  Control->ControlStrength;
-			UBOOL bCorrectPhysPhase = (Control->bPostPhysicsController == bPostPhysControls) || (!Control->bPostPhysicsController == bPrePhysControls);
-
-			// If rendered recently (or we don't care), at a high enough LOD level, have some weight, and are correctly pre/post physics - process control!
-			if( (bRenderedRecently || !Control->bIgnoreWhenNotRendered) && (PredictedLODLevel < Control->IgnoreAtOrAboveLOD) && (ControlWeight > ZERO_ANIMWEIGHT_THRESH) && bCorrectPhysPhase )
-			{
-				SCOPE_CYCLE_COUNTER(STAT_SkelControl);
-
-				AffectedBones.Reset();
-				Control->GetAffectedBones(BoneIndex, this, AffectedBones);
-
-				// Do nothing if we are not going to affect any bones.
-				if( AffectedBones.Num() > 0 )
-				{
-					NewBoneTransforms.Reset();
-					Control->CalculateNewBoneTransforms(BoneIndex, this, NewBoneTransforms);
-					UBOOL const bTransformingAffectedBones = (NewBoneTransforms.Num() > 0);
-
-#if !FINAL_RELEASE && !SHIPPING_PC_GAME
-					if (bTransformingAffectedBones)
-					{
-						for(INT AffectedIdx=0; AffectedIdx<AffectedBones.Num(); AffectedIdx++)
-						{
-							const INT AffectedBoneIndex	= AffectedBones(AffectedIdx);
-							// Verify that bone controllers are not propagating NaNs.
-							if( NewBoneTransforms.IsValidIndex(AffectedIdx) && NewBoneTransforms(AffectedIdx).ContainsNaN() )
-							{
-								FBoneAtom& TM = NewBoneTransforms(AffectedIdx);
-
-								debugf(TEXT("(ComposeSkeleton) Bad NewBoneTransforms - BoneController: %s (%s), SkelMesh: %s, AffectedIdx: %d, BoneIndex: %d, BoneName: %s"), 
-									*Control->GetClass()->GetFName().ToString(), *Control->ControlName.ToString(), *SkeletalMesh->GetName(), 
-									AffectedIdx, AffectedBoneIndex, *SkeletalMesh->RefSkeleton(AffectedBoneIndex).Name.ToString());
-								TM.DebugPrint();
-#if !CONSOLE
-								ensure(!TM.ContainsNaN());
-#endif
-
-								TM.SetIdentity();
-							}
-							else if(!NewBoneTransforms.IsValidIndex(AffectedIdx))
-							{
-								debugf(NAME_Warning,TEXT("Invalid NewBoneTransforms index: %d, BoneController: %s (%s), SkelMesh: %s, BoneIndex: %d, BoneName: %s"),AffectedIdx,*Control->GetClass()->GetFName().ToString(), *Control->ControlName.ToString(),*SkeletalMesh->GetName(),AffectedBoneIndex,*SkeletalMesh->RefSkeleton(AffectedBoneIndex).Name.ToString());
-							}
-						}
-					}
-#endif
-
-					NewBoneScales.Reset();
-					Control->CalculateNewBoneScales(BoneIndex, this, NewBoneScales);
-					UBOOL const bScalingAffectedBones = (NewBoneScales.Num() > 0);
-
-					// Get Alpha for this control. CalculateNewBoneTransforms() may have changed it.
-					FLOAT const ControlAlpha = AlphaToBlendType(Control->GetControlAlpha(), Control->BlendType);
-
-					// This allows the SkelControl to do nothing, by returning empty arrays.
-					// ControlAlpha can also return 0 to skip applying the controller.
-					if( ControlAlpha > ZERO_ANIMWEIGHT_THRESH && (bTransformingAffectedBones || bScalingAffectedBones) )
-					{
-						// handle skelcontrol pos/rot modifications to bones
-						if (bTransformingAffectedBones)
-						{
-							check( AffectedBones.Num() == NewBoneTransforms.Num() );
-
-							FBoneAtom Parent;
-							// Now handle blending control output into skeleton.
-							// We basically have to turn each transform back into a local-space FBoneAtom, interpolate between the current FBoneAtom
-							// for this bone, then do the regular 'relative to parent' blend maths.
-
-							for(INT AffectedIdx=0; AffectedIdx<AffectedBones.Num(); AffectedIdx++)
-							{
-								const INT AffectedBoneIndex	= AffectedBones(AffectedIdx);
-								const INT ParentIndex		= SkeletalMesh->RefSkeleton(AffectedBoneIndex).ParentIndex;
-
-								// Calculate transform of parent bone
-								if( AffectedBoneIndex > 0 )
-								{
-									// If the parent of this bone is another one affected by this controller,
-									// we want to use the new parent transform from the controller as the basis for the relative-space animation atom.
-									// If not, use the current SpaceBase matrix for the parent.
-									const INT NewBoneTransformIndex = AffectedBones.FindItemIndex(ParentIndex);
-									if( NewBoneTransformIndex == INDEX_NONE )
-									{
-										Parent = SpaceBases(ParentIndex);
-									}
-									else
-									{
-										Parent = NewBoneTransforms(NewBoneTransformIndex);
-									}
-								}
-								else
-								{
-									Parent = FBoneAtom::Identity;
-								}
-
-
-								// Then work out relative transform, and convert to FBoneAtom.
-								RelativeTransform = NewBoneTransforms(AffectedIdx) * Parent.InverseSafe();
-								// The above code basically inverts any scale parent has
-								// For example if parent had scale of 0.5, this will add this bone to have 2, so that the result stays 1. 
-								// so copy back original LocalAtoms value to preserve previous scale
-								// this section of code is only to get translation, so reserving previous LocalAtoms scale should be fine
-								RelativeTransform.SetScale(LocalAtoms(AffectedBoneIndex).GetScale());
-								checkSlow(RelativeTransform.IsRotationNormalized());
-								checkSlow(!RelativeTransform.ContainsNaN());
-
-								// faster version when we don't need to blend. Copy results directly
-								if( ControlAlpha >= (1.f - ZERO_ANIMWEIGHT_THRESH) )
-								{
-									// We can't just assign NewBoneTransforms to SpaceBases, because we want to inherit scaling from parents.
-									if( AffectedBoneIndex > 0 )
-									{
-										SpaceBases(AffectedBoneIndex) = RelativeTransform * SpaceBases(ParentIndex);
-										checkSlow(SpaceBases(AffectedBoneIndex).IsRotationNormalized());
-									}
-									else
-									{
-										SpaceBases(AffectedBoneIndex) = RelativeTransform;
-									}
-
-									LocalAtoms(AffectedBoneIndex) = RelativeTransform;
-								}
-								else
-								{
-									// Set the new FBoneAtom to be a blend between the current one, and the one from the controller.
-									LocalAtoms(AffectedBoneIndex).Blend(LocalAtoms(AffectedBoneIndex), RelativeTransform, ControlAlpha);
-#ifdef _DEBUG
-									// Check that all bone atoms coming from animation are normalized
-									check( LocalAtoms(AffectedBoneIndex).IsRotationNormalized() );
-									check( !LocalAtoms(AffectedBoneIndex).ContainsNaN() );
-#endif
-
-									// Then do usual hierarchical blending stuff (just like in ComposeSkeleton).
-									if( AffectedBoneIndex > 0 )
-									{
-										SpaceBases(AffectedBoneIndex) = LocalAtoms(AffectedBoneIndex) * SpaceBases(ParentIndex);
-									}
-									else
-									{
-										SpaceBases(0) = LocalAtoms(0);
-									}
-								}
-#ifdef _DEBUG
-								// Check that all bone atoms coming from animation are normalized
-								checkSlow( LocalAtoms(AffectedBoneIndex).IsRotationNormalized() );
-								checkSlow( SpaceBases(AffectedBoneIndex).IsRotationNormalized() );
-
-								checkSlow( !LocalAtoms(AffectedBoneIndex).ContainsNaN() );
-								checkSlow( !SpaceBases(AffectedBoneIndex).ContainsNaN() );
-#endif
-							}
-						}
-
-						// handle scaling separately for now.  loops through affected bones again, but
-						// should be a rarely used code path
-						if (bScalingAffectedBones)
-						{
-							check( AffectedBones.Num() == NewBoneScales.Num() );
-
-							for(INT AffectedIdx=0; AffectedIdx<AffectedBones.Num(); AffectedIdx++)
-							{
-								const INT AffectedBoneIndex	= AffectedBones(AffectedIdx);
-								const INT ParentIndex		= SkeletalMesh->RefSkeleton(AffectedBoneIndex).ParentIndex;
-
-								FLOAT ParentScale = 1.f;
-								{
-									if( AffectedBoneIndex > 0 )
-									{
-										// If the parent of this bone is another one affected by this controller,
-										// we want to use the new parent transform from the controller as the basis for the relative-space animation atom.
-										// If not, use the current SpaceBase matrix for the parent.
-										const INT ParentBoneIndex = AffectedBones.FindItemIndex(ParentIndex);
-										if( ParentBoneIndex != INDEX_NONE )
-										{
-											ParentScale = NewBoneScales(ParentBoneIndex);
-										}
-									}
-								}
-
-								FLOAT FinalScale, FinalRelScale;
-								if( ControlAlpha >= (1.f - ZERO_ANIMWEIGHT_THRESH) )
-								{
-									// faster version when we don't need to blend. Copy results directly
-									FinalScale = NewBoneScales(AffectedIdx);
-									FinalRelScale = (ParentScale == 0.f) ? 1.f : FinalScale / ParentScale;
-								}
-								else
-								{
-									// else, need to blend.  Just doing lerp here for now, instead of pushing through 
-									// the FBoneAtom.Blend() call.
-									FLOAT const RelScale = (ParentScale == 0.f) ? 1.f : NewBoneScales(AffectedIdx) / ParentScale;
-									FinalRelScale = Lerp(LocalAtoms(AffectedBoneIndex).GetScale(), RelScale, ControlAlpha);
-									FinalScale = FinalRelScale * ParentScale;
-								}
-
-								// apply the scaling
-								LocalAtoms(AffectedBoneIndex).MultiplyScale(FinalRelScale);
-								SpaceBases(AffectedBoneIndex).MultiplyScale(FinalRelScale);
-							}
-						}
-
-						FLOAT const BoneScale = Lerp(1.f, Control->GetBoneScale(BoneIndex, this), ControlAlpha);
-
-						// Apply bone scaling.
-						if( BoneScale != 1.f )
-						{
-							LocalAtoms(BoneIndex).MultiplyScale(BoneScale);
-							SpaceBases(BoneIndex).MultiplyScale(BoneScale);
-						}
-
-						// Find the earliest bone in bones array affected by this controller. 
-						// Because parents are always before children in AffectedBones, this will always be the first element.
-						if ((BoneProcessed != NULL) && (AffectedBones.Num() > 1))
-						{
-							// For any bones between that bone and the one we updated, that was not affected by the bone controller, we need to refresh it.
-							for(INT UpdateBoneIndex = AffectedBones(0) + 1; UpdateBoneIndex < BoneIndex; UpdateBoneIndex++)
-							{
-								if( BoneProcessed[UpdateBoneIndex] && !AffectedBones.ContainsItem(UpdateBoneIndex) )
-								{
-									SpaceBases(UpdateBoneIndex) = LocalAtoms(UpdateBoneIndex);
-									const INT UpdateParentIndex = SkeletalMesh->RefSkeleton(UpdateBoneIndex).ParentIndex;
-									SpaceBases(UpdateBoneIndex) *= SpaceBases(UpdateParentIndex);
-									checkSlow( SpaceBases(UpdateBoneIndex).IsRotationNormalized() );
-									checkSlow( !SpaceBases(UpdateBoneIndex).ContainsNaN() );
-								}
-							}
-						}
-					}
-				} // if ((BoneProcessed != NULL) && (AffectedBones.Num() > 1))
-			} // if( Control->ControlStrength > KINDA_SMALL_NUMBER )
-
-			Control = Control->NextControl;
-		}
+		return FALSE;
 	}
+	UFaceFXAsset& Asset = *SkeletalMesh->FaceFXAsset;
+	const FActor* Actor = State->Actor;
+	UFaceFXAnimSet* MountedSet = NULL;
+	const FAnim* Anim = UE3::FaceFX::FindRetailAnim(Asset, *Actor, TCHAR_TO_ANSI(*GroupName), TCHAR_TO_ANSI(*SeqName), MountedSet);
+	if (Anim == NULL)
+	{
+		return FALSE;
+	}
+
+	if (State->Player.GetAnimation() != Anim)
+	{
+		FPlayer Preview;
+		UE3::FaceFX::FPlaybackError Error;
+		if (!Preview.Play(*Actor, *Anim, Error))
+		{
+			warnf(TEXT("FaceFX preview %s.%s: %s %s (%d)"), *GroupName, *SeqName,
+				ANSI_TO_TCHAR(Error.Reason), ANSI_TO_TCHAR(Error.Name.c_str()), Error.Type);
+			return FALSE;
+		}
+		State->Player = std::move(Preview);
+	}
+	State->SampleTime = State->Player.GetAnimStart() + InPosition;
+	return TRUE;
+#elif WITH_FACEFX_SDK
+	if (FaceFXActorInstance == NULL)
+	{
+		return FALSE;
+	}
+	FxActor* Actor = FaceFXActorInstance->GetActor();
+	if (Actor == NULL)
+	{
+		return FALSE;
+	}
+	const FxSize GroupIndex = Actor->FindAnimGroup(TCHAR_TO_ANSI(*GroupName));
+	if (GroupIndex == FxInvalidIndex)
+	{
+		return FALSE;
+	}
+	FxAnimGroup& Group = Actor->GetAnimGroup(GroupIndex);
+	const FxSize SeqIndex = Group.FindAnim(TCHAR_TO_ANSI(*SeqName));
+	if (SeqIndex == FxInvalidIndex)
+	{
+		return FALSE;
+	}
+	const FLOAT StartOffset = Group.GetAnim(SeqIndex).GetStartTime();
+	FaceFXActorInstance->ForceTick(TCHAR_TO_ANSI(*SeqName), TCHAR_TO_ANSI(*GroupName), StartOffset + InPosition);
+	return TRUE;
+#else
+	return FALSE;
+#endif
 }
-
-
-/**
- * Take the LocalAtoms array (translation vector, rotation quaternion and scale vector) and update the array of component-space bone transformation matrices (SpaceBases).
- * It will work down hierarchy multiplying the component-space transform of the parent by the relative transform of the child.
- * This code also applies any per-bone rotators etc. as part of the composition process
- */
-void USkeletalMeshComponent::ComposeSkeleton()
-{
-	SCOPE_CYCLE_COUNTER(STAT_SkelComposeTime);
-
-	if( !SkeletalMesh )
-	{
-		return;
-	}
-
-	PREFETCH(SkeletalMesh->RefSkeleton.GetTypedData());
-
-	// See if we need to refresh required bones array for multi-pass compose.
-	if( bUpdateComposeSkeletonPasses )
-	{
-		BuildComposeSkeletonPasses();
-		bUpdateComposeSkeletonPasses = FALSE;
-	}
-
-	check( SkeletalMesh->RefSkeleton.Num() == LocalAtoms.Num() );
-	check( SkeletalMesh->RefSkeleton.Num() == SpaceBases.Num() );
-	check( SkeletalMesh->RefSkeleton.Num() == BoneVisibilityStates.Num() );
-
-	const UAnimTree* Tree = Cast<UAnimTree>(Animations);
-
-	const INT NumBones = LocalAtoms.Num();
-
-	/** Keep track of which bones have been processed for fast look up */
-	BYTE BoneProcessed[MAX_BONES];
-	appMemzero(BoneProcessed, NumBones * sizeof(BYTE));
-
-	// Cache this once
-	AWorldInfo* WorldInfo = GWorld->GetWorldInfo();
-
-	// If bIgnoreControllersWhenNotRendered is true, set bForceIgnore if the Owner has not been drawn recently.
-	const UBOOL bRenderedRecently	= (GIsGame && bRecentlyRendered) || GIsEditor;
-	const UBOOL bForceIgnore		= GIsGame && bIgnoreControllersWhenNotRendered && !bRenderedRecently;
-
-// 	debugf(TEXT("(ComposeSkeleton) [%3.3f] SkelMesh: %s"), GWorld->GetWorldInfo()->TimeSeconds, *SkeletalMesh->GetName());
-
-	// Special case here - if we have no physics, or are in editor (not PIE), update pre _and_ post phys controls now, because BlendInPhysics won't be run
-	UBOOL bDoPostPhysControls = ( !DoesBlendPhysics() ) || (GIsEditor && !GIsGame);
-
-	UBOOL bApplyControllers = Tree && !bIgnoreControllers && !bForceIgnore;
-
-	// Build in 3 passes.
-	FBoneAtom* LocalTransformsData = LocalAtoms.GetTypedData(); 
-	FBoneAtom* SpaceBasesData = SpaceBases.GetTypedData();
-	for(INT i=0; i<ComposeOrderedRequiredBones.Num(); i++)
-	{
-		const INT BoneIndex = ComposeOrderedRequiredBones(i);
-		PREFETCH(SpaceBasesData + BoneIndex);
-
-		// Mark bone as processed
-		BoneProcessed[BoneIndex] = 1;
-
-		if( BoneIndex != 0 )
-		{
-			// For all bones below the root, final component-space transform is relative transform * component-space transform of parent.
-			const INT ParentIndex = SkeletalMesh->RefSkeleton(BoneIndex).ParentIndex;
-			PREFETCH(SpaceBasesData + ParentIndex);
-
-			// Check the precondition that Parents occur before Children in the RequiredBones array.
-			checkSlow(BoneProcessed[ParentIndex] == 1);
-
-			FBoneAtom::Multiply(SpaceBasesData + BoneIndex, LocalTransformsData + BoneIndex, SpaceBasesData + ParentIndex);
-		}
-		else
-		{
-			// For root bone, just read bone atom as component-space transform.
-			SpaceBases(0) = LocalAtoms(0);
-		}
-
-		// If we have an AnimTree, and we are not ignoring controllers, apply any SkelControls in the tree now.
-		if( bApplyControllers )
-		{
-			ApplyControllersForBoneIndex(BoneIndex, TRUE, bDoPostPhysControls, Tree, bRenderedRecently, BoneProcessed);
-		}
-
-		checkSlow( SpaceBases(BoneIndex).IsRotationNormalized() );
-		checkSlow( !SpaceBases(BoneIndex).ContainsNaN() );
-	}
-}
-
-/** 
- *	Utility for iterating over all SkelControls in the Animations AnimTree of this SkeletalMeshComponent.
- *	Assumes that bTickStatus has already been toggled outside of this function.
- */
-void USkeletalMeshComponent::TickSkelControls(FLOAT DeltaSeconds)
-{
-	SCOPE_CYCLE_COUNTER(STAT_SkelControlTickTime);
-
-	UAnimTree* RESTRICT AnimTree = Cast<UAnimTree>(Animations);
-	if( AnimTree )
-	{
-		INT const NumSkelControls = SkelControlTickArray.Num();
-#if CONSOLE
-		// prefetch the initial iteration
-		if( NumSkelControls > 0 )
-		{
-			BYTE* RESTRICT Address = (BYTE* RESTRICT)SkelControlTickArray(0);
-			CONSOLE_PREFETCH(Address);
-			CONSOLE_PREFETCH_NEXT_CACHE_LINE(Address);
-		}
 #endif
-
-		for(INT i=0; i<NumSkelControls; i++)
-		{
-			USkelControlBase* Control = SkelControlTickArray(i);
-
-#if CONSOLE
-			// prefetch the next iteration
-			if( i+1 < NumSkelControls )
-			{
-				BYTE* RESTRICT Address = (BYTE* RESTRICT)SkelControlTickArray(i+1);
-				CONSOLE_PREFETCH(Address);
-				CONSOLE_PREFETCH_NEXT_CACHE_LINE(Address);
-			}
-#endif
-
-			Control->TickSkelControl(DeltaSeconds, this);
-		}
-	}
-}
-
-/** Uses the current AnimTree to update the ActiveMorphs array of morph targets to apply to the SkeletalMesh. */
-void USkeletalMeshComponent::UpdateActiveMorphs()
-{
-	ActiveMorphs.Empty();
-
-	// update tree first
-	UAnimTree* AnimTree = Cast<UAnimTree>(Animations);
-	if(AnimTree)
-	{
-		AnimTree->GetTreeActiveMorphs( ActiveMorphs );
-	}
-
-	// if refpose, do not include animation morph data
-	if ( !bForceRefpose )
-	{
-		// add activecurve morphs to active morphs
-		// do not overwrite anything that exists in tree morphs
-		if ( ActiveCurveMorphs.Num() > 0 )
-		{
-			// update material here 
-			// temporarily doing this until we consolidate the tree morphs
-			// for now, I wouldn't like to over
-			// some of tree morphs
-			UBOOL bSameFound;
-			for ( INT I=0; I<ActiveCurveMorphs.Num(); ++I )
-			{
-				bSameFound = FALSE;
-				// I don't want to overwrite target info if tree already uses this
-				// So check if Target is same or not, if same target, then do not add to the list
-				for ( INT J=0;J<ActiveMorphs.Num(); ++J )
-				{
-					if ( ActiveCurveMorphs(I).Target == ActiveMorphs(J).Target )
-					{
-						debugf( NAME_DevAnim, TEXT("ERROR: Same Morph Target (%s) is used in the morph node. Ignoring animation morph data."), *ActiveCurveMorphs(I).Target->GetFName().GetNameString());
-						bSameFound = TRUE;
-						break;
-					}
-				}
-
-				// if not used by tree, then update material and add to ActiveMorphs
-				if ( bSameFound == FALSE )
-				{
-					if ( ActiveCurveMorphs(I).Target )
-					{
-						UpdateMorphTargetMaterial(ActiveCurveMorphs(I).Target, ActiveCurveMorphs(I).Weight );
-						ActiveMorphs.AddItem(ActiveCurveMorphs(I));
-					}
-				}
-			}
-		}
-	}
-}
 
 /** Performs per-frame FaceFX processing. */
 void USkeletalMeshComponent::UpdateFaceFX( TArray<FBoneAtom>& LocalTransforms, UBOOL bTickFaceFX )
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	FComponentFaceFX* State = static_cast<FComponentFaceFX*>(FaceFXActorInstance);
+	if (!State || !State->Player.IsPlaying())
+	{
+		return;
+	}
+	UBOOL bReachedEnd = FALSE;
+	if (bTickFaceFX)
+	{
+		const DOUBLE Now = FaceFXTime(Owner);
+		const FLOAT AnimStart = State->Player.GetAnimStart();
+		if (!State->bStartedClock)
+		{
+			State->bStartedClock = TRUE;
+			State->StartTime = Now;
+		}
+		if (CachedFaceFXAudioComp && CachedFaceFXAudioComp->SoundCue &&
+			CachedFaceFXAudioComp->PlaybackTime != 0.f && !CachedFaceFXAudioComp->bFinished && !GIsBenchmarking)
+		{
+			State->SampleTime = CachedFaceFXAudioComp->PlaybackTime;
+			State->StartTime = Now - (State->SampleTime - AnimStart);
+		}
+		else
+		{
+			State->SampleTime = AnimStart + static_cast<FLOAT>(Now - State->StartTime);
+		}
+		bReachedEnd = State->SampleTime >= State->Player.GetAnimEnd();
+	}
+	State->Player.Sample(State->SampleTime);
+	for (INT Index = 0; Index < State->BoneIndices.Num(); ++Index)
+	{
+		const INT MeshIndex = State->BoneIndices(Index);
+		if (!LocalTransforms.IsValidIndex(MeshIndex))
+		{
+			continue;
+		}
+		const auto Pose = State->Player.GetBone(Index);
+		const FVector Position(Pose.Position[0], -Pose.Position[1], Pose.Position[2]);
+		const FQuat Rotation(Pose.Rotation[0], -Pose.Rotation[1], Pose.Rotation[2], Pose.Rotation[3]);
+		if (FaceFXBlendMode == FXBM_Additive)
+		{
+			const auto& Ref = State->Player.GetActor()->Bones[Index].Reference;
+			const FVector RefPosition(Ref.Position[0], -Ref.Position[1], Ref.Position[2]);
+			const FQuat RefRotation(Ref.Rotation[0], -Ref.Rotation[1], Ref.Rotation[2], Ref.Rotation[3]);
+			LocalTransforms(MeshIndex).AccumulateWithAdditiveScale(FBoneAtom(Rotation, Position) - FBoneAtom(RefRotation, RefPosition));
+		}
+		else
+		{
+			LocalTransforms(MeshIndex).SetComponents(Rotation, Position);
+		}
+	}
+	if (bReachedEnd)
+	{
+		StopFaceFXAnim();
+	}
+	else if (bTickFaceFX && !State->bStartedAudio && State->SampleTime >= 0.f)
+	{
+		State->bStartedAudio = TRUE;
+		if (CachedFaceFXAudioComp && CachedFaceFXAudioComp->SoundCue)
+		{
+			CachedFaceFXAudioComp->SubtitlePriority = FaceFXSubtitlePriority;
+			CachedFaceFXAudioComp->Play();
+		}
+	}
+#elif WITH_FACEFX_SDK
 	// Note: SkeletalMesh and SkeletalMesh->FaceFXAsset cannot be NULL when 
 	// this is called.
 	if( FaceFXActorInstance )
@@ -3050,7 +2485,53 @@ void USkeletalMeshComponent::UpdateFaceFX( TArray<FBoneAtom>& LocalTransforms, U
 
 UBOOL USkeletalMeshComponent::PlayFaceFXAnim(UFaceFXAnimSet* FaceFXAnimSetRef, const FString& AnimName, const FString& GroupName,class USoundCue* SoundCueToPlay)
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	if (!SkeletalMesh || !SkeletalMesh->FaceFXAsset)
+	{
+		return FALSE;
+	}
+	StopFaceFXAnim();
+	UFaceFXAsset& Asset = *SkeletalMesh->FaceFXAsset;
+	FComponentFaceFX* Instance = PrepareFaceFXInstance(*this);
+	if (!Instance)
+	{
+		return FALSE;
+	}
+	const FActor* Actor = Instance->Actor;
+	if (FaceFXAnimSetRef)
+	{
+		Asset.MountFaceFXAnimSet(FaceFXAnimSetRef);
+	}
+	UFaceFXAnimSet* MountedSet = NULL;
+	const FAnim* Anim = UE3::FaceFX::FindRetailAnim(Asset, *Actor, TCHAR_TO_ANSI(*GroupName), TCHAR_TO_ANSI(*AnimName), MountedSet);
+	if (!Anim)
+	{
+		warnf(TEXT("FaceFX %s has no sequence %s.%s"), *Asset.GetPathName(), *GroupName, *AnimName);
+		return FALSE;
+	}
+	FComponentFaceFX& State = *Instance;
+	UE3::FaceFX::FPlaybackError Error;
+	if (!State.Player.Play(*Actor, *Anim, Error))
+	{
+		warnf(TEXT("FaceFX %s, sequence %s.%s: %s %s (%d)"), *Asset.GetPathName(), *GroupName, *AnimName,
+			ANSI_TO_TCHAR(Error.Reason), ANSI_TO_TCHAR(Error.Name.c_str()), Error.Type);
+		return FALSE;
+	}
+	State.SampleTime = State.Player.GetAnimStart();
+	State.bStartedAudio = FALSE;
+	State.bStartedClock = FALSE;
+	if (Owner)
+	{
+		CachedFaceFXAudioComp = GIsEditor && !GWorld->HasBegunPlay()
+			? Owner->PreviewGetFaceFXAudioComponent() : Owner->eventGetFaceFXAudioComponent();
+		if (CachedFaceFXAudioComp)
+		{
+			CachedFaceFXAudioComp->Stop();
+			CachedFaceFXAudioComp->SoundCue = SoundCueToPlay ? SoundCueToPlay : ResolveFaceFXSound(*Anim, Asset, MountedSet);
+		}
+	}
+	return TRUE;
+#elif WITH_FACEFX_SDK
 	//debugf(TEXT("PlayFaceFXAnim on: %s, AnimSet: %s, GroupName: %s, AnimName: %s SoundCueToPlay: %s"), *Owner->GetName(), *FaceFXAnimSetRef->GetFullName(), *GroupName, *AnimName, *SoundCueToPlay->GetFullName() );
 	SCOPE_CYCLE_COUNTER(STAT_FaceFX_PlayAnim);
 
@@ -3171,14 +2652,25 @@ UBOOL USkeletalMeshComponent::PlayFaceFXAnim(UFaceFXAnimSet* FaceFXAnimSetRef, c
 			StopFaceFXAnim();
 		}
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 	return FALSE;
 }
 
 void USkeletalMeshComponent::StopFaceFXAnim( void )
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	if (CachedFaceFXAudioComp)
+	{
+		CachedFaceFXAudioComp->Stop();
+		CachedFaceFXAudioComp->SoundCue = NULL;
+		CachedFaceFXAudioComp = NULL;
+	}
+	if (FComponentFaceFX* State = static_cast<FComponentFaceFX*>(FaceFXActorInstance))
+	{
+		State->Player.Stop();
+	}
+#elif WITH_FACEFX_SDK
 	if( FaceFXActorInstance )
 	{
 		//debugf(TEXT("StopFaceFXAnim on: %s AnimName: %s"), *Owner->GetName(), FaceFXActorInstance->GetAnimPlayer().GetCurrentAnimName().GetAsCstr());
@@ -3195,14 +2687,17 @@ void USkeletalMeshComponent::StopFaceFXAnim( void )
 		// Stop the animation playback.
 		FaceFXActorInstance->StopAnim();
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 }
 
 
 /** Returns TRUE if Face FX is currently playing an animation */
 UBOOL USkeletalMeshComponent::IsPlayingFaceFXAnim()
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	const FComponentFaceFX* State = static_cast<const FComponentFaceFX*>(FaceFXActorInstance);
+	return State && State->Player.IsPlaying();
+#elif WITH_FACEFX_SDK
 	if( !FaceFXActorInstance )
 	{
 		return FALSE;
@@ -3217,15 +2712,15 @@ UBOOL USkeletalMeshComponent::IsPlayingFaceFXAnim()
 
 void USkeletalMeshComponent::DeclareFaceFXRegister( const FString& RegName )
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	// This will not add duplicate entries.
 	FFaceFXRegMap::AddRegisterMapping(*RegName);
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 }
 
 FLOAT USkeletalMeshComponent::GetFaceFXRegister( const FString& RegName )
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	if( FaceFXActorInstance )
 	{
 		FFaceFXRegMapEntry* pRegMapEntry = FFaceFXRegMap::GetRegisterMapping(*RegName);
@@ -3238,13 +2733,13 @@ FLOAT USkeletalMeshComponent::GetFaceFXRegister( const FString& RegName )
 			debugf(TEXT("FaceFX: WARNING Attempt to read from undeclared register %s"), *RegName);
 		}
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 	return 0.0f;
 }
 
 void USkeletalMeshComponent::SetFaceFXRegister( const FString& RegName, FLOAT RegVal, BYTE RegOp, FLOAT InterpDuration )
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	if( FaceFXActorInstance )
 	{
 		FFaceFXRegMapEntry* pRegMapEntry = FFaceFXRegMap::GetRegisterMapping(*RegName);
@@ -3273,12 +2768,12 @@ void USkeletalMeshComponent::SetFaceFXRegister( const FString& RegName, FLOAT Re
 			debugf(TEXT("FaceFX: WARNING Attempt to write to undeclared register %s"), *RegName);
 		}
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 }
 
 void USkeletalMeshComponent::SetFaceFXRegisterEx( const FString& RegName, BYTE RegOp, FLOAT FirstValue, FLOAT FirstInterpDuration, FLOAT NextValue, FLOAT NextInterpDuration )
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	if( FaceFXActorInstance )
 	{
 		FFaceFXRegMapEntry* pRegMapEntry = FFaceFXRegMap::GetRegisterMapping(*RegName);
@@ -3308,62 +2803,10 @@ void USkeletalMeshComponent::SetFaceFXRegisterEx( const FString& RegName, BYTE R
 			debugf(TEXT("FaceFX: WARNING Attempt to write to undeclared register %s"), *RegName);
 		}
 	}
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 }
 
-/** Takes sorted array Base and then adds any elements from sorted array Insert which is missing from it, preserving order. */
-static void MergeInByteArray(TArray<BYTE>& BaseArray, TArray<BYTE>& InsertArray)
-{
-	// Then we merge them into the array of required bones.
-	INT BaseBonePos = 0;
-	INT InsertBonePos = 0;
-
-	// Iterate over each of the bones we need.
-	while( InsertBonePos < InsertArray.Num() )
-	{
-		// Find index of physics bone
-		BYTE InsertByte = InsertArray(InsertBonePos);
-
-		// If at end of BaseArray array - just append.
-		if( BaseBonePos == BaseArray.Num() )
-		{
-			BaseArray.AddItem(InsertByte);
-			BaseBonePos++;
-			InsertBonePos++;
-		}
-		// If in the middle of BaseArray, merge together.
-		else
-		{
-			// Check that the BaseArray array is strictly increasing, otherwise merge code does not work.
-			check( BaseBonePos == 0 || BaseArray(BaseBonePos-1) < BaseArray(BaseBonePos) );
-
-			// Get next required bone index.
-			BYTE BaseByte = BaseArray(BaseBonePos);
-
-			// We have a bone in BaseArray not required by Insert. Thats ok - skip.
-			if( BaseByte < InsertByte )
-			{
-				BaseBonePos++;
-			}
-			// Bone required by Insert is in 
-			else if(BaseByte == InsertByte )
-			{
-				BaseBonePos++;
-				InsertBonePos++;
-			}
-			// Bone required by Insert is missing - insert it now.
-			else // BaseByte > InsertByte
-			{
-				BaseArray.Insert(BaseBonePos);
-				BaseArray(BaseBonePos) = InsertByte;
-
-				BaseBonePos++;
-				InsertBonePos++;
-			}
-		}
-	}
-}
-
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::RebuildVisibilityArray()
 {
 	// If the BoneVisibilityStates array has a 0 for a parent bone, all children bones are meant to be hidden as well
@@ -3395,124 +2838,7 @@ void USkeletalMeshComponent::RebuildVisibilityArray()
 		}
 	}
 }
-
-/** Recalculates the RequiredBones array in this SkeletalMeshComponent based on current SkeletalMesh, LOD and PhysicsAsset. */
-void USkeletalMeshComponent::RecalcRequiredBones(INT LODIndex)
-{
-	// The list of bones we want is taken from the predicted LOD level.
-	FStaticLODModel& LODModel = SkeletalMesh->LODModels(LODIndex);
-	if (LODInfo.IsValidIndex(LODIndex))
-	{
-		const FSkelMeshComponentLODInfo& MeshCompLODInfo = LODInfo(LODIndex);
-
-		// The LODModel.RequiredBones array only includes bones that are desired for that LOD level.
-		// They are also in strictly increasing order, which also infers parents-before-children.
-		if (MeshCompLODInfo.bAlwaysUseInstanceWeights && MeshCompLODInfo.InstanceWeightUsage == IWU_FullSwap)
-		{
-			check(MeshCompLODInfo.InstanceWeightIdx < LODModel.VertexInfluences.Num());
-			RequiredBones = LODModel.VertexInfluences(MeshCompLODInfo.InstanceWeightIdx).RequiredBones;
-		}
-		else
-		{
-			RequiredBones = LODModel.RequiredBones;
-		}
-	}
-	else
-	{
-		RequiredBones = LODModel.RequiredBones;
-	}
-
-	// If we have a PhysicsAsset, we also need to make sure that all the bones used by it are always updated, as its used
-	// by line checks etc. We might also want to kick in the physics, which means having valid bone transforms.
-	if(PhysicsAsset)
-	{
-		TArray<BYTE> PhysAssetBones;
-		for(INT i=0; i<PhysicsAsset->BodySetup.Num(); i++ )
-		{
-			INT PhysBoneIndex = SkeletalMesh->MatchRefBone( PhysicsAsset->BodySetup(i)->BoneName );
-			if(PhysBoneIndex != INDEX_NONE)
-			{
-				PhysAssetBones.AddItem(PhysBoneIndex);
-			}	
-		}
-
-		// Then sort array of required bones in hierarchy order
-		Sort<USE_COMPARE_CONSTREF(BYTE, UnSkeletalComponent)>( &PhysAssetBones(0), PhysAssetBones.Num() );
-
-		// Make sure all of these are in RequiredBones.
-		MergeInByteArray(RequiredBones, PhysAssetBones);
-	}
-
-	// Make sure that bones with per-poly collision are also always updated.
-	if(SkeletalMesh->PerPolyCollisionBones.Num() > 0)
-	{
-		TArray<BYTE> PerPolyCollisionBones;
-		for(INT i=0; i<SkeletalMesh->PerPolyCollisionBones.Num(); i++ )
-		{
-			INT PerPolyBoneIndex = SkeletalMesh->MatchRefBone( SkeletalMesh->PerPolyCollisionBones(i) );
-			if(PerPolyBoneIndex != INDEX_NONE)
-			{
-				PerPolyCollisionBones.AddItem(PerPolyBoneIndex);
-			}	
-		}
-
-		// Once again, sort and merge.
-		Sort<USE_COMPARE_CONSTREF(BYTE, UnSkeletalComponent)>( &PerPolyCollisionBones(0), PerPolyCollisionBones.Num() );
-		MergeInByteArray(RequiredBones, PerPolyCollisionBones);
-	}
-
-	// Purge invisible bones and their children
-	// this has to be done before mirror table check/phsysics body checks
-	// mirror table/phys body ones has to be calculated
-	{
-		check(BoneVisibilityStates.Num() == SkeletalMesh->RefSkeleton.Num());
-
-		INT VisibleBoneWriteIndex = 0;
-		for (INT i = 0; i < RequiredBones.Num(); ++i)
-		{
-			BYTE CurBoneIndex = RequiredBones(i);
-
-			// Current bone visible?
-			if (BoneVisibilityStates(CurBoneIndex) == BVS_Visible)
-			{
-				RequiredBones(VisibleBoneWriteIndex++) = CurBoneIndex;
-			}
-		}
-
-		// Remove any trailing junk in the RequiredBones array
-		const INT NumBonesHidden = RequiredBones.Num() - VisibleBoneWriteIndex;
-		if (NumBonesHidden > 0)
-		{
-			RequiredBones.Remove(VisibleBoneWriteIndex, NumBonesHidden);
-		}
-	}
-
-	// Add in any bones that may be required when mirroring.
-	// JTODO: This is only required if there are mirroring nodes in the tree, but hard to know...
-	if(SkeletalMesh->SkelMirrorTable.Num() == LocalAtoms.Num())
-	{
-		TArray<BYTE> MirroredDesiredBones;
-		MirroredDesiredBones.Add(RequiredBones.Num());
-
-		// Look up each bone in the mirroring table.
-		for(INT i=0; i<RequiredBones.Num(); i++)
-		{
-			MirroredDesiredBones(i) = SkeletalMesh->SkelMirrorTable(RequiredBones(i)).SourceIndex;
-		}
-
-		// Sort to ensure strictly increasing order.
-		Sort<USE_COMPARE_CONSTREF(BYTE, UnSkeletalComponent)>(&MirroredDesiredBones(0), MirroredDesiredBones.Num());
-
-		// Make sure all of these are in RequiredBones, and 
-		MergeInByteArray(RequiredBones, MirroredDesiredBones);
-	}
-
-	// Ensure that we have a complete hierarchy down to those bones.
-	UAnimNode::EnsureParentsPresent(RequiredBones, SkeletalMesh);
-
-	// Required Bones array updated, we need to update the ones for 3 pass composing.
-	bUpdateComposeSkeletonPasses = TRUE;
-}
+#endif
 
 #if PERF_ENABLE_GETBONEATOM_STATS || PERF_ENABLE_INITANIM_STATS
 IMPLEMENT_COMPARE_CONSTREF( FAnimNodeTimeStat, UnSkeletalComponent, { return (B.NodeExclusiveTime > A.NodeExclusiveTime) ? 1 : -1; } )
@@ -3529,6 +2855,7 @@ static FRotator AccumRMRotation;
 
 void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& ExtractedRootMotionDelta, INT& bHasRootMotion )
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// If an interp curve has been setup to use, use that instead of the extracted root motion from the bone atoms
 	// Only usable for pawns mesh right now
 	APawn* PawnOwner = Cast<APawn>(GetOwner());
@@ -3570,6 +2897,7 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 #endif
 
 	}
+#endif
 
 	// Root motion movement is done only once per tick. 
 	// Because RootMotionDelta is relative to the last time the animation was ticked. 
@@ -3577,7 +2905,11 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 	// UPDATE: Adding support for Matineee root motion. The DeltaTime can be minus as it can go backward.
 	// DeltaTime will the elapsed time since last updated. 
 	// Second condition make sure it allows for Matinee. 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (DeltaTime > 0.f)
+#else
 	if( DeltaTime > 0.f || (GIsEditor && !GIsGame) )
+#endif
 	{
 		// If PendingRMM has changed, set it
 		if( PendingRMM != OldPendingRMM )
@@ -3746,7 +3078,9 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 					// @fixme: delete this - this is for temporary debugging matinee
 					if (GIsEditor && !GIsGame)
 					{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 						debugf(TEXT("Matinee(EnableRootMotion) : Translation (%s), Rotation (%s), RootMotionVelocity(%s), RootMotionDelta(%s)"), *InstantTranslation.ToString(), *DesiredRotation.ToString(), *RootMotionVelocity.ToString(), *RootMotionDelta.ToString());
+#endif
 					}
 #endif
 					// If we have used translation, reset the accumulator.
@@ -3757,11 +3091,21 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 
 					if( bCanDoRotation )
 					{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						Owner->DesiredRotation = Owner->Rotation;
+						APawn* Pawn = Cast<APawn>(Owner);
+						AController* Controller = Pawn != NULL ? Pawn->Controller : NULL;
+						if (Controller != NULL && Controller->bForceDesiredRotation)
+						{
+							Controller->DesiredRotation = Owner->Rotation;
+						}
+#else
 						// Update DesiredRotation for AI Controlled Pawns
 						if( PawnOwner )
 						{
 							PawnOwner->SetDesiredRotation(Owner->Rotation);
 						}
+#endif
 					}
 				}
 			}
@@ -3811,6 +3155,7 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 			}
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Tick Physics right away for RMM_Accel, so there is no frame of lag.
 		// Checking GIsGame because in Editor Matinee can allow Root Motion to be extracted with DeltaTime <= 0.
 		if( RootMotionMode == RMM_Accel && GIsGame && Owner )
@@ -3838,6 +3183,7 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 				}
 			}
 		}
+#endif
 
 		// Track root motion mode changes
 		if( RootMotionMode != PreviousRMM )
@@ -3850,6 +3196,7 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 			}
 			PreviousRMM = RootMotionMode;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// If switching from ShouldBypassSimulatedClientPhysics to not, force a location & velocity update for replication.
 			if( PawnOwner && PawnOwner->bPrevBypassSimulatedClientPhysics && !PawnOwner->ShouldBypassSimulatedClientPhysics())
 			{
@@ -3872,18 +3219,23 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 					Owner->SetBase(OldBase, OldFloor, 0, OldBaseSkelComponent, OldBaseBoneName);
 				}
 			}
+#endif
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if( PawnOwner )
 		{
 			PawnOwner->bPrevBypassSimulatedClientPhysics = PawnOwner->ShouldBypassSimulatedClientPhysics();
 		}
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Notify Owner, if requested, that we have processed Root Motion.
 		if( bNotifyRootMotionProcessed && Owner )
 		{
 			Owner->eventRootMotionProcessed(this);
 		}
+#endif
 	}
 
 #if 0 // DEBUG root Rotation
@@ -3895,6 +3247,7 @@ void USkeletalMeshComponent::ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& Extr
 }
 
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::UpdateMorph( FLOAT DeltaTime, UBOOL bTickFaceFX)
 {
 	// Can't do anything without a SkeletalMesh
@@ -3936,6 +3289,9 @@ void USkeletalMeshComponent::UpdateMorph( FLOAT DeltaTime, UBOOL bTickFaceFX)
  *	@param	bTickFaceFX		Passed to FaceFX to tell it to update facial state based on global clock or wave position.
  *							Set to false if you are forcing a pose outside of this function and do not want it over-ridden.
  */
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::UpdateSkelPose( FLOAT DeltaTime, UBOOL bTickFaceFX )
 {
 	SCOPE_CYCLE_COUNTER(STAT_UpdateSkelPose);
@@ -4328,8 +3684,25 @@ void USkeletalMeshComponent::UpdateSkelPose( FLOAT DeltaTime, UBOOL bTickFaceFX 
 		CachedSpaceBases.Empty();
 	}
 }
+#endif
 
 /** Used by the SkelControlFootPlacement to line-check against the world and find the point to place the foot bone. */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL USkeletalMeshComponent::LegLineCheck(const FVector& Start, const FVector& End, FVector& HitLocation, FVector& HitNormal)
+{
+	if (Owner)
+	{
+		FCheckResult Hit(1.0f);
+		if (!GWorld->SingleLineCheck(Hit, Owner, End, Start, TRACE_AllBlocking))
+		{
+			HitLocation = Hit.Location;
+			HitNormal = Hit.Normal;
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+#else
 UBOOL USkeletalMeshComponent::LegLineCheck(const FVector& Start, const FVector& End, FVector& HitLocation, FVector& HitNormal, const FVector& Extent)
 {
 	if( Owner )
@@ -4357,6 +3730,8 @@ UBOOL USkeletalMeshComponent::LegLineCheck(const FVector& Start, const FVector& 
 
 	return FALSE;
 }
+#endif
+
 
 //
 //	USkeletalMeshComponent::UpdateBounds
@@ -4366,6 +3741,76 @@ UBOOL USkeletalMeshComponent::LegLineCheck(const FVector& Start, const FVector& 
 extern UBOOL GShouldLogOutAFrameOfPhysAssetBoundsUpdate;
 #endif // !FINAL_RELEASE
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::UpdateBounds()
+{
+	if (GWorld->HasBegunPlay() && FramesPhysicsAsleep > 5 && Owner && Owner->Physics == PHYS_RigidBody)
+	{
+		return;
+	}
+
+	FVector DrawScale = Scale * Scale3D;
+	if (Owner)
+	{
+		DrawScale *= Owner->DrawScale * Owner->DrawScale3D;
+	}
+	const UBOOL bCanUsePhysicsAsset = DrawScale.IsUniform() && SpaceBases.Num() > 0;
+
+	if (SkeletalMesh && SkeletalMesh->BoundsPreviewAsset && bCanUsePhysicsAsset)
+	{
+		Bounds = FBoxSphereBounds(SkeletalMesh->BoundsPreviewAsset->CalcAABB(this));
+	}
+	else if (PhysicsAsset && bCanUsePhysicsAsset)
+	{
+		Bounds = FBoxSphereBounds(PhysicsAsset->CalcAABB(this));
+	}
+	else if (ParentAnimComponent && ParentAnimComponent->PhysicsAsset && bCanUsePhysicsAsset)
+	{
+		Bounds = FBoxSphereBounds(ParentAnimComponent->PhysicsAsset->CalcAABB(this));
+		const APawn* const Pawn = Cast<APawn>(Owner);
+		const APlayerController* const Controller = Pawn ? Cast<APlayerController>(Pawn->Controller) : NULL;
+		if (ParentAnimComponent->SkeletalMesh && Controller && !Controller->bCinematicMode)
+		{
+			FBoxSphereBounds ParentMeshBounds = ParentAnimComponent->SkeletalMesh->Bounds;
+			ParentMeshBounds.Origin += RootBoneTranslation;
+			ParentMeshBounds = ParentMeshBounds.TransformBy(LocalToWorld);
+			if (ParentMeshBounds.SphereRadius <= Bounds.SphereRadius)
+			{
+				Bounds = ParentMeshBounds;
+			}
+		}
+	}
+	else if (SkeletalMesh)
+	{
+		FBoxSphereBounds MeshBounds = SkeletalMesh->Bounds;
+		MeshBounds.Origin += RootBoneTranslation;
+		Bounds = MeshBounds.TransformBy(LocalToWorld);
+	}
+	else
+	{
+		Super::UpdateBounds();
+		return;
+	}
+
+	if (SkeletalMesh && SpaceBases.Num())
+	{
+		for (INT Index = 0; Index < SkeletalMesh->PerPolyBoneKDOPs.Num(); ++Index)
+		{
+			const INT Bone = SkeletalMesh->MatchRefBone(SkeletalMesh->PerPolyCollisionBones(Index));
+			FBox BoneBounds;
+			if (Bone != INDEX_NONE && SkeletalMesh->PerPolyBoneKDOPs(Index).KDOPTree.GetRootBound(BoneBounds))
+			{
+				const FMatrix BoneToWorld = GetBoneMatrix(Bone);
+				if (Abs(BoneToWorld.RotDeterminant()) > KINDA_SMALL_NUMBER)
+				{
+					Bounds = Bounds + BoneBounds.TransformBy(BoneToWorld);
+				}
+			}
+		}
+	}
+	UpdateClothBounds();
+}
+#else
 void USkeletalMeshComponent::UpdateBounds()
 {
 	SCOPE_CYCLE_COUNTER(STAT_UpdateSkelMeshBounds);
@@ -4444,7 +3889,11 @@ void USkeletalMeshComponent::UpdateBounds()
 		if(GShouldLogOutAFrameOfPhysAssetBoundsUpdate)
 		{
 			const DOUBLE Time = appSeconds() - Start;
-			INT NumConsiderForBounds = PhysicsAsset->BoundsBodies.Num();		
+#if UE3_RETAIL_NATIVE_LOOKUP
+			const INT NumConsiderForBounds = PhysicsAsset->BodySetup.Num();
+#else
+			INT NumConsiderForBounds = PhysicsAsset->BoundsBodies.Num();
+#endif
 			debugf(TEXT("PA_BOUNDS: %s %s %s %f ms  Bodies: %u  NumConsiderForBounds: %u"), *GetPathName(), *GetDetailedInfo(), *PhysicsAsset->GetName(), Time * 1000.f, PhysicsAsset->BodySetup.Num(), NumConsiderForBounds);
 		}
 #endif // !FINAL_RELEASE
@@ -4528,8 +3977,11 @@ void USkeletalMeshComponent::UpdateBounds()
 #endif
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	Bounds.BoxExtent *= BoundsScale;
 	Bounds.SphereRadius *= BoundsScale;
+#endif
+
 
 #if !FINAL_RELEASE
 	const DOUBLE Start = appSeconds();
@@ -4546,62 +3998,14 @@ void USkeletalMeshComponent::UpdateBounds()
 	UpdateApexClothingBounds();
 #endif
 }
+#endif
 
-FMatrix USkeletalMeshComponent::GetBoneMatrix(DWORD BoneIdx) const
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+FBoneAtom USkeletalMeshComponent::GetBoneAtom(DWORD BoneIndex) const
 {
-	// Handle case of use a ParentAnimComponent - get bone matrix from there.
-	if(ParentAnimComponent)
-	{
-		if(BoneIdx < (DWORD)ParentBoneMap.Num())
-		{
-			INT ParentBoneIndex = ParentBoneMap(BoneIdx);
-
-			// If ParentBoneIndex is valid, grab matrix from ParentAnimComponent.
-			if(	ParentBoneIndex != INDEX_NONE && 
-				ParentBoneIndex < ParentAnimComponent->SpaceBases.Num())
-			{
-				return ParentAnimComponent->SpaceBases(ParentBoneIndex).ToMatrix() * LocalToWorld;
-			}
-			else
-			{
-#if !PS3 // will be caught on PC, hopefully
-				debugf(NAME_Warning, TEXT("GetBoneMatrix : ParentBoneIndex(%d) out of range of ParentAnimComponent->SpaceBases for %s owned by %s (%s)"), BoneIdx, *GetName(), *Owner->GetName(), *SkeletalMesh->GetFName().ToString());
-#endif
-				return FMatrix::Identity;
-			}
-		}
-		else
-		{
-#if !PS3 // will be caught on PC, hopefully
-			debugf( NAME_Warning, TEXT("GetBoneMatrix : BoneIndex(%d) out of range of ParentBoneMap for %s (%s)"), BoneIdx, *this->GetFName().ToString(), *SkeletalMesh->GetFName().ToString() );
-#endif
-			return FMatrix::Identity;
-		}
-	}
-	else
-	{
-		if( SpaceBases.Num() && BoneIdx < (DWORD)SpaceBases.Num() )
-		{
-			return SpaceBases(BoneIdx).ToMatrix() * LocalToWorld;
-		}
-		else
-		{
-#if !PS3 // will be caught on PC, hopefully
-			debugf( NAME_Warning, TEXT("GetBoneMatrix : BoneIndex(%d) out of range of SpaceBases for %s (%s) owned by %s"), BoneIdx, *this->GetFName().ToString(), this->SkeletalMesh?*this->SkeletalMesh->GetFullName():TEXT("NULL"), this->Owner?*this->Owner->GetFName().ToString():TEXT("NULL") );
-#endif
-			return FMatrix::Identity;
-		}
-	}
+	return FBoneAtom(GetBoneMatrix(BoneIndex));
 }
-
-void USkeletalMeshComponent::execGetBoneMatrix( FFrame& Stack, RESULT_DECL )
-{
-	P_GET_INT(BoneIdx);
-	P_FINISH;
-
-	*(FMatrix*)Result = GetBoneMatrix(BoneIdx);
-}
-
+#else
 FBoneAtom USkeletalMeshComponent::GetBoneAtom(DWORD BoneIdx) const
 {
 	// Handle case of use a ParentAnimComponent - get bone matrix from there.
@@ -4667,26 +4071,7 @@ FBoneAtom USkeletalMeshComponent::GetBoneAtom(DWORD BoneIdx) const
 		}
 	}
 }
-
-/**
- * Find the index of bone by name. Looks in the current SkeletalMesh being used by this SkeletalMeshComponent.
- * 
- * @param BoneName Name of bone to look up
- * 
- * @return Index of the named bone in the current SkeletalMesh. Will return INDEX_NONE if bone not found.
- *
- * @see USkeletalMesh::MatchRefBone.
- */
-INT USkeletalMeshComponent::MatchRefBone( FName BoneName) const
-{
-	INT BoneIndex = INDEX_NONE;
-	if ( BoneName != NAME_None && SkeletalMesh )
-	{
-		BoneIndex = SkeletalMesh->MatchRefBone( BoneName );
-	}
-
-	return BoneIndex;
-}
+#endif
 
 void USkeletalMeshComponent::execMatchRefBone( FFrame& Stack, RESULT_DECL )
 {
@@ -4794,6 +4179,65 @@ void USkeletalMeshComponent::execGetRefPosePosition(FFrame& Stack, RESULT_DECL)
 	}
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* InSkelMesh,UBOOL bKeepSpaceBases)
+{
+	USkeletalMesh* const OldMesh = SkeletalMesh;
+	if (InSkelMesh == OldMesh)
+	{
+		return;
+	}
+
+	TArray<FMatrix> OldSpaceBases;
+	if (bKeepSpaceBases && OldMesh)
+	{
+		OldSpaceBases = SpaceBases;
+	}
+
+#if UE3_RETAIL_OPEN_FACEFX
+	if (FaceFXActorInstance)
+	{
+		DestroyFaceFXInstance(*this);
+	}
+#elif WITH_FACEFX_SDK
+	if (FaceFXActorInstance)
+	{
+		delete FaceFXActorInstance;
+		FaceFXActorInstance = NULL;
+	}
+#endif
+	{
+		FComponentReattachContext Reattach(this);
+		const FMatrix OldMeshTransform = OldMesh
+			? (bForceRawOffset ? FMatrix::Identity : FTranslationMatrix(OldMesh->Origin)) * FRotationMatrix(OldMesh->RotOrigin)
+			: FMatrix::Identity;
+
+		SkeletalMesh = InSkelMesh;
+		SpaceBases.Empty();
+		InitAnimTree(TRUE);
+
+		const FMatrix OldOffset = OldMeshTransform.Inverse() * LocalToWorld;
+		LocalToWorld = SkeletalMesh
+			? (bForceRawOffset ? FMatrix::Identity : FTranslationMatrix(SkeletalMesh->Origin)) * FRotationMatrix(SkeletalMesh->RotOrigin) * OldOffset
+			: OldOffset;
+
+		UpdateParentBoneMap();
+		bRequiredBonesUpToDate = FALSE;
+	}
+
+	if (OldSpaceBases.Num() && SpaceBases.Num())
+	{
+		for (INT Bone = 0; Bone < OldMesh->RefSkeleton.Num(); ++Bone)
+		{
+			const INT NewIndex = SkeletalMesh->MatchRefBone(OldMesh->RefSkeleton(Bone).Name);
+			if (NewIndex != INDEX_NONE)
+			{
+				SpaceBases(NewIndex) = OldSpaceBases(Bone);
+			}
+		}
+	}
+}
+#else
 /**
  *	Sets the SkeletalMesh used by this SkeletalMeshComponent.
  *	Will also update ParentBoneMap, if we are using a ParentAnimComponent. 
@@ -4832,7 +4276,9 @@ void USkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* InSkelMesh, UBOOL bK
 		OldSpaceBases = SpaceBases;
 	}
 
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	DestroyFaceFXInstance(*this);
+#elif WITH_FACEFX_SDK
 	// Wipe out our existing FaceFX instance if we have one, since our skeletal mesh is changing.  It will be
 	// created again in the reattachment phase below (FComponentReattachContext)
 	if( FaceFXActorInstance != NULL )
@@ -4840,7 +4286,7 @@ void USkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* InSkelMesh, UBOOL bK
 		delete FaceFXActorInstance;
 		FaceFXActorInstance = NULL;
 	}
-#endif //WITH_FACEFX
+#endif //WITH_FACEFX_SDK
 
 	{
 		FMatrix OldSkelMatrix;
@@ -4957,15 +4403,17 @@ void USkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* InSkelMesh, UBOOL bK
 	InitMorphTargets();
 	InitLODInfos();
 
+#if !UE3_RETAIL_TD
 	// Notify the streaming system. Don't use Update(), because this may be the first time the mesh has been set
 	// and the component may have to be added to the streaming system for the first time.
 	GStreamingManager->NotifyPrimitiveAttached( this, DPT_Spawned );
+#endif
 
 #if _XBOX && TRACE_SETSKELMESH
 	XTraceStopRecording();
 #endif
 }
-
+#endif
 
 /**
  *	Sets the PhysicsAsset used by this SkeletalMeshComponent.
@@ -4973,6 +4421,41 @@ void USkeletalMeshComponent::SetSkeletalMesh(USkeletalMesh* InSkelMesh, UBOOL bK
  * @param InPhysicsAsset	New PhysicsAsset to use for SkeletalMeshComponent.
  * @param bForceReInit		Force asset to be re-initialised.
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USkeletalMeshComponent::SetPhysicsAsset(UPhysicsAsset* InPhysicsAsset,UBOOL bForceReInit)
+{
+	if (!bForceReInit && InPhysicsAsset == PhysicsAsset && (!bHasPhysicsAssetInstance || PhysicsAssetInstance))
+	{
+		return;
+	}
+
+	if (bHasPhysicsAssetInstance)
+	{
+		TermArticulated(NULL);
+		{
+			FPrimitiveSceneAttachmentContext Reattach(this);
+			PhysicsAsset = InPhysicsAsset;
+		}
+		if (PhysicsAsset && SkeletalMesh)
+		{
+			const INT BoneCount = SkeletalMesh->RefSkeleton.Num();
+			RequiredBones.Empty();
+			RequiredBones.Add(BoneCount);
+			for (INT Index = 0; Index < BoneCount; ++Index)
+			{
+				RequiredBones(Index) = Index;
+			}
+			UpdateSkelPose();
+			InitArticulated(bSkelCompFixed);
+		}
+	}
+	else
+	{
+		PhysicsAsset = InPhysicsAsset;
+	}
+	bRequiredBonesUpToDate = FALSE;
+}
+#else
 void USkeletalMeshComponent::SetPhysicsAsset(UPhysicsAsset* InPhysicsAsset, UBOOL bForceReInit)
 {
 #if _XBOX && TRACE_SETPHYSASSET
@@ -5036,6 +4519,7 @@ void USkeletalMeshComponent::SetPhysicsAsset(UPhysicsAsset* InPhysicsAsset, UBOO
 	XTraceStopRecording();
 #endif
 }
+#endif
 
 /** Change whether to force mesh into ref pose (and use cheaper vertex shader) */
 void USkeletalMeshComponent::SetForceRefPose(UBOOL bNewForceRefPose)
@@ -5149,6 +4633,7 @@ UAnimSequence* USkeletalMeshComponent::FindAnimSequence(FName AnimSeqName) const
 /** 
 * Add Curve Keys to ActiveMorph Sets 
 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::ApplyCurveKeys(FCurveKeyArray& CurveKeys)
 {
 	TArray<FActiveMorph>	NewActiveCurveMorphs;
@@ -5219,6 +4704,8 @@ void USkeletalMeshComponent::ApplyCurveKeys(FCurveKeyArray& CurveKeys)
 
 	ActiveCurveMorphs = NewActiveCurveMorphs;
 }
+#endif
+
 /**
  * Find a named MorphTarget from the MorphSets array in the SkeletalMeshComponent.
  * This searches the array in the same way as FindAnimSequence
@@ -5227,6 +4714,25 @@ void USkeletalMeshComponent::ApplyCurveKeys(FCurveKeyArray& CurveKeys)
  *
  * @return Pointer to found MorphTarget. Returns NULL if could not find target with that name.
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UMorphTarget* USkeletalMeshComponent::FindMorphTarget(FName MorphTargetName)
+{
+	if (MorphTargetName != NAME_None)
+	{
+		for (INT Index = MorphSets.Num() - 1; Index >= 0; --Index)
+		{
+			if (UMorphTargetSet* Set = MorphSets(Index))
+			{
+				if (UMorphTarget* Target = Set->FindMorphTarget(MorphTargetName))
+				{
+					return Target;
+				}
+			}
+		}
+	}
+	return NULL;
+}
+#else
 UMorphTarget* USkeletalMeshComponent::FindMorphTarget( FName MorphTargetName )
 {
 	if(MorphTargetName == NAME_None)
@@ -5326,6 +4832,7 @@ void USkeletalMeshComponent::InitMorphTargets()
 		}
 	}
 }
+#endif
 
 /**
 * Update Material Mapping if exists, and update scalara paramter value
@@ -5333,6 +4840,7 @@ void USkeletalMeshComponent::InitMorphTargets()
 * @param MorphTarget kelComponent - SkelComponent to update material for
 * @param Weight - Weight of Scalar Parameter
 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::UpdateMorphTargetMaterial(const UMorphTarget* MorphTarget, const FLOAT Weight)
 {
 	if (MorphTarget->ScalarParameterName!=NAME_None)
@@ -5371,56 +4879,6 @@ void USkeletalMeshComponent::UpdateMorphTargetMaterial(const UMorphTarget* Morph
 		}
 	}
 }
-/**
- *	Set the AnimTree, residing in a package, to use as the template for this SkeletalMeshComponent.
- *	The AnimTree that is passed in is copied and assigned to the Animations pointer in the SkeletalMeshComponent.
- *	NB. This will destroy the currently instanced AnimTree, so it important you don't have any references to it or nodes within it!
- */
-void USkeletalMeshComponent::SetAnimTreeTemplate(UAnimTree* NewTemplate)
-{
-	// If there is a tree instanced at the moment - destroy it.
-	DeleteAnimTree();
-	checkSlow(Animations == NULL);
-
-	if (NewTemplate != NULL)
-	{
-		// Copy template and assign to Animations pointer.
-		if (NewTemplate->bEnablePooling)
-		{	
-			// If we're pooling, set owner to world instead of self
-			Animations = NewTemplate->CopyAnimTree(GWorld, TRUE);
-		}
-		else
-		{
-			Animations = NewTemplate->CopyAnimTree(this);
-		}
-
-		if( Animations != NULL )
-		{
-			// Remember the new template
-			AnimTreeTemplate = NewTemplate;
-			// If successful, initialize the new tree.
-			InitAnimTree(TRUE);
-		}
-		else
-		{
-			debugf(NAME_DevAnim,TEXT("Failed to instance AnimTree Template: %s"), *NewTemplate->GetName() );
-			AnimTreeTemplate = NULL;
-		}
-	}
-	else
-	{
-		AnimTreeTemplate = NULL;
-	}
-
-	// Let our own know that we've updated our AnimTree, if it needs to update any node caching information
-	AActor* Owner = GetOwner();
-	if( Owner )
-	{
-		Owner->eventAnimTreeUpdated(this);
-	}
-}
-
 void USkeletalMeshComponent::UpdateHasValidBodies()
 {
 	// First clear out old data
@@ -5445,6 +4903,8 @@ void USkeletalMeshComponent::UpdateHasValidBodies()
 	}
 }
 
+
+#endif
 
 /** Update mapping table between. Call whenever you change this or the ParentAnimComponent skeletal mesh. */
 void USkeletalMeshComponent::UpdateParentBoneMap()
@@ -5471,283 +4931,6 @@ void USkeletalMeshComponent::UpdateParentBoneMap()
 			{
 				FName BoneName = SkeletalMesh->RefSkeleton(i).Name;
 				ParentBoneMap(i) = ParentMesh->MatchRefBone( BoneName );
-			}
-		}
-	}
-}
-
-#if PERF_ENABLE_INITANIM_STATS
-static FName NAME_BuildParentNodesArray = FName(TEXT("InitAnimTree_BuildParentNodesArray"));
-static FName NAME_InitMorphTargets = FName(TEXT("InitAnimTree_InitMorphTargets"));
-static FName NAME_InitSkelControls = FName(TEXT("InitAnimTree_InitSkelControls"));
-static FName NAME_PostInitAnimTree = FName(TEXT("InitAnimTree_PostInitAnimTree"));
-static FName NAME_BuildTickArray_Setup = FName(TEXT("InitAnimTree_BuildTickArray_Setup"));
-static FName NAME_InitMorphNodes = FName(TEXT("InitAnimTree_InitMorphNodes"));
-#endif
-
-void USkeletalMeshComponent::InitAnimTree(UBOOL bForceReInit)
-{
-	// If not already initialized (or we are forcing a re-init), and we have an AnimTree
-	if( (bForceReInit || !bAnimTreeInitialised) && Animations && (ParentAnimComponent == NULL || bUpdateMorphWhenParentAnimComponentExists))
-	{
-#if PERF_ENABLE_INITANIM_STATS
-		InitAnimStats.Empty();
-		InitAnimStatsTMap.Empty();
-
-		DOUBLE Start = appSeconds();
-#endif
-#define CAPTURE_INITANIMTREE_PERF 0
-#if CAPTURE_INITANIMTREE_PERF
-		FString AnimTreeName = *AnimTreeTemplate->GetPathName();
-		FString CheckName = FString::Printf(TEXT("AT_MarcusLayered"));
-		debugf(TEXT("CAPTURE_INITANIMTREE_PERF AnimTreeName: %s, CheckName: %s"), *AnimTreeName, *CheckName);
-		UBOOL bDoIt = AnimTreeName.InStr(CheckName) != INDEX_NONE;
-		if( bDoIt == TRUE )
-		{
-			GCurrentTraceName = NAME_Game;
-		}
-		else
-		{
-			GCurrentTraceName = NAME_None;
-		}
-
-		appStartCPUTrace( NAME_Game, FALSE, TRUE, 40, NULL );
-#endif
-		// If its an AnimTree, initialize the MorphNodes.
-		UAnimTree* Tree = Cast<UAnimTree>(Animations);
-
-		// See if we need to rebuild animtree tick
-		UBOOL const bRebuildAnimTickArray = (Tree) ? Tree->bRebuildAnimTickArray: FALSE;
-
-		if ( bRebuildAnimTickArray && Tree )
-		{
-			TArray<UAnimNode*> OldAnimNodes;
-			// go around clear all child links
-			Tree->GetNodes(OldAnimNodes, TRUE);
-			for ( INT I=0; I<OldAnimNodes.Num(); ++I )
-			{
-				// if slot node
-				if ( OldAnimNodes(I)->IsA(UAnimNodeSlot::StaticClass()) )
-				{
-					UAnimNodeSlot * SlotNode = Cast<UAnimNodeSlot>(OldAnimNodes(I));
-					if ( SlotNode )
-					{
-						// clear child
-						for (INT I=1; I<SlotNode->Children.Num() ; ++I)
-						{
-							SlotNode->Children(I).Anim = NULL;
-						}
-					}
-				}
-			}
-
-			Tree->bRebuildAnimTickArray = FALSE;
-		}
-
-		// See if our template already has built the parent node array. Otherwise we have to do it here.
-		UBOOL const bParentNodeArrayBuilt = Tree ? (Tree->bParentNodeArrayBuilt && !bRebuildAnimTickArray) : FALSE;
-
-		// Estimate number of nodes for our allocations
-		INT NodeCount = AnimTickArray.Num();
-		UBOOL const bAlreadyHasAnimTickArray = (GIsGame && Tree && Tree->AnimTickArray.Num() > 0 && !bRebuildAnimTickArray);
-
-		if( bAlreadyHasAnimTickArray )
-		{	
-			// Copy the AnimTickArray from our Tree...
-			AnimTickArray = Tree->AnimTickArray;
-			NodeCount = AnimTickArray.Num();
-		}
-
-		// If Parent Node array hasn't been already built, then build it now.
-		// In the editor, always rebuild it, as we maybe we adding/removing nodes.
-		if( !bParentNodeArrayBuilt || (GIsEditor && !GIsGame) )
-		{
-			INITANIM_CUSTOM(NAME_BuildParentNodesArray);
-			// Traverse Tree a first time to build the ParentNodes array in each node.
-			// Hopefully we can serialize this in the future.
-			UAnimNode::CurrentSearchTag++;
-			Animations->BuildParentNodesArray();
-
-			// Keep track that ParentNodes array is up to date, so we don't have to do it in-game at run time.
-			if( Tree )
-			{
-				Tree->bParentNodeArrayBuilt = TRUE;
-			}
-		}
-
-		// Trigger DeferredAnimInit call on relevant nodes
-		InitTag = Animations->NodeInitTag + 1;
-
-		// Build array in tick order. Start by adding root node and call from there.
-		// Only do this in editor, or if we don't have a template to get this data from.
-		if( (GIsEditor && !GIsGame) || !bAlreadyHasAnimTickArray )
-		{
-			INITANIM_CUSTOM(NAME_BuildTickArray_Setup)
-
-			TickTag++;
-
-			AnimTickArray.Empty(NodeCount);
-			Animations->TickArrayIndex = AnimTickArray.AddItem(Animations);
-
-			// Do initialization on Root Node
-			Animations->SkelComponent = this;
-			Animations->NodeTickTag = TickTag;
-			{
-				EXCLUDE_PARENT_TIME
-				// Traverse the tree a second time, build tick order array, and call InitAnim on all the nodes
-				Animations->BuildTickArray(AnimTickArray);
-			}
-
-			// Update our nodecount here, in case we didn't have it before.
-			NodeCount = AnimTickArray.Num();
-
-			// Back up our AnimTickArray in our Tree node, so we don't have to keep building it.
-			if( Tree )
-			{
-				Tree->AnimTickArray = AnimTickArray;
-			}
-		}
-
-		// Reset those arrays as well.
-		AnimTickRelevancyArray.Empty(NodeCount);
-		AnimTickRelevancyArray.AddZeroed(NodeCount);
-		AnimTickWeightsArray.Empty(NodeCount);
-		AnimTickWeightsArray.Add(NodeCount);
-
-		// Call InitAnim on all of the nodes
-		// This needs to be done once the ParentNodes array is setup, as some initialization code calls IsChildOf().
-		{
-			for(INT i=0; i<NodeCount; i++)
-			{
-				AnimTickArray(i)->SkelComponent = this;
-				AnimTickArray(i)->NodeTickTag = TickTag;
-				AnimTickArray(i)->InitAnim(this, NULL);
-			}
-		}
-
-		// init morph targets
-		{
-			INITANIM_CUSTOM(NAME_InitMorphTargets);
-			InitMorphTargets();
-
-			if( Tree )
-			{
-				EXCLUDE_PARENT_TIME
-				INITANIM_CUSTOM(NAME_InitMorphNodes);
-				// Keep track of how many nodes we have
-				Tree->InitTreeMorphNodes(this);
-			}
-		}
-		
-		// Initialize the skeletal controls on the tree.
-		{
-			INITANIM_CUSTOM(NAME_InitSkelControls);
-			InitSkelControls();
-		}
-
-		// if there's an Owner, notify it that our AnimTree was initialized so it can cache references to controllers and such
-		if( Tree != NULL && Owner != NULL )
-		{
-			INITANIM_CUSTOM(NAME_PostInitAnimTree);
-			Owner->eventPostInitAnimTree(this);
-		}
-
-		bAnimTreeInitialised = TRUE;
-
-#if CAPTURE_INITANIMTREE_PERF
-		appStopCPUTrace( NAME_Game );
-#endif
-#if PERF_ENABLE_INITANIM_STATS
-		debugf(TEXT("InitAnimTree: %f (%s using %s)"), (appSeconds() - Start) * 1000.f, *GetPathName(), *SkeletalMesh->GetPathName());
-
-		// Sort results (slowest first)
-		Sort<USE_COMPARE_CONSTREF(FAnimNodeTimeStat,UnSkeletalComponent)>( &InitAnimStats(0), InitAnimStats.Num() );
-
-		debugf(TEXT(" ======= InitAnim - TIMING - %s %s"), *GetPathName(), SkeletalMesh?*SkeletalMesh->GetName():TEXT("NONE"));
-		FLOAT TotalBlendTime = 0.f;
-		for(INT i=0; i<InitAnimStats.Num(); i++)
-		{
-			debugf(TEXT("%fms\t%s"), InitAnimStats(i).NodeExclusiveTime * 1000.f, *InitAnimStats(i).NodeName.ToString());
-			TotalBlendTime += InitAnimStats(i).NodeExclusiveTime;
-		}
-		debugf(TEXT(" ======= Total Exclusive Time: %fms"), TotalBlendTime * 1000.f);
-#endif
-	}
-}
-
-/** 
- *	Iterate over all SkelControls in the AnimTree (Animations) calling InitSkelControl. 
- *	Also sets up the SkelControlIndex array indicating which SkelControl to apply when we reach certain bones.
- */
-void USkeletalMeshComponent::InitSkelControls()
-{
-	// Initialize the SkelControls and the SkelControlIndex array.
-	SkelControlIndex.Reset();
-	PostPhysSkelControlIndex.Reset();
-	SkelControlTickArray.Reset();
-
-	UAnimTree* Tree = Cast<UAnimTree>(Animations);
-	if(SkeletalMesh && Tree && Tree->SkelControlLists.Num() > 0)
-	{
-		INT NumBones = SkeletalMesh->RefSkeleton.Num();
-
-		// Allocate SkelControlIndex array and initialize all elements to '255' - which indicates 'no control'.
-		SkelControlIndex.Add(NumBones);
-		appMemset( &SkelControlIndex(0), 0xFF, sizeof(BYTE) * NumBones );
-
-		INT NumControls = Tree->SkelControlLists.Num();
-		check(NumControls < 255);
-
-		// For each list, store index of head struct at the bone where it should be applied.
-		TickTag++;
-		for(INT ControlIndex = 0; ControlIndex < NumControls; ControlIndex++)
-		{
-			INT BoneIndex = SkeletalMesh->MatchRefBone(Tree->SkelControlLists(ControlIndex).BoneName);
-			if(BoneIndex != INDEX_NONE)
-			{
-				if(SkelControlIndex(BoneIndex) != 255)
-				{
-					debugf(NAME_DevAnim,TEXT("SkelControl: Trying To Control Bone Which Already Has Control List.") );
-				}
-				else
-				{
-					// Save index of SkelControl.
-					SkelControlIndex(BoneIndex) = ControlIndex;
-
-					// Now look for controls flagged as 'post physics'
-					UBOOL bContainsPostPhysControl = FALSE;
-					USkelControlBase* Control = Tree->SkelControlLists(ControlIndex).ControlHead;
-					while( Control )
-					{
-						// Keep track of the controllers. Make sure they're not added twice!
-						// Because one controller can be applied to different bones!
-						if( Control->ControlTickTag != TickTag )
-						{
-							Control->ControlTickTag = TickTag;
-							SkelControlTickArray.AddItem(Control);
-						}
-
-						if(Control->bPostPhysicsController)
-						{
-							bContainsPostPhysControl = TRUE;
-						}
-
-						Control = Control->NextControl;
-					}
-
-					// If we found one, add it to the 'post physics controller' map
-					if(bContainsPostPhysControl)
-					{
-						// If mapping has not been allocated yet, do it now
-						if(PostPhysSkelControlIndex.Num() == 0)
-						{
-							PostPhysSkelControlIndex.Add(NumBones);
-							appMemset( &PostPhysSkelControlIndex(0), 0xFF, sizeof(BYTE) * NumBones );
-						}
-
-						PostPhysSkelControlIndex(BoneIndex) = ControlIndex;
-					}
-				}
 			}
 		}
 	}
@@ -5808,6 +4991,21 @@ UMorphNodeBase* USkeletalMeshComponent::FindMorphNode(FName InNodeName)
  *	@param OutRotation (out) if not NULL, the rotator pointed to is set to the world space rotation of the socket
  *	@return whether or not the socket was found
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL USkeletalMeshComponent::GetSocketWorldLocationAndRotation(FName InSocketName, FVector& OutLocation, FRotator& OutRotation)
+{
+	USkeletalMeshSocket* Socket = SkeletalMesh ? SkeletalMesh->FindSocket(InSocketName) : NULL;
+	FMatrix SocketMatrix;
+	if (!Socket || !Socket->GetSocketMatrix(SocketMatrix, this))
+	{
+		return FALSE;
+	}
+
+	OutLocation = SocketMatrix.GetOrigin();
+	OutRotation = SocketMatrix.Rotator();
+	return TRUE;
+}
+#else
 UBOOL USkeletalMeshComponent::GetSocketWorldLocationAndRotation(FName InSocketName, FVector& OutLocation, FRotator* OutRotation, INT Space)
 {
 	if( SkeletalMesh )
@@ -5864,6 +5062,7 @@ UBOOL USkeletalMeshComponent::GetSocketWorldLocationAndRotation(FName InSocketNa
 
 	return false;
 }
+#endif
 
 
 /**
@@ -5877,8 +5076,13 @@ FMatrix USkeletalMeshComponent::GetAttachmentLocalToWorld(const FAttachment& Att
 	check (BoneIndex != INDEX_NONE && BoneIndex < SpaceBases.Num());
 	
 	FVector RelativeScale = (Attachment.RelativeScale == FVector(0)) ? FVector(1) : Attachment.RelativeScale;
-	FMatrix AttachmentToWorld = FScaleRotationTranslationMatrix( RelativeScale, Attachment.RelativeRotation, Attachment.RelativeLocation ) * SpaceBases(BoneIndex).ToMatrix() * LocalToWorld;	
-	return AttachmentToWorld;
+	return FScaleRotationTranslationMatrix(RelativeScale,Attachment.RelativeRotation,Attachment.RelativeLocation)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		* SpaceBases(BoneIndex)
+#else
+		* SpaceBases(BoneIndex).ToMatrix()
+#endif
+		* LocalToWorld;
 }
 
 ///////////////////////////////////////////////////////
@@ -5962,11 +5166,18 @@ void USkeletalMeshComponent::execGetSocketWorldLocationAndRotation(FFrame& Stack
 {
 	P_GET_NAME(InSocketName);
 	P_GET_VECTOR_REF(OutLocation);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	P_GET_ROTATOR_REF(OutRotation);
+	P_FINISH;
+
+	*(UBOOL*)Result = GetSocketWorldLocationAndRotation(InSocketName, OutLocation, OutRotation);
+#else
 	P_GET_ROTATOR_REF(OutRotation); // optional
 	P_GET_INT_OPTX(Space, 0);
 	P_FINISH;
 
 	*(UBOOL*)Result = GetSocketWorldLocationAndRotation(InSocketName, OutLocation, pOutRotation, Space);
+#endif
 }
 IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execGetSocketWorldLocationAndRotation);
 
@@ -6148,7 +5359,7 @@ FMatrix USkeletalMeshComponent::GetTransformMatrix()
 	}
 	else
 	{
-		Rotation = SkeletalMesh->RefSkeleton(0).BonePos.Orientation*FQuat(LocalToWorld.GetMatrixWithoutScale());
+		Rotation = FQuat(SkeletalMesh->RefSkeleton(0).BonePos.Orientation) * FQuat(LocalToWorld.GetMatrixWithoutScale());
 	}
 
 	// now I need to get scale
@@ -6157,6 +5368,62 @@ FMatrix USkeletalMeshComponent::GetTransformMatrix()
 
 	Rotation.Normalize();
 	return FScaleMatrix(ScaleVector)*FQuatRotationTranslationMatrix(Rotation, Translation);
+}
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(offsetof(USkeletalMeshComponent,AnimSets) == 0x274);
+static_assert(offsetof(USkeletalMeshComponent,TemporarySavedAnimSets) == 0x280);
+#endif
+
+void USkeletalMeshComponent::SaveAnimSets()
+{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (bValidTemporarySavedAnimSets == TRUE)
+	{
+		RestoreSavedAnimSets();
+	}
+#endif
+
+	if (TemporarySavedAnimSets.Num() == 0)
+	{
+		TemporarySavedAnimSets.Empty();
+		TemporarySavedAnimSets = AnimSets;
+	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	bValidTemporarySavedAnimSets = TRUE;
+#endif
+}
+
+void USkeletalMeshComponent::RestoreSavedAnimSets()
+{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (bValidTemporarySavedAnimSets != TRUE)
+	{
+		return;
+	}
+#endif
+
+	AnimSets.Empty();
+	if (TemporarySavedAnimSets.Num() > 0)
+	{
+		AnimSets = TemporarySavedAnimSets;
+		TemporarySavedAnimSets.Empty();
+	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	bValidTemporarySavedAnimSets = FALSE;
+#endif
+}
+
+void USkeletalMeshComponent::execSaveAnimSets(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	SaveAnimSets();
+}
+
+void USkeletalMeshComponent::execRestoreSavedAnimSets(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	RestoreSavedAnimSets();
 }
 
 void USkeletalMeshComponent::execSetSkeletalMesh( FFrame& Stack, RESULT_DECL )
@@ -6334,37 +5601,7 @@ void USkeletalMeshComponent::execGetBoneAxis(FFrame& Stack, RESULT_DECL)
 	*(FVector*)Result = GetBoneAxis(BoneName,Axis);
 }
 
-FVector USkeletalMeshComponent::GetBoneAxis( FName BoneName, BYTE Axis ) const
-{
-	INT BoneIndex = MatchRefBone(BoneName);
-	if (BoneIndex == INDEX_NONE)
-	{
-		debugf(NAME_Warning, TEXT("USkeletalMeshComponent::execGetBoneAxis : Could not find bone: %s"), *BoneName.ToString());
-		return FVector(0.f, 0.f, 0.f);
-	}
-	else if (Axis == AXIS_None || Axis == 3 || Axis > 4)
-	{
-		debugf(NAME_Warning, TEXT("USkeletalMeshComponent::execGetBoneAxis: Invalid axis specified"));
-		return FVector(0.f, 0.f, 0.f);
-	}
-	else
-	{
-		INT MatrixAxis;
-		if (Axis == AXIS_X)
-		{
-			MatrixAxis = 0;
-		}
-		else if (Axis == AXIS_Y)
-		{
-			MatrixAxis = 1;
-		}
-		else
-		{
-			MatrixAxis = 2;
-		}
-		return GetBoneMatrix(BoneIndex).GetAxis(MatrixAxis).SafeNormal();
-	}
-}
+
 IMPLEMENT_FUNCTION(USkeletalMeshComponent, INDEX_NONE, execGetBoneAxis);
 
 /** 
@@ -6480,7 +5717,11 @@ FName USkeletalMeshComponent::FindClosestBone(FVector TestLocation, FVector* Bon
 			// transform the bone location into world space
 			if (BoneLocation != NULL)
 			{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				*BoneLocation = FVector(LocalToWorld.TransformFVector(SpaceBases(BestIndex).GetOrigin()));
+#else
 				*BoneLocation = (SpaceBases(BestIndex) * LocalToWorldBoneAtom).GetOrigin();
+#endif
 			}
 			return SkeletalMesh->RefSkeleton(BestIndex).Name;
 		}
@@ -6527,16 +5768,6 @@ void USkeletalMeshComponent::execGetClosestCollidingBoneLocation(FFrame& Stack, 
 	*(FVector*)Result = Best;
 }
 
-/** Script-exposed SetAnimTreeTemplate function. */
-void USkeletalMeshComponent::execSetAnimTreeTemplate( FFrame& Stack, RESULT_DECL )
-{
-	P_GET_OBJECT(UAnimTree, NewTemplate);
-	P_FINISH;
-
-	SetAnimTreeTemplate(NewTemplate);
-}
-IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execSetAnimTreeTemplate);
-
 /** Script-exposed UpdateParentBoneMap function. */
 void USkeletalMeshComponent::execUpdateParentBoneMap( FFrame& Stack, RESULT_DECL )
 {
@@ -6545,15 +5776,6 @@ void USkeletalMeshComponent::execUpdateParentBoneMap( FFrame& Stack, RESULT_DECL
 	UpdateParentBoneMap();
 }
 IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execUpdateParentBoneMap);
-
-/** Script-exposed InitSkelControls function. */
-void USkeletalMeshComponent::execInitSkelControls( FFrame& Stack, RESULT_DECL )
-{
-	P_FINISH;
-
-	InitSkelControls();
-}
-IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execInitSkelControls);
 
 /** Script-exposed InitSkelControls function. */
 void USkeletalMeshComponent::execInitMorphTargets( FFrame& Stack, RESULT_DECL )
@@ -6636,120 +5858,7 @@ void USkeletalMeshComponent::execFindMorphNode( FFrame& Stack, RESULT_DECL )
 	*(UMorphNodeBase**)Result = FindMorphNode(InNodeName);
 }
 
-/** 
- *	Utility function for calculating transform from the component reference frame to the desired reference frame specified by the enum. 
- */
-FBoneAtom USkeletalMeshComponent::CalcComponentToFrameMatrix(INT BoneIndex, BYTE Space, FName OtherBoneName)
-{
-	if( Space == BCS_WorldSpace )
-	{
-		return LocalToWorldBoneAtom;
-	}
-	else if( Space == BCS_ActorSpace )
-	{
-		if( Owner )
-		{
-			FBoneAtom ComponentToFrame;
-			ComponentToFrame.SetMatrix(LocalToWorld * Owner->LocalToWorld().Inverse());
-			return ComponentToFrame;
-		}
-		else
-		{
-			return LocalToWorldBoneAtom;
-		}
-	}
-	else if( Space == BCS_ComponentSpace )
-	{
-		return FBoneAtom::Identity;
-	}
-	else if( Space == BCS_ParentBoneSpace )
-	{
-		if( BoneIndex == 0 )
-		{
-			return FBoneAtom::Identity;
-		}
-		else
-		{
-			const INT ParentIndex = SkeletalMesh->RefSkeleton(BoneIndex).ParentIndex;
-			return SpaceBases(ParentIndex).InverseSafe();
-		}
-	}
-	else if( Space == BCS_BoneSpace )
-	{
-		return SpaceBases(BoneIndex).InverseSafe();
-	}
-	else if( Space == BCS_OtherBoneSpace )
-	{
-		INT const OtherBoneIndex = MatchRefBone(OtherBoneName);
-		if( OtherBoneIndex != INDEX_NONE )
-		{
-			return SpaceBases(OtherBoneIndex).InverseSafe();
-		}
-		else
-		{
-			debugf(NAME_DevAnim,TEXT("GetFrameMatrix: Invalid BoneName: %s  for Mesh: %s"), *OtherBoneName.ToString(), *SkeletalMesh->GetFName().ToString() );
-			return FBoneAtom::Identity;
-		}
-	}
-	// if based on base mesh, look for EffectorSpaceBoneName in basemesh's bones or sockets
-	else if( Space == BCS_BaseMeshSpace && OtherBoneName != NAME_None )
-	{
-		// get base's skel mesh - support Pawn, SkeletalmeshActor
-		AActor* BaseActor = Owner ? Owner->GetBase(): NULL;
-		if( BaseActor )
-		{
-			USkeletalMeshComponent* BaseSkelMesh = NULL;
-			// If it's a pawn, query for the proper skeletal mesh component
-			APawn* BasePawn = BaseActor->GetAPawn();
-			if( BasePawn )
-			{
-				BaseSkelMesh = BasePawn->GetMeshForSkelControlLimbTransform(this);
-			}
-			else if( BaseActor->IsA(ASkeletalMeshActor::StaticClass()) )
-			{
-				BaseSkelMesh = CastChecked<ASkeletalMeshActor>(BaseActor)->SkeletalMeshComponent;
-			}
-
-			if( BaseSkelMesh && BaseSkelMesh->SkeletalMesh )
-			{
-				FRotator BaseLocalTargetRotation;
-				FVector BaseLocalTargetLocation;
-				FBoneAtom BaseTargetComponentToFrame;
-
-				// Check if the socket exists and grab the world location if possible
-				if( BaseSkelMesh->SkeletalMesh->FindSocket(OtherBoneName) == NULL || BaseSkelMesh->GetSocketWorldLocationAndRotation(OtherBoneName, BaseLocalTargetLocation, &BaseLocalTargetRotation) == FALSE )
-				{
-					// No socket, try to get the bone transform
-					INT const BoneIndex = BaseSkelMesh->MatchRefBone(OtherBoneName);
-					if( BoneIndex != INDEX_NONE )
-					{
-						BaseTargetComponentToFrame = BaseSkelMesh->GetBoneAtom(BoneIndex);
-					}
-					else
-					{
-						BaseTargetComponentToFrame = FBoneAtom::Identity;
-					}
-				}
-				else
-				{
-					BaseTargetComponentToFrame = FBoneAtom(BaseLocalTargetRotation, BaseLocalTargetLocation);
-				}
-
-				return (BaseTargetComponentToFrame * LocalToWorldBoneAtom.InverseSafe()).InverseSafe();
-			}
-		}
-	}
-	else
-	{
-		debugf(NAME_DevAnim,TEXT("GetFrameMatrix: Unknown Frame %d  for Mesh: %s"), Space, *SkeletalMesh->GetFName().ToString() );
-		return FBoneAtom::Identity;
-	}
-
-	// Fallback/default
-	return FBoneAtom::Identity;
-}
-
-/** Utility function to get both Component<->Frame transforms. To avoid incurring Double Inverse in a row. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::CalcBothComponentFrameMatrix(const INT BoneIndex, const BYTE Space, const FName OtherBoneName, FBoneAtom &ComponentToFrame, FBoneAtom& FrameToComponent) const
 {
 	if( Space == BCS_WorldSpace )
@@ -6876,6 +5985,7 @@ void USkeletalMeshComponent::CalcBothComponentFrameMatrix(const INT BoneIndex, c
 		FrameToComponent = FBoneAtom::Identity;
 	}
 }
+#endif
 
 /** Script-exposed execFindConstraintBoneName function. */
 void USkeletalMeshComponent::execFindConstraintIndex( FFrame& Stack, RESULT_DECL )
@@ -6970,6 +6080,13 @@ IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execForceSkelUpdate);
  */
 void USkeletalMeshComponent::UpdateAnimations()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (Animations)
+	{
+		++TickTag;
+		Animations->AnimSetsUpdated();
+	}
+#else
 	// Call AnimSetsUpdated() on individual nodes. We'll try to do deferred work as much as we can
 	if( Animations )
 	{
@@ -6983,6 +6100,7 @@ void USkeletalMeshComponent::UpdateAnimations()
 			Node->AnimSetsUpdated();
 		}
 	}
+#endif
 }
 
 
@@ -7000,7 +6118,11 @@ void USkeletalMeshComponent::execPlayFaceFXAnim( FFrame& Stack, RESULT_DECL )
 	P_GET_OBJECT_REF(UFaceFXAnimSet, FaceFXAnimSetRef);
 	P_GET_STR(AnimName);
 	P_GET_STR(GroupName);
+#if UE3_RETAIL_OPEN_FACEFX
+	USoundCue* SoundCueToPlay = NULL;
+#else
 	P_GET_OBJECT_REF(USoundCue, SoundCueToPlay);
+#endif
 	P_FINISH;
 
 	*(UBOOL*)Result = PlayFaceFXAnim(FaceFXAnimSetRef, AnimName, GroupName, SoundCueToPlay);
@@ -7069,18 +6191,8 @@ void USkeletalMeshComponent::execSetFaceFXRegisterEx( FFrame& Stack, RESULT_DECL
 }
 IMPLEMENT_FUNCTION(USkeletalMeshComponent, INDEX_NONE, execSetFaceFXRegisterEx);
 
-void USkeletalMeshComponent::execGetBonesWithinRadius(FFrame& Stack, RESULT_DECL)
-{
-	P_GET_VECTOR(Origin);
-	P_GET_FLOAT(Radius);
-	P_GET_INT(TraceFlags);
-	P_GET_TARRAY_REF(FName,out_Bones);
-	P_FINISH;
 
-	*(UBOOL*)Result = GetBonesWithinRadius( Origin, Radius, TraceFlags, out_Bones );
-}
-IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execGetBonesWithinRadius);
-
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void USkeletalMeshComponent::execHideBone( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_INT( BoneIndex );
@@ -7388,6 +6500,7 @@ void USkeletalMeshComponent::execToggleInstanceVertexWeights( FFrame& Stack, RES
 	ToggleInstanceVertexWeights( bEnabled,LODIdx );
 }
 IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execToggleInstanceVertexWeights);
+#endif
 
 /////////////////////////////////////////////////////////////////////////////////////////////////////////
 //
@@ -7404,11 +6517,24 @@ IMPLEMENT_FUNCTION(USkeletalMeshComponent,INDEX_NONE,execToggleInstanceVertexWei
  */
 FDecalState* USkeletalMeshComponent::TransformDecalToRefPoseSpace(FDecalState* Decal, INT BoneIndex) const
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FMatrix BoneToWorld = GetBoneMatrix(BoneIndex);
+	BoneToWorld.RemoveScaling();
+	const FMatrix WorldToRef = (SkeletalMesh->RefBasesInvMatrix(BoneIndex) * BoneToWorld).Inverse();
+
+	Decal->HitLocation = WorldToRef.TransformFVector(Decal->HitLocation);
+	Decal->HitTangent = WorldToRef.TransformNormal(Decal->HitTangent);
+	Decal->HitBinormal = WorldToRef.TransformNormal(Decal->HitBinormal);
+	Decal->HitNormal = WorldToRef.TransformNormal(Decal->HitNormal);
+	Decal->WorldTexCoordMtx = FMatrix(Decal->HitTangent / Decal->Width,
+		Decal->HitBinormal / Decal->Height, Decal->HitNormal, FVector(0.f, 0.f, 0.f)).Transpose();
+	return Decal;
+#else
 	FDecalState* NewDecalState = NULL;
 
 	FBoneAtom ComponentSpaceToWorldTM = GetBoneAtom( BoneIndex );
 	ComponentSpaceToWorldTM.RemoveScaling();
-	const FBoneAtom RefToWorld = SkeletalMesh->RefBasesInvMatrix(BoneIndex) * ComponentSpaceToWorldTM;
+	const FBoneAtom RefToWorld = FBoneAtom(SkeletalMesh->RefBasesInvMatrix(BoneIndex)) * ComponentSpaceToWorldTM;
 	const FBoneAtom WorldToRef = RefToWorld.Inverse();
 
 	NewDecalState = Decal;
@@ -7425,6 +6551,7 @@ FDecalState* USkeletalMeshComponent::TransformDecalToRefPoseSpace(FDecalState* D
 	NewDecalState->TransformFrustumVerts( WorldToRef );
 
 	return NewDecalState;
+#endif
 }
 
 /** 
@@ -7435,21 +6562,16 @@ UBOOL USkeletalMeshComponent::SupportsDecalRendering() const
 	return MeshObject && MeshObject->SupportsDecalRendering();
 }
 
-namespace{
-class FIndexRemap
-{
-public:
-	INT NewIndex;
-	UBOOL bIsRigid;
-	FIndexRemap(INT InNewIndex,UBOOL bInIsRigid)
-		: NewIndex( InNewIndex )
-		, bIsRigid( bInIsRigid )
-	{}
-};
-} // namespace
-
 void USkeletalMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecalRenderData* >& OutDecalRenderDatas) const
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	OutDecalRenderDatas.Reset();
+	if (!Decal->bProjectOnSkeletalMeshes || Decal->DecalComponent->bStaticDecal || !SkeletalMesh)
+	{
+		return;
+	}
+	Decal->HitBoneIndex = Decal->HitBone == NAME_None ? INDEX_NONE : SkeletalMesh->MatchRefBone(Decal->HitBone);
+#else
 	SCOPE_CYCLE_COUNTER(STAT_DecalSkeletalMeshAttachTime);
 
 	OutDecalRenderDatas.Reset();
@@ -7485,6 +6607,7 @@ void USkeletalMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray<
 		// Find the named bone index
 		Decal->HitBoneIndex = MatchRefBone( Decal->HitBone );
 	}
+#endif
 
 	if ( Decal->HitBoneIndex != INDEX_NONE )
 	{
@@ -7493,6 +6616,8 @@ void USkeletalMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray<
 
 		FDecalRenderData* DecalRenderData = new FDecalRenderData( NULL, FALSE, FALSE );
 		DecalRenderData->NumTriangles = DecalRenderData->GetNumIndices()/3;
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		DecalRenderData->DecalBlendRange = Decal->DecalComponent->CalcDecalDotProductBlendRange();
 
 		// Record that we need to generate a RefToLocal transform for the bone this decal is attached to.
@@ -7500,6 +6625,7 @@ void USkeletalMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray<
 		{
 			MeshObject->DecalRequiredBoneIndices.AddUniqueItem(Decal->HitBoneIndex);
 		}
+#endif
 
 		OutDecalRenderDatas.AddItem( DecalRenderData );
 	}
@@ -7508,7 +6634,7 @@ void USkeletalMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray<
 void USkeletalMeshComponent::DebugVerifyFaceFXBoneList()
 {
 #if !FINAL_RELEASE
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	if ( FaceFXActorInstance )
 	{
 		FxActor* FaceFXActor = FaceFXActorInstance->GetActor();
@@ -7563,7 +6689,7 @@ void USkeletalMeshComponent::DebugVerifyFaceFXBoneList()
 			}
 		}
 	}
-#endif // #if WITH_FACEFX
+#endif // #if WITH_FACEFX_SDK
 #endif // #if !FINAL_RELEASE
 }
 
@@ -7576,7 +6702,7 @@ typedef struct
 void USkeletalMeshComponent::TraceFaceFX( UBOOL bOutput )
 {
 #if !FINAL_RELEASE
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 #if !PS3
 	static TMap<FxActor*, FaceFXActorInfo> FaceFXActorInfoList;
 
@@ -7633,10 +6759,11 @@ void USkeletalMeshComponent::TraceFaceFX( UBOOL bOutput )
 		}
 	}
 #endif //#if !PS3
-#endif //#if WITH_FACEFX
+#endif //#if WITH_FACEFX_SDK
 #endif //#if !FINAL_RELEASE
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Enables or disables Alternative Bone Weighting Edit Mode 
  *  Disable only works in editor
  */
@@ -7740,6 +6867,7 @@ void USkeletalMeshComponent::ShowMaterialSection(INT MaterialID, UBOOL bShow, IN
 		});
 	}
 }
+#endif
 
 /** 
  * Retrieves the materials used in this component 

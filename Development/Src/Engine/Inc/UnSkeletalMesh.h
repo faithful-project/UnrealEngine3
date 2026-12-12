@@ -10,11 +10,12 @@
 #ifndef __UNSKELETALMESH_H__
 #define __UNSKELETALMESH_H__
 
-#if WITH_FACEFX
-	#include "UnFaceFXSupport.h"
-#endif // WITH_FACEFX
+#if WITH_FACEFX_SDK
+	#include "UnFaceFX.h"
+#endif // WITH_FACEFX_SDK
 
 #include "GPUSkinPublicDefs.h"
+#include "UnPackedBoneAtom.h"
 
 #include "NvApexManager.h"
 
@@ -275,10 +276,138 @@ struct FSkelMeshComponentLODInfo
 //	USkeletalMeshComponent
 //
 class USkeletalMesh;
+class UAnimTree;
+class UAnimNode;
+class FSkeletalMeshObject;
 class USkeletalMeshComponent : public UMeshComponent
 {
 	DECLARE_CLASS_NOEXPORT(USkeletalMeshComponent,UMeshComponent,0,Engine)
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	USkeletalMesh* SkeletalMesh;
+	USkeletalMeshComponent* AttachedToSkelComponent;
+	FMatrix LocalToLegRotatedWorld;
+	BITFIELD bUseLegRotationHack1:1;
+	UAnimTree* AnimTreeTemplate;
+	UAnimNode* Animations;
+	TArray<UAnimNode*> AnimTickArray;
+	UPhysicsAsset* PhysicsAsset;
+	UPhysicsAssetInstance* PhysicsAssetInstance;
+	FLOAT PhysicsWeight;
+	FLOAT GlobalAnimRateScale;
+	FSkeletalMeshObject* MeshObject;
+	FColor WireframeColor;
+	TArray<FMatrix> SpaceBases;
+	TArray<FBoneAtom> LocalAtoms;
+	TArray<BYTE> RequiredBones;
+	USkeletalMeshComponent* ParentAnimComponent;
+	TArrayNoInit<INT> ParentBoneMap;
+	TArrayNoInit<UAnimSet*> AnimSets;
+	TArrayNoInit<UAnimSet*> TemporarySavedAnimSets;
+	TArrayNoInit<UMorphTargetSet*> MorphSets;
+	TArrayNoInit<FActiveMorph> ActiveMorphs;
+	TArrayNoInit<FAttachment> Attachments;
+	TArrayNoInit<BYTE> SkelControlIndex;
+	INT ForcedLodModel;
+	INT PredictedLODLevel;
+	INT OldPredictedLODLevel;
+	FLOAT MaxDistanceFactor;
+	INT bForceWireframe;
+	INT bForceRefpose;
+	INT bOldForceRefPose;
+	INT bNoSkeletonUpdate;
+	INT bDisplayBones;
+	INT bShowPrePhysBones;
+	INT bHideSkin;
+	INT bForceRawOffset;
+	INT bIgnoreControllers;
+	INT bTransformFromAnimParent;
+	INT TickTag;
+	INT CachedAtomsTag;
+	INT bUseSingleBodyPhysics;
+	INT bRequiredBonesUpToDate;
+	FLOAT MinDistFactorForKinematicUpdate;
+	FName PhysicsBlendZeroDriftBoneName;
+	INT FramesPhysicsAsleep;
+	BITFIELD bSkipAllUpdateWhenPhysicsAsleep:1;
+	BITFIELD bUpdateSkelWhenNotRendered:1;
+	BITFIELD bIgnoreControllersWhenNotRendered:1;
+	BITFIELD bNotUpdatingKinematicDueToDistance:1;
+	BITFIELD bForceDiscardRootMotion:1;
+	BITFIELD bRootMotionModeChangeNotify:1;
+	BITFIELD bRootMotionExtractedNotify:1;
+	BITFIELD bDisableFaceFXMaterialInstanceCreation:1;
+	BITFIELD bAnimTreeInitialised:1;
+	BITFIELD bHasPhysicsAssetInstance:1;
+	BITFIELD bUpdateKinematicBonesFromAnimation:1;
+	BITFIELD bUpdateJointsFromAnimation:1;
+	BITFIELD bSkelCompFixed:1;
+	BITFIELD bHasHadPhysicsBlendedIn:1;
+	BITFIELD bForceUpdateAttachmentsInTick:1;
+	BITFIELD bEnableFullAnimWeightBodies:1;
+	BITFIELD bPerBoneVolumeEffects:1;
+	BITFIELD bSyncActorLocationToRootRigidBody:1;
+	BITFIELD bUseRawData:1;
+	BITFIELD bDisableWarningWhenAnimNotFound:1;
+	BITFIELD bOverrideAttachmentOwnerVisibility:1;
+	BITFIELD bPauseAnims:1;
+	BITFIELD bChartDistanceFactor:1;
+	BITFIELD bEnableLineCheckWithBounds:1;
+	FVector LineCheckBoundsScale;
+	BITFIELD bEnableClothSimulation:1;
+	BITFIELD bDisableClothCollision:1;
+	BITFIELD bClothFrozen:1;
+	BITFIELD bAutoFreezeClothWhenNotRendered:1;
+	BITFIELD bClothBaseVelClamp:1;
+	BITFIELD bAttachClothVertsToBaseBody:1;
+	BITFIELD bCacheAnimSequenceNodes:1;
+	BITFIELD bForceMeshObjectUpdates:1;
+	FVector ClothExternalForce;
+	FVector ClothWind;
+	FVector ClothBaseVelClampRange;
+	FLOAT ClothBlendWeight;
+	FLOAT ClothDynamicBlendWeight;
+	FLOAT ClothMinBlendDistance;
+	FLOAT ClothMaxBlendDistance;
+	FPointer ClothSim;
+	INT SceneIndex;
+	TArray<FVector> ClothMeshPosData;
+	TArray<FVector> ClothMeshNormalData;
+	TArray<INT> ClothMeshIndexData;
+	INT NumClothMeshVerts;
+	INT NumClothMeshIndices;
+	TArray<INT> ClothMeshParentData;
+	INT NumClothMeshParentIndices;
+	TArray<FVector> ClothMeshWeldedPosData;
+	TArray<FVector> ClothMeshWeldedNormalData;
+	TArray<INT> ClothMeshWeldedIndexData;
+	INT ClothDirtyBufferFlag;
+	BYTE ClothRBChannel;
+	FRBCollisionChannelContainer ClothRBCollideWithChannels;
+	FLOAT ClothForceScale;
+	BITFIELD bEnableValidBounds:1;
+	FVector ValidBoundsMin;
+	FVector ValidBoundsMax;
+	FLOAT ClothAttachmentTearFactor;
+	UMaterial* LimitMaterial;
+	FAnimNodeBoneAtom RootMotionDelta;
+	FVector RootMotionVelocity;
+	FVector RootBoneTranslation;
+	FVector RootMotionAccelScale;
+	BYTE RootMotionMode;
+	BYTE PreviousRMM;
+	BYTE PendingRMM;
+	BYTE OldPendingRMM;
+	INT bRMMOneFrameDelay;
+	BYTE RootMotionRotationMode;
+	BYTE FaceFXBlendMode;
+#if WITH_FACEFX_SDK
+	OC3Ent::Face::FxActorInstance* FaceFXActorInstance;
+#else
+	void* FaceFXActorInstance;
+#endif
+	UAudioComponent* CachedFaceFXAudioComp;
+#else
 	USkeletalMesh*						SkeletalMesh;
 
 	/** If this component is attached to another SkeletalMeshComponent, this is the one it's attached to. */
@@ -885,7 +1014,7 @@ class USkeletalMeshComponent : public UMeshComponent
 	/** How should be blend FaceFX animations? */
 	BYTE	FaceFXBlendMode;
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	// The FaceFX actor instance associated with the skeletal mesh component.
 	OC3Ent::Face::FxActorInstance* FaceFXActorInstance;
 #else
@@ -941,11 +1070,16 @@ class USkeletalMeshComponent : public UMeshComponent
 	/** Dropped Delta Time when component skipped ticking for optimizations */
 	FLOAT		ComponentDroppedDeltaTime;
 
+#endif
+
 	// USkeletalMeshComponent interface
 	void DeleteAnimTree();
 
 	// FaceFX functions.
 	void	UpdateFaceFX( TArray<FBoneAtom>& LocalTransforms, UBOOL bTickFaceFX );
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UBOOL SeekFaceFXPreview(const FString& GroupName, const FString& SeqName, FLOAT InPosition);
+#endif
 	UBOOL	PlayFaceFXAnim(UFaceFXAnimSet* FaceFXAnimSetRef, const FString& AnimName, const FString& GroupName,class USoundCue* SoundCueToPlay);
 	void	StopFaceFXAnim( void );
 	UBOOL	IsPlayingFaceFXAnim();
@@ -962,11 +1096,19 @@ class USkeletalMeshComponent : public UMeshComponent
 	void UpdateSkelPose( FLOAT DeltaTime = 0.f, UBOOL bTickFaceFX = TRUE );
 	void UpdateMorph( FLOAT DeltaTime = 0.f, UBOOL bTickFaceFX = TRUE );
 	void ProcessRootMotion( FLOAT DeltaTime, FBoneAtom& ExtractedRootMotionDelta, INT& bHasRootMotion );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	void ComposeSkeleton(TArray<FBoneAtom>& Atoms,const TArray<BYTE>& Bones);
+#else
 	void ComposeSkeleton();
 	void ApplyControllersForBoneIndex(INT BoneIndex, UBOOL bPrePhysControls, UBOOL bPostPhysControls, const UAnimTree* Tree, UBOOL bRenderedRecently, const BYTE* BoneProcessed);
+#endif
 	void UpdateActiveMorphs();
 	/** Builds required bones for 3 pass Compose Skeleton. */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	void BuildPrioritizedBranchList(TArray<BYTE>& PriorityList);
+#else
 	void BuildComposeSkeletonPasses();
+#endif
 	void BlendPhysicsBones( TArray<BYTE>& RequiredBones, FLOAT PhysicsWeight );
 	void BlendInPhysics();
 	UBOOL DoesBlendPhysics();
@@ -997,7 +1139,11 @@ class USkeletalMeshComponent : public UMeshComponent
 	 *  @param bHasInstance - Sets value of flag
 	 *  @param bUseCurrentPosition - If true, skip the skeletal update and use current positions
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void SetHasPhysicsAssetInstance(UBOOL bHasInstance);
+#else
 	void SetHasPhysicsAssetInstance(UBOOL bHasInstance, UBOOL bUseCurrentPosition = FALSE);
+#endif
 
 	/** Find a BodyInstance by BoneName */
 	URB_BodyInstance* FindBodyInstanceNamed(FName BoneName);
@@ -1065,7 +1211,11 @@ class USkeletalMeshComponent : public UMeshComponent
 
 	// SkelControls.
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FMatrix CalcComponentToFrameMatrix(INT BoneIndex, BYTE Space, FName OtherBoneName);
+#else
 	FBoneAtom CalcComponentToFrameMatrix( INT BoneIndex, BYTE Space, FName OtherBoneName );
+#endif
 	void CalcBothComponentFrameMatrix(const INT BoneIndex, const BYTE Space, const FName OtherBoneName, FBoneAtom &ComponentToFrame, FBoneAtom& FrameToComponent) const;
 
 	void InitAnimTree(UBOOL bForceReInit=TRUE);
@@ -1074,7 +1224,9 @@ class USkeletalMeshComponent : public UMeshComponent
 	*	Initialize MorphSets look up table : MorphTargetIndexMap
 	*/
 	void InitMorphTargets();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	void UpdateMorphTargetMaterial(const UMorphTarget* MorphTarget, const FLOAT Weight);
+#endif
 
 	/** 
 	* Add Curve Keys to ActiveMorph Sets 
@@ -1084,13 +1236,21 @@ class USkeletalMeshComponent : public UMeshComponent
 	class UAnimNode*		FindAnimNode(FName InNodeName);
 	class USkelControlBase* FindSkelControl(FName InControlName);
 	void TickSkelControls(FLOAT DeltaSeconds);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL LegLineCheck(const FVector& Start, const FVector& End, FVector& HitLocation, FVector& HitNormal);
+#else
 	virtual UBOOL LegLineCheck(const FVector& Start, const FVector& End, FVector& HitLocation, FVector& HitNormal, const FVector& Extent = FVector(0.f));
+#endif
 
 	// Attachment interface.
 	void AttachComponent(UActorComponent* Component,FName BoneName,FVector RelativeLocation = FVector(0,0,0),FRotator RelativeRotation = FRotator(0,0,0),FVector RelativeScale = FVector(1,1,1));
 	void DetachComponent(UActorComponent* Component);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UBOOL GetSocketWorldLocationAndRotation(FName InSocketName, FVector& OutLocation, FRotator& OutRotation);
+#else
 	UBOOL GetSocketWorldLocationAndRotation(FName InSocketName, FVector& OutLocation, FRotator* OutRotation, INT Space=0);
+#endif
 	void AttachComponentToSocket(UActorComponent* Component,FName SocketName);
 
 	/**
@@ -1220,7 +1380,9 @@ class USkeletalMeshComponent : public UMeshComponent
 	/**
 	* Returns the FIApexClothing interface pointer.
 	**/
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	FIApexClothing * GetApexClothing(void) const { return ApexClothing; };
+#endif
 	/** 
 	* Returns the number of clothing vertices
 	**/
@@ -1271,7 +1433,9 @@ protected:
 	virtual void BeginPlay();
 	virtual void Tick(FLOAT DeltaTime);
 
-	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#endif
 
 	/**
 	 * Called by the editor to query whether a property of this object is allowed to be modified.
@@ -1282,7 +1446,9 @@ protected:
 	 *
 	 * @return	TRUE if the property can be modified in the editor, otherwise FALSE
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual UBOOL CanEditChange( const UProperty* InProperty ) const;
+#endif
 
 	/**
 	 * Called to finish destroying the object.  After UObject::FinishDestroy is called, the object's memory should no longer be accessed.
@@ -1369,6 +1535,9 @@ public:
 	virtual void SetNotifyRigidBodyCollision(UBOOL bNewNotifyRigidBodyCollision);
 	virtual void SetPhysMaterialOverride(UPhysicalMaterial* NewPhysMaterial);
 	virtual URB_BodyInstance* GetRootBodyInstance();
+#if UE3_GENERIC_EDITOR
+	struct UE3RigidBody* GetEditorRigidBody(FName BoneName);
+#endif
 
 	/** 
 	 *	Used for creating one-way physics interactions.
@@ -1596,6 +1765,9 @@ public:
 	DECLARE_FUNCTION(execToggleInstanceVertexWeights);
 	DECLARE_FUNCTION(execSetHasPhysicsAssetInstance);
 	DECLARE_FUNCTION(execUpdateRBBonesFromSpaceBases);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execAddImpulseAtClothPos);
+#endif
 	DECLARE_FUNCTION(execPlayFaceFXAnim);
 	DECLARE_FUNCTION(execStopFaceFXAnim);
 	DECLARE_FUNCTION(execIsPlayingFaceFXAnim);
@@ -1786,10 +1958,40 @@ struct FMeshFace
 };
 template <> struct TIsPODType<FMeshFace> { enum { Value = true }; };
 
+/*
+This class is to keep compatibility with ActorX FQuat
+*/
+struct FQuatNoAlign
+{
+	// Variables.
+	FLOAT X,Y,Z,W;
+
+	operator FQuat() const { return FQuat(X,Y,Z,W); }
+	FQuatNoAlign& operator=(const FQuat& InQuat)
+	{
+		X = InQuat.X;
+		Y = InQuat.Y;
+		Z = InQuat.Z;
+		W = InQuat.W;
+		return *this;
+	}
+
+
+	// Serializer.
+	friend FArchive& operator<<( FArchive& Ar, FQuatNoAlign& F )
+	{
+		return Ar << F.X << F.Y << F.Z << F.W;
+	}
+};
+
 // A bone: an orientation, and a position, all relative to their parent.
 struct VJointPos
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FQuatNoAlign Orientation;
+#else
 	FQuat   	Orientation;  //
+#endif
 	FVector		Position;     //  needed or not ?
 
 	FLOAT       Length;       //  For collision testing / debugging drawing...
@@ -1803,21 +2005,6 @@ struct VJointPos
 	}
 };
 template <> struct TIsPODType<VJointPos> { enum { Value = true }; };
-
-/*
-This class is to keep compatibility with ActorX FQuat
-*/
-struct FQuatNoAlign
-{
-	// Variables.
-	FLOAT X,Y,Z,W;
-
-	// Serializer.
-	friend FArchive& operator<<( FArchive& Ar, FQuatNoAlign& F )
-	{
-		return Ar << F.X << F.Y << F.Z << F.W;
-	}
-};
 
 // NoAlign VJointPos - To keep alignment working with ActorX
 struct VJointPosNoAlign
@@ -1853,7 +2040,13 @@ struct FMeshBone
 	{
 		Ar << F.Name << F.Flags << F.BonePos << F.NumChildren << F.ParentIndex;
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		constexpr INT VER_RETAIL_BONE_DISPLAY_COLOR_OMITTED = 522;
+		if ((Ar.IsLoading() && Ar.Ver() < VER_SKELMESH_DRAWSKELTREEMANAGER) ||
+			Ar.Ver() == VER_RETAIL_BONE_DISPLAY_COLOR_OMITTED)
+#else
 		if( Ar.IsLoading() && Ar.Ver() < VER_SKELMESH_DRAWSKELTREEMANAGER )
+#endif
 		{
 			F.BoneColor = FColor(255, 255, 255, 255);
 		}
@@ -2207,9 +2400,14 @@ struct FSkelMeshSection
 		Ar << S.ChunkIndex;
 		Ar << S.BaseIndex;
 		
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		WORD NumTriangles = static_cast<WORD>(S.NumTriangles);
+		Ar << NumTriangles;
+		S.NumTriangles = NumTriangles;
+#else
 		if (Ar.Ver() < VER_DWORD_SKELETAL_MESH_INDICES)
 		{
-			WORD NumTriangles;
+			WORD NumTriangles = static_cast<WORD>(S.NumTriangles);
 			Ar << NumTriangles;
 			S.NumTriangles = NumTriangles;
 		}
@@ -2227,6 +2425,7 @@ struct FSkelMeshSection
 			S.TriangleSorting = TRISORT_None;
 		}
 
+#endif
 		return Ar;
 	}
 };
@@ -3382,6 +3581,11 @@ public:
 	* Rendering data.
 	*/
 	FMultiSizeIndexContainer	MultiSizeIndexContainer; 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	TArray<WORD> ShadowIndices;
+	TArray<BYTE> ShadowTriangleDoubleSided;
+	TArray<struct FMeshEdge> Edges;
+#endif
 	UINT						Size;
 	UINT						NumVertices;
 	/** The number of unique texture coordinate sets in this lod */
@@ -3393,8 +3597,10 @@ public:
 	/** static vertices from chunks for skinning on GPU */
 	FSkeletalMeshVertexBuffer	VertexBufferGPUSkin;
 	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** A buffer for vertex colors */
 	FSkeletalMeshVertexColorBuffer	ColorVertexBuffer;
+#endif
 
 	/** Optional array of weight/bone influences that can be used by this mesh. Defaults are in VertexBufferGPUSkin */
 	TArray<FSkeletalMeshVertexInfluences> VertexInfluences;
@@ -3604,6 +3810,7 @@ struct FSkeletalMeshLODInfo
 	/** Per-section control over whether to enable shadow casting. */
 	TArray<UBOOL>						bEnableShadowCasting;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Per-section sorting options */
 	TArray<BYTE>						OLD_TriangleSorting;	// deprecated
 	TArray<FTriangleSortSettings>		TriangleSortSettings;
@@ -3613,6 +3820,7 @@ struct FSkeletalMeshLODInfo
 
 	/** Whether to disable morph targets for this LOD. */
 	BITFIELD							bHasBeenSimplified:1;
+#endif
 };
 
 struct FBoneMirrorInfo
@@ -3788,6 +3996,80 @@ class USkeletalMesh : public UObject
 {
 	DECLARE_CLASS_NOEXPORT(USkeletalMesh, UObject, CLASS_SafeReplace | 0, Engine)
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FBoxSphereBounds Bounds;
+	TArray<UMaterialInterface*> Materials;
+	FVector Origin;
+	FRotator RotOrigin;
+	TArray<FMeshBone> RefSkeleton;
+	INT SkeletalDepth;
+	TMap<FName,INT> NameIndexMap;
+	TIndirectArray<FStaticLODModel> LODModels;
+	TArray<FMatrix> RefBasesInvMatrix;
+	TArray<FBoneMirrorInfo> SkelMirrorTable;
+	BYTE SkelMirrorAxis;
+	BYTE SkelMirrorFlipAxis;
+	TArray<USkeletalMeshSocket*> Sockets;
+	TArray<FSkeletalMeshLODInfo> LODInfo;
+	TArray<FName> PerPolyCollisionBones;
+	TArray<FName> AddToParentPerPolyCollisionBone;
+	TArray<struct FPerPolyBoneCollisionData> PerPolyBoneKDOPs;
+	BITFIELD bPerPolyUseSoftWeighting:1;
+	BITFIELD bUseSimpleLineCollision:1;
+	BITFIELD bUseSimpleBoxCollision:1;
+	BITFIELD bForceCPUSkinning:1;
+	BITFIELD bUseFullPrecisionUVs:1;
+	UFaceFXAsset* FaceFXAsset;
+	UPhysicsAsset* BoundsPreviewAsset;
+	INT LODBiasPC;
+	INT LODBiasPS3;
+	INT LODBiasXbox360;
+	TArray<FPointer> ClothMesh;
+	TArray<FLOAT> ClothMeshScale;
+	TArray<INT> ClothToGraphicsVertMap;
+	TArray<INT> ClothWeldingMap;
+	INT ClothWeldingDomain;
+	TArray<INT> ClothWeldedIndices;
+	BITFIELD bForceNoWelding:1;
+	INT NumFreeClothVerts;
+	TArray<INT> ClothIndexBuffer;
+	TArray<FName> ClothBones;
+	BITFIELD bEnableClothBendConstraints:1;
+	BITFIELD bEnableClothDamping:1;
+	BITFIELD bUseClothCOMDamping:1;
+	FLOAT ClothStretchStiffness;
+	FLOAT ClothBendStiffness;
+	FLOAT ClothDensity;
+	FLOAT ClothThickness;
+	FLOAT ClothDamping;
+	INT ClothIterations;
+	FLOAT ClothFriction;
+	FLOAT ClothRelativeGridSpacing;
+	FLOAT ClothPressure;
+	FLOAT ClothCollisionResponseCoefficient;
+	FLOAT ClothAttachmentResponseCoefficient;
+	FLOAT ClothAttachmentTearFactor;
+	FLOAT ClothSleepLinearVelocity;
+	BITFIELD bEnableClothOrthoBendConstraints:1;
+	BITFIELD bEnableClothSelfCollision:1;
+	BITFIELD bEnableClothPressure:1;
+	BITFIELD bEnableClothTwoWayCollision:1;
+	TArray<FClothSpecialBoneInfo> ClothSpecialBones;
+	BITFIELD bEnableClothLineChecks:1;
+	BITFIELD bClothMetal:1;
+	FLOAT ClothMetalImpulseThreshold;
+	FLOAT ClothMetalPenetrationDepth;
+	FLOAT ClothMetalMaxDeformationDistance;
+	BITFIELD bEnableClothTearing:1;
+	FLOAT ClothTearFactor;
+	INT ClothTearReserve;
+	TMap<QWORD,INT> ClothTornTriMap;
+	TArray<UBOOL> GraphicsIndexIsCloth;
+	FRenderCommandFence ReleaseResourcesFence;
+	FGuid SkelMeshGUID;
+	INT NumUVSets;
+	BITFIELD bDeferredProcessing:1;
+#else
 	FBoxSphereBounds				Bounds;
 	/** List of materials applied to this mesh. */
 	TArray<UMaterialInterface*>		Materials;
@@ -4167,6 +4449,8 @@ class USkeletalMesh : public UObject
 	/** When enabled the material in the APEX clothing asset will override the skeletal mesh material. */
 	BITFIELD						bUseClothingAssetMaterial : 1;
 
+#endif
+
 	/**
 	* Initialize the mesh's render resources.
 	*/
@@ -4239,8 +4523,10 @@ class USkeletalMesh : public UObject
 		const TArray<FVertInfluence>& Influences, 
 		const TArray<FMeshWedge>& Wedges, 
 		const TArray<FMeshFace>& Faces, 
-		const TArray<FVector>& Points,
-		const FSkelMeshExtraInfluenceImportData* ExtraInfluenceData=NULL
+		const TArray<FVector>& Points
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		,const FSkelMeshExtraInfluenceImportData* ExtraInfluenceData=NULL
+#endif
 		);
 
 	/** Calculate the required bones for this LOD, including possible extra influences */
@@ -4341,6 +4627,7 @@ class USkeletalMesh : public UObject
 	*/
 	void DebugVerifySkeletalMeshLOD();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/**
 	 * Returns TRUE if the mesh has optimizations stored for the specified LOD.
 	 * @param LODIndex - LOD index for which to look for optimization settings.
@@ -4401,6 +4688,7 @@ class USkeletalMesh : public UObject
 	{
 		OptimizationSettings.Empty();
 	}
+#endif
 	/**
 	 * Initializes Lod information for clothing 
 	 */
@@ -4410,9 +4698,12 @@ class USkeletalMesh : public UObject
 
 #include "UnkDOP.h"
 
-typedef TkDOPTreeCompact<class FSkelMeshCollisionDataProvider,WORD>	TSkeletalKDOPTree;
-typedef TkDOPTree<class FSkelMeshCollisionDataProvider,WORD>	TSkeletalKDOPTreeLegacy;
-
+typedef TkDOPTree<class FSkelMeshCollisionDataProvider,WORD> TSkeletalKDOPTreeLegacy;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+typedef TSkeletalKDOPTreeLegacy TSkeletalKDOPTree;
+#else
+typedef TkDOPTreeCompact<class FSkelMeshCollisionDataProvider,WORD> TSkeletalKDOPTree;
+#endif
 
 /** Data used for doing line checks against triangles rigidly weighted to a specific bone. */
 struct FPerPolyBoneCollisionData
@@ -4427,6 +4718,9 @@ struct FPerPolyBoneCollisionData
 
 	friend FArchive& operator<<(FArchive& Ar,FPerPolyBoneCollisionData& Data)
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Ar << Data.KDOPTree << Data.CollisionVerts;
+#else
 		TSkeletalKDOPTreeLegacy LegacykDOPTree;
 		UBOOL bNeedsKDopConversion = FALSE;
 		if( !Ar.IsLoading() || Ar.Ver() >= VER_COMPACTKDOPSTATICMESH )		
@@ -4474,6 +4768,7 @@ struct FPerPolyBoneCollisionData
 			}
 			Data.KDOPTree.Build(kDOPBuildTriangles);
 		}
+#endif
 		return Ar;
 	}
 };
@@ -4587,6 +4882,10 @@ public:
 	* @param	Flags - optional set of flags from EDrawDynamicElementFlags
 	*/
 	virtual void DrawDynamicElements(FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex,DWORD Flags);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void DrawShadowVolume(FShadowVolumeDrawInterface& DrawInterface, const FSceneView& View,
+		const FLightSceneInfo& Light, UINT DPGIndex);
+#endif
 
 	/**
 	* Draw only the secion of the material ID given of the scene proxy as a dynamic element
@@ -4613,6 +4912,11 @@ public:
 	* @param	bDrawTransparentDecals	TRUE if we want to draw transparent decals
 	* @param	bTranslucentReceiverPass	TRUE during the decal pass for translucent receivers, FALSE for opaque receivers.
 	*/
+#if UE3_RETAIL_TD
+	virtual void DrawDecalElements(
+		FPrimitiveDrawInterface* BasePassPDI, FPrimitiveDrawInterface* TranslucencyPDI,
+		const FSceneView* View, UINT DPGIndex, UBOOL bTranslucentReceiver);
+#else
 	virtual void DrawDynamicDecalElements(
 		FPrimitiveDrawInterface* PDI,
 		const FSceneView* View,
@@ -4622,6 +4926,7 @@ public:
 		UBOOL bDrawTransparentDecals,
 		UBOOL bTranslucentReceiverPass
 		);
+#endif
 
 	/**
 	 * Adds a decal interaction to the primitive.  This is called in the rendering thread by AddDecalInteraction_GameThread.
@@ -4662,20 +4967,28 @@ public:
 	/** 
 	 * Render bones for debug display
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void DebugDrawBones(FPrimitiveDrawInterface* PDI,const FSceneView* View, const TArray<FBoneAtom>& InSpaceBases, const class FStaticLODModel& LODModel, const FColor& LineColor, INT ChunkIndexPreview);
+#endif
 
 	/** 
 	 * Render physics asset for debug display
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void DebugDrawPhysicsAsset(FPrimitiveDrawInterface* PDI,const FSceneView* View);
+#endif
 
 	/** Render any per-poly collision data for tri's rigidly weighted to bones. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void DebugDrawPerPolyCollision(FPrimitiveDrawInterface* PDI, const TArray<FBoneAtom>& InSpaceBases);
+#endif
 
 	/** 
 	 * Render soft body tetrahedra for debug display
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void DebugDrawSoftBodyTetras(FPrimitiveDrawInterface* PDI, const FSceneView* View);
+#endif
 
 	virtual DWORD GetMemoryFootprint( void ) const { return( sizeof( *this ) + GetAllocatedSize() ); }
 	DWORD GetAllocatedSize( void ) const { return( FPrimitiveSceneProxy::GetAllocatedSize() + LODSections.GetAllocatedSize() ); }
@@ -4685,7 +4998,9 @@ public:
 	*
 	* @param bNeedsMorphUsage - TRUE if the materials used by this skeletal mesh need morph target usage
 	*/
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void UpdateMorphMaterialUsage(UBOOL bNeedsMorphUsage);
+#endif
 
 	friend class FSkeletalMeshSectionIter;
 
@@ -4715,19 +5030,26 @@ protected:
 		,	bEnableShadowCasting(TRUE)
 		{}
 		*/
-		FSectionElementInfo(UMaterialInterface* InMaterial, UBOOL bInEnableShadowCasting, INT InUseMaterialIndex, INT InClothingAssetIndex)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+FSectionElementInfo(UMaterialInterface* InMaterial, UBOOL bInEnableShadowCasting)
+		: Material(InMaterial), bEnableShadowCasting(bInEnableShadowCasting)
+#else
+FSectionElementInfo(UMaterialInterface* InMaterial, UBOOL bInEnableShadowCasting, INT InUseMaterialIndex, INT InClothingAssetIndex)
 		:	Material( InMaterial )
 		,	bEnableShadowCasting( bInEnableShadowCasting )
 		,	UseMaterialIndex( InUseMaterialIndex )
 		,	ClothingAssetIndex( InClothingAssetIndex )
+#endif
 		{}
 		UMaterialInterface* Material;
 		/** Whether shadow casting is enabled for this section. */
 		UBOOL bEnableShadowCasting;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		/** Index into the materials array of the skel mesh or the component after LOD mapping */
 		INT UseMaterialIndex;
 		/** Index of the Clothing Asset to use */
 		INT ClothingAssetIndex;
+#endif
 	};
 
 	/** Section elements for a particular LOD */
@@ -4735,7 +5057,9 @@ protected:
 	{
 		TArray<FSectionElementInfo> SectionElements;
 		// mapping from new sections used when swapping to instance weights to the base SectionElements
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		TArray< TArray<INT> > InstanceWeightsSectionElementsMapping;
+#endif
 	};
 	
 	/** Array of section elements for each LOD */
@@ -4745,7 +5069,9 @@ protected:
 	FColor BoneColor;
 
 	/** The color used by the wireframe mesh overlay mode */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	FColor WireframeOverlayColor;
+#endif
 
 	/**
 	* Draw only the section of the scene proxy as a dynamic element
@@ -4761,7 +5087,11 @@ protected:
 	*/
 	void DrawDynamicElementsSection(FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex,
 		const FStaticLODModel& LODModel, const INT LODIndex, const FSkelMeshSection& Section, 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		const FSkelMeshChunk& Chunk, const FSectionElementInfo& SectionElementInfo);
+#else
 		const FSkelMeshChunk& Chunk, const FSectionElementInfo& SectionElementInfo, const FTwoVectors& CustomLeftRightVectors );
+#endif
 
 };
 

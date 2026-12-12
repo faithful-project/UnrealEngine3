@@ -7,6 +7,10 @@
 #include "EnginePhysicsClasses.h"
 #include "EngineAnimClasses.h"
 
+#if UE3_GENERIC_EDITOR
+#include "../PhysX4/UE3PhysX4.h"
+#endif
+
 #if WITH_NOVODEX
 #include "UnNovodexSupport.h"
 #endif // WITH_NOVODEX
@@ -17,7 +21,11 @@ static const FColor AnimSkelDrawColor(255, 64, 64);
 // Temporary workspace for caching world-space matrices.
 struct FAssetWorldBoneTM
 {
-	FBoneAtom TM; // Should never contain scaling.
+	#if UE3_RETAIL_TD
+	FMatrix TM;
+#else
+	FBoneAtom TM;
+#endif
 	INT		UpdateNum; // If this equals PhysAssetUpdateNum, then the matrix is up to date.
 };
 
@@ -31,11 +39,20 @@ static void UpdateWorldBoneTM(INT BoneIndex, USkeletalMeshComponent* skelComp, F
 	if(	WorldBoneTMs(BoneIndex).UpdateNum == PhysAssetUpdateNum )
 		return;
 
+#if UE3_RETAIL_TD
+	FMatrix ParentTM;
+#else
 	FBoneAtom ParentTM, RelTM;
+#endif
 	if(BoneIndex == 0)
 	{
 		// If this is the root bone, we use the mesh component LocalToWorld as the parent transform.
+#if UE3_RETAIL_TD
+		ParentTM = skelComp->LocalToWorld;
+		ParentTM.RemoveScaling();
+#else
 		ParentTM.SetMatrix(skelComp->LocalToWorld);
+#endif
 	}
 	else
 	{
@@ -45,7 +62,11 @@ static void UpdateWorldBoneTM(INT BoneIndex, USkeletalMeshComponent* skelComp, F
 		ParentTM = WorldBoneTMs(ParentIndex).TM;
 	}
 
+#if UE3_RETAIL_TD
+	FMatrix RelTM = skelComp->LocalAtoms(BoneIndex).ToMatrix();
+#else
 	RelTM = skelComp->LocalAtoms(BoneIndex);
+#endif
 	RelTM.ScaleTranslation( FVector(Scale) );
 
 	WorldBoneTMs(BoneIndex).TM = RelTM * ParentTM;
@@ -60,7 +81,7 @@ static void UpdateWorldBoneTM(INT BoneIndex, USkeletalMeshComponent* skelComp, F
  */
 void USkeletalMeshComponent::BlendPhysicsBones( TArray<BYTE>& RequiredBones, FLOAT PhysicsWeight )
 {
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
 	check(PhysicsAssetInstance);
 
 	// Get drawscale from Owner (if there is one)
@@ -87,6 +108,66 @@ void USkeletalMeshComponent::BlendPhysicsBones( TArray<BYTE>& RequiredBones, FLO
 
 	check( PhysicsAsset );
 
+#if UE3_RETAIL_TD
+	FVector Drift(0.f);
+	if (PhysicsBlendZeroDriftBoneName != NAME_None)
+	{
+		const INT Body = PhysicsAsset->FindBodyIndex(PhysicsBlendZeroDriftBoneName);
+		if (Body != INDEX_NONE)
+		{
+			const FMatrix BodyWorld = PhysicsAssetInstance->Bodies(Body)->GetUnrealWorldTM();
+			const INT Bone = MatchRefBone(PhysicsBlendZeroDriftBoneName);
+			if (Bone != INDEX_NONE)
+			{
+				Drift = GetBoneMatrix(Bone).GetOrigin() - BodyWorld.GetOrigin();
+			}
+		}
+	}
+
+	if (WorldBoneTMs.Num() < SpaceBases.Num())
+	{
+		WorldBoneTMs.AddZeroed(SpaceBases.Num() - WorldBoneTMs.Num());
+	}
+	++PhysAssetUpdateNum;
+	for (INT Index = 0; Index < RequiredBones.Num(); ++Index)
+	{
+		const INT Bone = RequiredBones(Index);
+		const FMeshBone& Ref = SkeletalMesh->RefSkeleton(Bone);
+		const INT Body = PhysicsAsset->FindBodyIndex(Ref.Name);
+		if (Body == INDEX_NONE)
+		{
+			continue;
+		}
+		URB_BodyInstance* Instance = PhysicsAssetInstance->Bodies(Body);
+		if (!Instance->IsValidBodyInstance())
+		{
+			continue;
+		}
+
+		FMatrix& World = WorldBoneTMs(Bone).TM;
+		World = Instance->GetUnrealWorldTM();
+		World.SetOrigin(World.GetOrigin() + Drift);
+		WorldBoneTMs(Bone).UpdateNum = PhysAssetUpdateNum;
+		FMatrix Parent;
+		if (Bone == 0)
+		{
+			Parent = LocalToWorld;
+			Parent.RemoveScaling();
+		}
+		else
+		{
+			UpdateWorldBoneTM(Ref.ParentIndex, this, TotalScale);
+			Parent = WorldBoneTMs(Ref.ParentIndex).TM;
+		}
+
+		const FMatrix Relative = World * Parent.Inverse();
+		FBoneAtom& Local = LocalAtoms(Bone);
+		const FBoneAtom PhysAtom(FQuat(Relative), RecipScale * Relative.GetOrigin(), Local.GetScale());
+		const FLOAT Weight = bEnableFullAnimWeightBodies && PhysicsAsset->BodySetup(Body)->bAlwaysFullAnimWeight
+			? 1.f : PhysicsWeight;
+		Local.Blend(Local, PhysAtom, Weight);
+	}
+#else
 	// Make sure scratch space is big enough.
 	WorldBoneTMs.Reset();
 	WorldBoneTMs.Add(SpaceBases.Num());
@@ -133,7 +214,11 @@ void USkeletalMeshComponent::BlendPhysicsBones( TArray<BYTE>& RequiredBones, FLO
 				FBoneAtom ParentWorldTM;
 
 				// if we wan't 'full weight' we just find 
+#if UE3_RETAIL_NATIVE_LOOKUP
+				if (bEnableFullAnimWeightBodies && bs->bAlwaysFullAnimWeight)
+#else
 				if(bEnableFullAnimWeightBodies && (bs->bAlwaysFullAnimWeight || bi->bInstanceAlwaysFullAnimWeight))
+#endif
 				{
 					if(BoneIndex == 0)
 					{
@@ -196,6 +281,7 @@ void USkeletalMeshComponent::BlendPhysicsBones( TArray<BYTE>& RequiredBones, FLO
 		}
 	}
 #endif
+#endif
 }
 
 UBOOL USkeletalMeshComponent::DoesBlendPhysics()
@@ -208,7 +294,7 @@ void USkeletalMeshComponent::BlendInPhysics()
 {
 	SCOPE_CYCLE_COUNTER(STAT_BlendInPhysics);
 
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
 	// Can't do anything without a SkeletalMesh
 	if( !SkeletalMesh )
 	{
@@ -225,6 +311,14 @@ void USkeletalMeshComponent::BlendInPhysics()
 		}
 
 		BlendPhysicsBones( RequiredBones, PhysicsWeight );
+#if UE3_RETAIL_TD
+		for (INT Index = 0; Index < RequiredBones.Num(); ++Index)
+		{
+			const INT Bone = RequiredBones(Index);
+			const FMatrix Local = LocalAtoms(Bone).ToMatrix();
+			SpaceBases(Bone) = Bone == 0 ? Local : Local * SpaceBases(SkeletalMesh->RefSkeleton(Bone).ParentIndex);
+		}
+#endif
 	}
 #endif
 }
@@ -246,7 +340,7 @@ void USkeletalMeshComponent::UpdateRBBonesFromSpaceBases(const FMatrix& CurrentL
 	// Check to see if this physics call is illegal during this tick group
 	if( GWorld->InTick && GWorld->TickGroup == TG_DuringAsyncWork )
 	{
-		debugf(NAME_Error,TEXT("Can't call UpdateRBBonesFromSpaceBases() on (%s)->(%s) during async work!"), *Owner->GetName(), *GetName());
+		debugf(NAME_Error,TEXT("Can't call UpdateRBBonesFromSpaceBases() on (%s)->(%s) during async work!"), *GetNameSafe(Owner), *GetName());
 	}
 #endif
 
@@ -264,7 +358,69 @@ void USkeletalMeshComponent::UpdateRBBonesFromSpaceBases(const FMatrix& CurrentL
 		}
 	}
 
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
+	const auto UpdateSpringTarget = [this, bTeleport](URB_BodyInstance& Instance, const FMatrix& BoneMatrix)
+	{
+		FMatrix Target = BoneMatrix;
+		if(Instance.bMakeSpringToBaseCollisionComponent && GetOwner() && GetOwner()->Base &&
+			GetOwner()->Base->CollisionComponent)
+		{
+			Target = Target * GetOwner()->Base->CollisionComponent->LocalToWorld.Inverse();
+		}
+		Instance.SetBoneSpringTarget(Target, bTeleport);
+	};
+#endif
+
+#if UE3_GENERIC_EDITOR
+	if(PhysicsAsset && PhysicsAssetInstance && SkeletalMesh)
+	{
+		check(PhysicsAsset->BodySetup.Num() == PhysicsAssetInstance->Bodies.Num());
+		for(INT Index = 0; Index < PhysicsAssetInstance->Bodies.Num(); ++Index)
+		{
+			URB_BodyInstance* Instance = PhysicsAssetInstance->Bodies(Index);
+			if(!Instance || !Instance->EditorRigidBody)
+			{
+				continue;
+			}
+			UE3RigidBody* Body = Instance->EditorRigidBody;
+			const bool Kinematic = UE3RigidBodyIsKinematic(Body);
+			const bool Spring = !Kinematic && (Instance->bEnableBoneSpringLinear || Instance->bEnableBoneSpringAngular);
+			if(!UE3RigidBodyIsDynamic(Body) || (!Kinematic && !bMoveUnfixedBodies && !Spring))
+			{
+				continue;
+			}
+			const FName BoneName = PhysicsAsset->BodySetup(Index)->BoneName;
+			const INT BoneIndex = SkeletalMesh->MatchRefBone(BoneName);
+			if(!SpaceBases.IsValidIndex(BoneIndex))
+			{
+				ensure(BoneIndex < SpaceBases.Num());
+				continue;
+			}
+
+			FMatrix BoneMatrix = SpaceBases(BoneIndex).ToMatrix() * CurrentLocalToWorld;
+			BoneMatrix.RemoveScaling();
+			check(!BoneMatrix.ContainsNaN());
+			if((Kinematic || bMoveUnfixedBodies) && BoneMatrix.Determinant() > SMALL_NUMBER)
+			{
+				const FVector Position = BoneMatrix.GetOrigin() * U2PScale;
+				FQuat Rotation(BoneMatrix);
+				Rotation.Normalize();
+				const UE3RigidPose Pose = {{Position.X, Position.Y, Position.Z}, Rotation.X, Rotation.Y, Rotation.Z, Rotation.W};
+				const bool Updated = Kinematic && !bTeleport ?
+					UE3RigidBodyMoveKinematic(Body, Pose, SMALL_NUMBER) : UE3RigidBodyTeleport(Body, Pose, SMALL_NUMBER);
+				if(!Updated)
+				{
+					appErrorf(TEXT("Could not update rigid-body pose for bone %s."), *BoneName.ToString());
+					return;
+				}
+			}
+			if(Spring)
+			{
+				UpdateSpringTarget(*Instance, BoneMatrix);
+			}
+		}
+	}
+#elif WITH_NOVODEX
 	if(PhysicsAsset && PhysicsAssetInstance && SkeletalMesh)
 	{
 		check( PhysicsAsset->BodySetup.Num() == PhysicsAssetInstance->Bodies.Num() );
@@ -294,7 +450,11 @@ void USkeletalMeshComponent::UpdateRBBonesFromSpaceBases(const FMatrix& CurrentL
 				else
 				{
 					// Turn our BoneAtom into matrix, so we can multiply with LocalToWorld
+#if UE3_RETAIL_TD
+					FMatrix BoneMatrix = SpaceBases(BoneIndex) * CurrentLocalToWorld;
+#else
 					FMatrix BoneMatrix = SpaceBases(BoneIndex).ToMatrix() * CurrentLocalToWorld;
+#endif
 					BoneMatrix.RemoveScaling();
 
 					// If its kinematic, move it  to correspond with graphics bone
@@ -340,21 +500,7 @@ void USkeletalMeshComponent::UpdateRBBonesFromSpaceBases(const FMatrix& CurrentL
 					// If its not kinematic (ie its dynamics), and it has a bone spring on, update the spring target.
 					if(!nActor->readBodyFlag(NX_BF_KINEMATIC) && (BodyInst->bEnableBoneSpringAngular || BodyInst->bEnableBoneSpringLinear))
 					{
-						FMatrix TM = BoneMatrix;
-						// If bMakeSpringToBaseCollisionComponent is TRUE, transform needs to be relative to base component body.
-						if(BodyInst->bMakeSpringToBaseCollisionComponent)
-						{
-							if( GetOwner() &&
-								GetOwner()->Base &&
-								GetOwner()->Base->CollisionComponent )
-							{
-								FMatrix BaseL2W = GetOwner()->Base->CollisionComponent->LocalToWorld;
-								FMatrix InvBaseL2W = BaseL2W.Inverse();
-								TM = TM * InvBaseL2W;
-							}
-						}
-
-						BodyInst->SetBoneSpringTarget( TM, bTeleport );
+						UpdateSpringTarget(*BodyInst, BoneMatrix);
 					}
 				}
 			}
@@ -383,11 +529,11 @@ void USkeletalMeshComponent::UpdateRBJointMotors()
 	// Check to see if this physics call is illegal during this tick group
 	if (GWorld->InTick && GWorld->TickGroup == TG_DuringAsyncWork)
 	{
-		debugf(NAME_Error,TEXT("Can't call UpdateRBJointMotors() on (%s)->(%s) during async work!"), *Owner->GetName(), *GetName());
+		debugf(NAME_Error,TEXT("Can't call UpdateRBJointMotors() on (%s)->(%s) during async work!"), *GetNameSafe(Owner), *GetName());
 	}
 #endif
 
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
 	if(PhysicsAsset && PhysicsAssetInstance && SkeletalMesh)
 	{
 		check( PhysicsAsset->ConstraintSetup.Num() == PhysicsAssetInstance->Constraints.Num() );
@@ -404,7 +550,9 @@ void USkeletalMeshComponent::UpdateRBJointMotors()
 
 			// If we found this bone, and a visible bone that is not the root, and its joint is motorised in some way..
 			if( (BoneIndex != INDEX_NONE) && (BoneIndex != 0) &&
+#if !UE3_RETAIL_TD
 				(BoneVisibilityStates(BoneIndex) == BVS_Visible) &&
+#endif
 				(CI->bSwingPositionDrive || CI->bTwistPositionDrive) )
 			{
 				check(BoneIndex < LocalAtoms.Num());
