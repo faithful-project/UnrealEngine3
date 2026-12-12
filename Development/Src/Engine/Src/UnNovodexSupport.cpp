@@ -20,6 +20,13 @@ using namespace physx::apex;
 
 #include "UnNovodexSupport.h"
 
+void ScaleNovodexTMPosition(NxMat34& TM, const FVector& Scale3D)
+{
+	TM.t.x *= Scale3D.X;
+	TM.t.y *= Scale3D.Y;
+	TM.t.z *= Scale3D.Z;
+}
+
 /** Util for seeing if PhysX hardware is present in this computer. */
 UBOOL IsPhysXHardwarePresent()
 {
@@ -239,8 +246,19 @@ void FNxContactReport::onContactNotify(NxContactPair& pair, NxU32 events)
 
 	check(nActor0 && nActor1);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	APawn* SensorOwner0 = Cast<APawn>(static_cast<UObject*>(nActor0->userData));
+	APawn* SensorOwner1 = Cast<APawn>(static_cast<UObject*>(nActor1->userData));
+	if (SensorOwner0 && SensorOwner1)
+	{
+		return;
+	}
+	URB_BodyInstance* BodyInst0 = SensorOwner0 ? NULL : static_cast<URB_BodyInstance*>(nActor0->userData);
+	URB_BodyInstance* BodyInst1 = SensorOwner1 ? NULL : static_cast<URB_BodyInstance*>(nActor1->userData);
+#else
 	URB_BodyInstance* BodyInst0 = (URB_BodyInstance*)(nActor0->userData);
 	URB_BodyInstance* BodyInst1 = (URB_BodyInstance*)(nActor1->userData);
+#endif
 
 #if WITH_APEX
 	// APEX filtering
@@ -279,6 +297,23 @@ void FNxContactReport::onContactNotify(NxContactPair& pair, NxU32 events)
 	NxActor* nPusher = NULL;
 	NxActor* nPushed = NULL;
 	FLOAT NormalFlip = 1.f;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (SensorOwner0 && BodyInst1)
+	{
+		nPusher = nActor0;
+		nPushed = nActor1;
+	}
+	else if (SensorOwner1 && BodyInst0)
+	{
+		nPusher = nActor1;
+		nPushed = nActor0;
+		NormalFlip = -1.f;
+	}
+	else if (SensorOwner0 || SensorOwner1)
+	{
+		return;
+	}
+#else
 	if (BodyInst0 && BodyInst0->bPushBody && BodyInst1)
 	{
 		nPusher = nActor0;
@@ -290,6 +325,7 @@ void FNxContactReport::onContactNotify(NxContactPair& pair, NxU32 events)
 		nPushed = nActor0;
 		NormalFlip = -1.f;
 	}
+#endif
 
 	TArray<FRigidBodyContactInfo>* ContactInfoArray = NULL;
 
@@ -310,9 +346,13 @@ void FNxContactReport::onContactNotify(NxContactPair& pair, NxU32 events)
 			CreateCollisionInfo(nPushed, PushInfo->PushedInfo);
 
 			// Fill in pusher info
+#if UE3_RETAIL_NATIVE_LOOKUP
+			PushInfo->Pusher = SensorOwner0 ? SensorOwner0 : SensorOwner1;
+#else
 			FRigidBodyCollisionInfo PusherInfo;
 			CreateCollisionInfo(nPusher, PusherInfo);
 			PushInfo->Pusher = CastChecked<APawn>(PusherInfo.Actor);
+#endif
 
 			ContactInfoArray = &(PushInfo->ContactInfos);
 		}
@@ -999,7 +1039,7 @@ UBOOL SoftBodyLineCheck(
 {
 	UBOOL Retval = TRUE;
 
-#if WITH_NOVODEX && !NX_DISABLE_SOFTBODY
+#if WITH_NOVODEX && !NX_DISABLE_SOFTBODY && !UE3_RETAIL_NATIVE_LOOKUP
 
 	check(SkelComp);
 	check(SkelComp->SoftBodySim);

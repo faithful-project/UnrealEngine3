@@ -2,10 +2,10 @@
  * Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
  */
 #include "EnginePrivate.h"
-#include "EngineClasses.h"
+#include "EngineClassesProfile.h"
 #include "EngineMeshClasses.h"
 #include "EnginePhysicsClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineParticleClasses.h"
 #include "EngineProcBuildingClasses.h"
 
@@ -18,6 +18,10 @@
 #include "UserForceFieldLinearKernel.h"
 #include "UserForceFieldShapeGroup.h"
 #include "PrecomputedLightVolume.h"
+#include "UnPhysicalMaterial.h"
+#if UE3_GENERIC_EDITOR
+#include "../PhysX4/UE3PhysX4.h"
+#endif
 
 #if WITH_APEX
 #include <NxModuleClothing.h>
@@ -142,6 +146,16 @@ DECLARE_DWORD_COUNTER_STAT(TEXT("Shared"),STAT_PhysicsGpuMemShared,STATGROUP_Phy
 
 #endif // WITH_NOVODEX
 
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(FCollisionNotifyInfo) == 0x44);
+static_assert(offsetof(FCollisionNotifyInfo, Info0) == 0x08);
+static_assert(offsetof(FCollisionNotifyInfo, Info1) == 0x14);
+static_assert(offsetof(FCollisionNotifyInfo, RigidCollisionData) == 0x20);
+static_assert(sizeof(FPushNotifyInfo) == 0x1c);
+static_assert(offsetof(FPushNotifyInfo, PushedInfo) == 0x04);
+static_assert(offsetof(FPushNotifyInfo, ContactInfos) == 0x10);
+#endif
 
 UBOOL FCollisionNotifyInfo::IsValidForNotify() const
 {
@@ -304,16 +318,17 @@ bool FNxNotify::onJointBreak(NxReal breakingForce, NxJoint& brokenJoint)
 	return false;
 }
 
+#endif // WITH_NOVODEX
+
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
 // BSP triangle gathering.
 struct FBSPTriIndices
 {
-	INT v0, v1, v2;
+	UINT v0, v1, v2;
 };
 
-static void GatherBspTrisRecursive( UModel* model, INT nodeIndex, TArray<FBSPTriIndices>& tris, TArray<NxMaterialIndex>& materials )
+static void GatherBspTrisRecursive( UModel* model, INT nodeIndex, TArray<FBSPTriIndices>& tris )
 {
-	check(GEngine->DefaultPhysMaterial);
-
 	while(nodeIndex != INDEX_NONE)
 	{
 		FBspNode* curBspNode   = &model->Nodes( nodeIndex );
@@ -323,12 +338,6 @@ static void GatherBspTrisRecursive( UModel* model, INT nodeIndex, TArray<FBSPTri
 		{
 			FBspNode* curPlaneNode = &model->Nodes( planeNodeIndex );
 			FBspSurf* curSurf = &model->Surfs( curPlaneNode->iSurf );
-
-			UPhysicalMaterial* PhysMat = GEngine->DefaultPhysMaterial;
-			if(curSurf->Material && curSurf->Material->GetPhysicalMaterial())
-			{
-				PhysMat = curSurf->Material->GetPhysicalMaterial();
-			}
 
 			int vertexOffset = curPlaneNode->iVertPool;
 
@@ -343,7 +352,6 @@ static void GatherBspTrisRecursive( UModel* model, INT nodeIndex, TArray<FBSPTri
 					ti.v2 = model->Verts( vertexOffset + i ).pVertex;
 
 					tris.AddItem( ti );
-					materials.AddItem( 0 );
 				}
 			}
 
@@ -353,7 +361,7 @@ static void GatherBspTrisRecursive( UModel* model, INT nodeIndex, TArray<FBSPTri
 		// recurse back and iterate to front.
 		if( curBspNode->iBack != INDEX_NONE )
 		{
-			GatherBspTrisRecursive(model, curBspNode->iBack, tris, materials );
+			GatherBspTrisRecursive(model, curBspNode->iBack, tris );
 		}
 
 		nodeIndex = curBspNode->iFront;
@@ -366,7 +374,9 @@ void ULevel::BuildPhysBSPData()
 #if WITH_NOVODEX && WITH_PHYSX_COOKING
 	if(Model->Nodes.Num() > 0)
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if(!bUseConvexBSP)
+#endif
 		{
 			// Generate a vertex buffer for all BSP verts at physics scale.
 			TArray<FVector> PhysScaleTriVerts;
@@ -378,9 +388,7 @@ void ULevel::BuildPhysBSPData()
 
 			// Harvest an overall index buffer for the level BSP.
 			TArray<FBSPTriIndices> TriInidices;
-			TArray<NxMaterialIndex> MaterialIndices;
-			GatherBspTrisRecursive( Model, 0, TriInidices, MaterialIndices );
-			check(TriInidices.Num() == MaterialIndices.Num());
+			GatherBspTrisRecursive( Model, 0, TriInidices );
 
 			// Then create Novodex descriptor
 			NxTriangleMeshDesc LevelBSPDesc;
@@ -393,14 +401,13 @@ void ULevel::BuildPhysBSPData()
 			LevelBSPDesc.triangleStrideBytes = sizeof(FBSPTriIndices);
 			LevelBSPDesc.triangles = TriInidices.GetData();
 
-			//LevelBSPDesc.materialIndexStride = sizeof(NxMaterialIndex);
-			//LevelBSPDesc.materialIndices = MaterialIndices.GetData();
-
 			LevelBSPDesc.flags = 0;
 
 			// Clear out the cached data.
 			CachedPhysBSPData.Empty();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			CachedPhysConvexBSPData.CachedConvexElements.Empty();
+#endif
 
 			FNxMemoryBuffer Buffer(&CachedPhysBSPData);
 			if( GNovodexCooking->NxGetCookingParams().targetPlatform == PLATFORM_PC )
@@ -415,6 +422,7 @@ void ULevel::BuildPhysBSPData()
 			// Update cooked data version number.
 			CachedPhysBSPDataVersion = GCurrentCachedPhysDataVersion;
 		}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		else
 		{
 			// Assign scale for model.
@@ -448,14 +456,104 @@ void ULevel::BuildPhysBSPData()
 			// Update cached data version
 			CachedPhysConvexBSPVersion = GCurrentCachedPhysDataVersion;
 		}
+#endif
 	}
 #endif // WITH_NOVODEX && WITH_PHYSX_COOKING
 }
 
+#if UE3_GENERIC_EDITOR
+static_assert(sizeof(FBSPTriIndices) == sizeof(UINT) * 3, "BSP triangle indices must be contiguous.");
+
+static void AppendBspPoints(TArray<UE3PhysicsPoint>& Dest, const TArray<FVector>& Source)
+{
+	for(INT Index = 0; Index < Source.Num(); ++Index)
+	{
+		const FVector Point = Source(Index) * U2PScale;
+		const UE3PhysicsPoint Converted = {Point.X, Point.Y, Point.Z};
+		Dest.AddItem(Converted);
+	}
+}
+#endif
+
 void ULevel::InitLevelBSPPhysMesh()
 {
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR
+	if(EditorBspActor || !GWorld->RBPhysScene || !Model->Nodes.Num())
+	{
+		return;
+	}
+
+	UE3PhysicsScene* Scene = GetEditorPhysicsScene(GWorld->RBPhysScene);
+	if(!EditorBspGeometry)
+	{
+		// PhysX 2 cooked BSP is not a PhysX 4 mesh; use the editor's source model.
+		if(bUseConvexBSP)
+		{
+			if(!KModelToHulls(&ConvexBSPAggGeom, Model))
+			{
+				appErrorf(TEXT("Could not build the level BSP convex hulls for %s."), *GetFullName());
+				return;
+			}
+			TArray<UE3PhysicsPoint> Points;
+			TArray<INT> Starts;
+			for(INT HullIndex = 0; HullIndex < ConvexBSPAggGeom.ConvexElems.Num(); ++HullIndex)
+			{
+				const FKConvexElem& Hull = ConvexBSPAggGeom.ConvexElems(HullIndex);
+				if(Hull.VertexData.Num() >= 4)
+				{
+					Starts.AddItem(Points.Num());
+					AppendBspPoints(Points, Hull.VertexData);
+				}
+			}
+			if(!Starts.Num())
+			{
+				return;
+			}
+			Starts.AddItem(Points.Num());
+			TArray<UE3PointSpan> Hulls;
+			for(INT Index = 1; Index < Starts.Num(); ++Index)
+			{
+				const UE3PointSpan Hull = {Points.GetTypedData() + Starts(Index - 1), UINT(Starts(Index) - Starts(Index - 1))};
+				Hulls.AddItem(Hull);
+			}
+			EditorBspGeometry = UE3CookConvexGeometry(Scene, Hulls.GetTypedData(), Hulls.Num());
+		}
+		else
+		{
+			TArray<FBSPTriIndices> Triangles;
+			GatherBspTrisRecursive(Model, 0, Triangles);
+			if(!Triangles.Num())
+			{
+				return;
+			}
+			TArray<UE3PhysicsPoint> Points;
+			AppendBspPoints(Points, Model->Points);
+			const UE3PointSpan Vertices = {Points.GetTypedData(), UINT(Points.Num())};
+			EditorBspGeometry = UE3BspCookTriangles(Scene, Vertices, &Triangles.GetTypedData()->v0, Triangles.Num());
+		}
+		if(!EditorBspGeometry)
+		{
+			appErrorf(TEXT("Could not cook the level BSP physics geometry for %s."), *GetFullName());
+			return;
+		}
+	}
+	check(GEngine->DefaultPhysMaterial);
+	UPhysicalMaterial* DefaultMaterial = GEngine->DefaultPhysMaterial;
+	if(DefaultMaterial->bEnableAnisotropicFriction)
+	{
+		appErrorf(TEXT("Level BSP physics does not support the default material's anisotropic friction."));
+		return;
+	}
+	const UE3BspMaterial Material = {DefaultMaterial->Friction, DefaultMaterial->Restitution};
+	EditorBspActor = UE3BspAttach(Scene, EditorBspGeometry, Material, RBCC_Default, DefaultMaterial);
+	if(!EditorBspActor)
+	{
+		appErrorf(TEXT("Could not attach the level BSP physics geometry for %s."), *GetFullName());
+	}
+#elif WITH_NOVODEX
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if(!bUseConvexBSP)
+#endif
 	{
 		// Do nothing if we already have an Actor for the level.
 		// Just checking software version - that should always be around.
@@ -542,6 +640,7 @@ void ULevel::InitLevelBSPPhysMesh()
 			SceneIndex = GWorld->RBPhysScene->NovodexSceneIndex;
 		}
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	else
 	{
 		// Do nothing if we already have an Actor for the level.
@@ -629,6 +728,7 @@ void ULevel::InitLevelBSPPhysMesh()
 			}
 		}
 	}
+#endif
 #endif // WITH_NOVODEX
 }
 
@@ -687,6 +787,7 @@ void ULevel::OutputInitRBPhysStats()
 /**
  *	Iterates over all actors calling InitRBPhys on them.
  */
+#if !UE3_RETAIL_TD
 void ULevel::IncrementalInitActorsRBPhys(INT NumActorsToInit)
 {
 #if PERF_SHOW_PHYS_INIT_COSTS
@@ -760,6 +861,7 @@ void ULevel::IncrementalInitActorsRBPhys(INT NumActorsToInit)
 		check(!GIsEditor && GIsGame);
 	}
 }
+#endif
 
 
 /**
@@ -769,7 +871,20 @@ void ULevel::IncrementalInitActorsRBPhys(INT NumActorsToInit)
  */
 void ULevel::TermLevelRBPhys(FRBPhysScene* Scene)
 {
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR
+	if(EditorBspActor)
+	{
+		const INT Detached = UE3RigidBodyDetach(EditorBspActor, Scene ? GetEditorPhysicsScene(Scene) : NULL);
+		if(Detached < 0)
+		{
+			appErrorf(TEXT("Could not wait for the BSP physics scene while removing %s."), *GetFullName());
+		}
+		if(Detached > 0)
+		{
+			EditorBspActor = NULL;
+		}
+	}
+#elif WITH_NOVODEX
 	// hardware scene support
 	if(Scene == NULL || SceneIndex == Scene->NovodexSceneIndex)
 	{
@@ -783,17 +898,20 @@ void ULevel::TermLevelRBPhys(FRBPhysScene* Scene)
 				LevelBSPActor = NULL;
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// Free the level Convex BSP actor.
 			if( LevelConvexBSPActor )
 			{
 				NovodexScene->releaseActor(*(LevelConvexBSPActor));
 				LevelConvexBSPActor = NULL;
 			}
+#endif
 		}
 	}
 #endif // WITH_NOVODEX
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void ULevel::BeginDestroy()
 {
 	if ( GStreamingManager )
@@ -818,27 +936,7 @@ UBOOL ULevel::IsReadyForFinishDestroy()
 	const UBOOL bReady = Super::IsReadyForFinishDestroy();
 	return bReady && !RemoveFromSceneFence.GetNumPendingFences();
 }
-
-void ULevel::FinishDestroy()
-{
-	TermLevelRBPhys(NULL);
-
-#if WITH_NOVODEX
-
-	// Add mesh to list to clean up.
-	if(LevelBSPPhysMesh)
-	{
-		GNovodexPendingKillTriMesh.AddItem(LevelBSPPhysMesh);
-		LevelBSPPhysMesh = NULL;
-	}
-
-#endif // WITH_NOVODEX
-
-	delete PrecomputedLightVolume;
-	PrecomputedLightVolume = NULL;
-
-	Super::FinishDestroy();
-}
+#endif
 
 /** Create the cache of cooked collision data for static meshes used in this level. */
 void ULevel::BuildPhysStaticMeshCache()
@@ -892,365 +990,13 @@ void ULevel::BuildPhysStaticMeshCache()
 }
 
 
-/**  Clear the static mesh cooked collision data cache. */
-void ULevel::ClearPhysStaticMeshCache()
-{
-	CachedPhysSMDataMap.Empty();
-	CachedPhysSMDataStore.Empty();
-	CachedPhysPerTriSMDataMap.Empty();
-	CachedPhysPerTriSMDataStore.Empty();
-}
-
-/** 
- *	Utility for finding if we have cached data for a paricular static mesh at a particular scale.
- *	Returns NULL if there is no cached data. 
- *	The returned pointer will change if anything is added/removed from the cache, so should not be held.
- */
-FKCachedConvexData* ULevel::FindPhysStaticMeshCachedData(UStaticMesh* InMesh, const FVector& InScale3D)
-{
-	// If we are intentionally not using precooked data, or its out of date, dont use it.
-#if WITH_NOVODEX
-	if( !bUsePrecookedPhysData || CachedPhysSMDataVersion != GCurrentCachedPhysDataVersion )
-	{
-		return NULL;
-	}
-
-	// First look up mesh in map to find all cached data for this mesh
-	TArray<FCachedPhysSMData> OutData;
-	CachedPhysSMDataMap.MultiFind(InMesh, OutData);
-
-	// Then iterate over results to see if we have one at the right scale.
-	for(INT i=0; i<OutData.Num(); i++)
-	{
-		if( (OutData(i).Scale3D - InScale3D).IsNearlyZero() )
-		{
-			check( OutData(i).CachedDataIndex < CachedPhysSMDataStore.Num() );
-			return &CachedPhysSMDataStore( OutData(i).CachedDataIndex );
-		}
-	}
-#endif // WITH_NOVODEX
-
-	return NULL;
-}
-
-/** 
- *	Utility for finding if we have cached per-triangle data for a paricular static mesh at a particular scale.
- *	Returns NULL if there is no cached data. Pointer is to element of a map, so it invalid if anything is added/removed from map.
- */
-FKCachedPerTriData* ULevel::FindPhysPerTriStaticMeshCachedData(UStaticMesh* InMesh, const FVector& InScale3D)
-{
-	// If we are intentionally not using precooked data, or its out of date, dont use it.
-#if WITH_NOVODEX
-	if( !bUsePrecookedPhysData || CachedPhysSMDataVersion != GCurrentCachedPhysDataVersion )
-	{
-		return NULL;
-	}
-
-	// First look up mesh in map to find all cached data for this mesh
-	TArray<FCachedPerTriPhysSMData> OutData;
-	CachedPhysPerTriSMDataMap.MultiFind(InMesh, OutData);
-
-	// Then iterate over results to see if we have one at the right scale.
-	for(INT i=0; i<OutData.Num(); i++)
-	{
-		if( (OutData(i).Scale3D - InScale3D).IsNearlyZero() )
-		{
-			check( OutData(i).CachedDataIndex < CachedPhysPerTriSMDataStore.Num() );
-			return &CachedPhysPerTriSMDataStore( OutData(i).CachedDataIndex );
-		}
-	}
-#endif // WITH_NOVODEX
-
-	return NULL;
-}
-
-
 //////////////////////////////////////////////////////////////////////////
 // UWORLD
 //////////////////////////////////////////////////////////////////////////
 
-/** Create the physics scene for the world. */
-void UWorld::InitWorldRBPhys()
-{
-#if WITH_NOVODEX
-	if( !RBPhysScene )
-	{
-		// JTODO: How do we handle changing gravity on the fly?
-		FVector Gravity = FVector( 0.f, 0.f, GWorld->GetRBGravityZ() );
-
-		RBPhysScene			= CreateRBPhysScene(Gravity);
-
-#if WITH_APEX 
-		if ( (RBPhysScene != NULL) && (RBPhysScene->ApexScene != NULL) )
-		{
-			FIApexScene* Scene = RBPhysScene->ApexScene;
-			NxApexScene* ApexScene = Scene->GetApexScene();
-			if ( ApexScene != NULL )
-			{
-				AWorldInfo* WorldInfo = GetWorldInfo();
-				if(WorldInfo!=NULL)
-				{
-					if ( WorldInfo->ApexLODResourceBudget >= 0.0f )
-					{
-						ApexScene->setLODResourceBudget( WorldInfo->ApexLODResourceBudget );
-					}
-					else
-					{
-						ApexScene->setLODResourceBudget( GSystemSettings.ApexLODResourceBudget );
-					}
-					if(GApexManager)
-					{
-						if(GApexManager->GetModuleDestructible())
-						{
-							GApexManager->GetModuleDestructible()->setLODBenefitValue(WorldInfo->ApexDestructionLODResourceValue);
-						}
-						if(GApexManager->GetModuleClothing())
-						{
-							GApexManager->GetModuleClothing()->setLODBenefitValue(WorldInfo->ApexClothingLODResourceValue);
-						}
-					}
-				}
-			}
-		}
+#if !UE3_GENERIC_EDITOR
+#include "UnPhysWorld.inl"
 #endif
-	}
-#endif // WITH_NOVODEX
-}
-
-/** Destroy the physics engine scene. */
-void UWorld::TermWorldRBPhys()
-{
-#if WITH_NOVODEX
-	if(RBPhysScene)
-	{
-		// Ensure all actors in the world are terminated before we clean up the scene.
-		// If we don't do this, we'll have pointers to garbage NxActors and stuff.
-		
-		// We cannot iterate over the Levels array as we also need to deal with levels that are no longer associated
-		// with the world but haven't been GC'ed before we change the world. The problem is TermWorldRBPhys destroying
-		// the Novodex scene which is why we need to make sure all ULevel/ AActor objects have their physics terminated
-		// before this happens.
-		for( TObjectIterator<ULevel> It; It; ++It ) 
-		{
-			ULevel* Level = *It;
-			
-			for(INT j=0; j<Level->Actors.Num(); j++)
-			{
-				AActor* Actor = Level->Actors(j);
-				if(Actor)
-				{
-					check(Actor->IsValid());
-					Actor->TermRBPhys(RBPhysScene);
-				}
-			}
-			
-			// Ensure level is cleaned up too.
-			Level->TermLevelRBPhys(RBPhysScene);
-		}
-		
-		// Ensure that all primitive components had a chance to delete their BodyInstance data.
-		for( TObjectIterator<UPrimitiveComponent> It; It; ++It )
-		{
-			UPrimitiveComponent* PrimitiveComponent = *It;
-			PrimitiveComponent->TermComponentRBPhys(RBPhysScene);
-		}
-
-		// Make sure to release any deferred removals...
-		DeferredRBResourceCleanup(RBPhysScene, FALSE);
-
-		// Then release the scene itself.
-		DestroyRBPhysScene(RBPhysScene);
-		RBPhysScene = NULL;
-	}
-#endif // WITH_NOVODEX
-}
-
-/** Fire off physics engine thread. */
-void UWorld::TickWorldRBPhys(FLOAT DeltaSeconds)
-{
-
-#if WITH_NOVODEX
-	if (!RBPhysScene)
-		return;
-
-	FRBPhysScene* UseScene = RBPhysScene;
-
-	// wait for any scenes that may still be running.
-	WaitPhysCompartments(UseScene);
-
-	// When ticking the main scene, clean up any physics engine resources (once a frame)
-	DeferredRBResourceCleanup(GWorld->RBPhysScene, TRUE);
-
-	FVector DefaultGravity( 0.f, 0.f, GWorld->GetRBGravityZ() );
-
-	NxScene* NovodexScene = UseScene->GetNovodexPrimaryScene();
-	if(NovodexScene)
-	{
-		NovodexScene->setGravity( U2NPosition(DefaultGravity) );
-	}
-
-	TickRBPhysScene(UseScene, DeltaSeconds);
-#endif // WITH_NOVODEX
-}
-
-/**
- * Waits for the physics scene to be done processing - blocking the main game thread if necessary.
- */
-void UWorld::WaitWorldRBPhys()
-{
-#if WITH_NOVODEX
-	if (!RBPhysScene)
-		return;
-
-
-	WaitRBPhysScene(RBPhysScene);
-
-#if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
-	if(!RBPhysScene->UsingBufferedScene)
-	{
-		RBPhysScene->AddNovodexDebugLines(GWorld->LineBatcher);
-	}
-#endif // !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
-
-#endif // WITH_NOVODEX
-}
-
-/** 
- *  Get a new BodyInstance from the pool, copying the values from the supplied BodyInstance. 
- *	TemplateBody can by NULL, in which case the resulting BodyInstance will have the class default properties.
- */
-URB_BodyInstance* UWorld::InstanceRBBody(URB_BodyInstance const * TemplateBody)
-{
-	URB_BodyInstance* NewBI = NULL;
-	if(BodyInstancePool.Num() > 0)
-	{
-		NewBI = BodyInstancePool.Pop();
-	}
-	else
-	{
-		NewBI = ConstructObject<URB_BodyInstance>(URB_BodyInstance::StaticClass(), this, NAME_None);
-
-		// If we _want_ class default objects for this body, we can just return now.
-		if(!TemplateBody)
-		{
-			return NewBI;
-		}
-	}
-
-	// Use passed in template (if present) or class default object otherwise
-	URB_BodyInstance const * UseTemplate = TemplateBody ? TemplateBody : (URB_BodyInstance*)(URB_BodyInstance::StaticClass()->GetDefaultObject());
-
-	// Check various instance pointers are NULL in the template - don't handle these
-	check(UseTemplate->OwnerComponent == NULL);
-	check(UseTemplate->BodyData == NULL);
-	check(UseTemplate->BoneSpring == NULL);
-	check(UseTemplate->BoneSpringKinActor == NULL);
-
-	// We use appMemcpy to copy all the per instance properties from the default object.
-	void* DestStartAddr = (void*)&(NewBI->OwnerComponent);
-	// The size of data to copy is the distance between last and first property, plus the size of the last property.
-	INT Size = ((BYTE*)&(NewBI->PhysMaterialOverride) - (BYTE*)&(NewBI->OwnerComponent)) + sizeof(NewBI->PhysMaterialOverride);
-
-	void* SrcStartAddr = (void*)&(UseTemplate->OwnerComponent);
-
-	// Do the copy
-	appMemcpy(DestStartAddr, SrcStartAddr, Size);
-
-	return NewBI;
-}
-
-/** Return an RB_BodyInstance to the pool - must not keep a reference to it after this! */
-void UWorld::ReturnRBBody(URB_BodyInstance* ReturnBody)
-{
-	check(ReturnBody);
-	check(!BodyInstancePool.ContainsItem(ReturnBody));
-	
-	// Clear refs 
-	ReturnBody->OwnerComponent = NULL;
-	ReturnBody->BodyData = NULL;
-	ReturnBody->BoneSpring = NULL;
-	ReturnBody->BoneSpringKinActor = NULL;
-
-#if !DISABLE_POOLED_RB_INSTANCES
-	BodyInstancePool.Push(ReturnBody);
-#endif
-}
-
-/** Get a new ConstraintInstance from the pool, copying the values from the supplied ConstraintInstance. */
-URB_ConstraintInstance* UWorld::InstanceRBConstraint(URB_ConstraintInstance const * TemplateConstraint)
-{
-	URB_ConstraintInstance* NewCI = NULL;
-	if(ConstraintInstancePool.Num() > 0)
-	{
-		NewCI = ConstraintInstancePool.Pop();
-	}
-	else
-	{
-		NewCI = ConstructObject<URB_ConstraintInstance>(URB_ConstraintInstance::StaticClass(), this, NAME_None);
-
-		// If we _want_ class default objects for this constraint, we can just return now.
-		if(!TemplateConstraint)
-		{
-			return NewCI;
-		}
-	}
-
-	// Use passed in template (if present) or class default object otherwise
-	URB_ConstraintInstance const * UseTemplate = TemplateConstraint ? TemplateConstraint : (URB_ConstraintInstance*)(URB_ConstraintInstance::StaticClass()->GetDefaultObject());
-
-	// Check various instance pointers are NULL in the template - don't handle these
-	check(UseTemplate->Owner == NULL);
-	check(UseTemplate->OwnerComponent == NULL);
-	check(UseTemplate->DummyKinActor == NULL);
-
-	// We use appMemcpy to copy all the per instance properties from the default object.
-	void* DestStartAddr = (void*)&(NewCI->Owner);
-	// The size of data to copy is the distance between last and first property, plus the size of the last property.
-	INT Size = ((BYTE*)&(NewCI->DummyKinActor) - (BYTE*)&(NewCI->Owner)) + sizeof(NewCI->DummyKinActor);
-
-	void* SrcStartAddr = (void*)&(UseTemplate->Owner);
-
-	// Do the copy
-	appMemcpy(DestStartAddr, SrcStartAddr, Size);
-
-	return NewCI;
-}
-
-/** Return an RB_ConstraintInstance to the pool - must not keep a reference to it after this! */
-void UWorld::ReturnRBConstraint(URB_ConstraintInstance* ReturnConstraint)
-{
-	check(ReturnConstraint);
-	check(!ConstraintInstancePool.ContainsItem(ReturnConstraint));
-
-	// Clear refs
-	ReturnConstraint->Owner = NULL;
-	ReturnConstraint->OwnerComponent = NULL;
-	ReturnConstraint->DummyKinActor = NULL;
-
-#if !DISABLE_POOLED_RB_INSTANCES
-	ConstraintInstancePool.Push(ReturnConstraint);
-#endif
-}
-
-/**
-* Tells the world to compact the world's object pools to return memory to general availability
-*/
-void AWorldInfo::ClearObjectPools()
-{
-	GWorld->ConstraintInstancePool.Empty();
-	GWorld->BodyInstancePool.Empty();
-	GWorld->AnimTreePool.Empty();
-}
-
-void AWorldInfo::SetLevelRBGravity(FVector NewGrav)
-{
-#if WITH_NOVODEX
-	if(GWorld->RBPhysScene)
-	{
-		GWorld->RBPhysScene->SetGravity(NewGrav);
-	}
-#endif // WITH_NOVODEX
-}
 
 //////// GAME-LEVEL RIGID BODY PHYSICS STUFF ///////
 
@@ -1479,7 +1225,7 @@ public:
 
 
 
-#if WITH_NOVODEX
+#if WITH_NOVODEX && !UE3_RETAIL_TD
 	/** Used to access the PhysX version without exposing the define */
 	INT GCurrentPhysXVersion = NX_PHYSICS_SDK_VERSION;
 	// Touch this value if something in UE3 related to physics changes
@@ -1495,13 +1241,16 @@ public:
 #define MISSING_PHYSX_CAPTION TEXT( "Failed to Initialize PhysX Hardware Acceleration" )
 #define OUTOFDATE_PHYSX_MESSAGE TEXT( "Using hardware accelerated PhysX has been requested, but the drivers were out of date.\r\n\r\nPlease download the latest drivers from http://www.nvidia.com/object/physx_system_software.html\r\n\r\nFATAL ERROR - EXITING" )
 
+#if !UE3_GENERIC_EDITOR
 void InitGameRBPhys()
 {
 #if WITH_NOVODEX
 
-#if _MSC_VER && !XBOX // Windows only hack to bypass PhysX installation req
+#if _WINDOWS && !XBOX
+#if !defined(UE3_RETAIL_EXPLICIT_PHYSX_LINK)
 	UBOOL bDisablePhysXHardware;
 	verify( GConfig->GetBool(	TEXT("Engine.Engine"),	TEXT("bDisablePhysXHardwareSupport"	), bDisablePhysXHardware,		GEngineIni ) );
+#endif
 	HMODULE PhysXLoader = NULL;
 
 	// Load local PhysXLoader dll
@@ -1546,10 +1295,41 @@ void InitGameRBPhys()
 	}
 #endif  // WITH_PHYSX_COOKING
 
+#if defined(UE3_RETAIL_EXPLICIT_PHYSX_LINK)
+	// The retail 2.8.0 loader receives a descriptor with two words after the public SDK prefix.
+	struct
+	{
+		NxPhysicsSDKDesc Sdk;
+		NxU32 GpuHeapSize;
+		NxU32 MeshCacheSize;
+	} RetailDesc;
+	static_assert(sizeof(NxPhysicsSDKDesc) == 0x14 && sizeof(RetailDesc) == 0x1c,
+		"Unexpected retail PhysX SDK descriptor layout");
+	NxPhysicsSDKDesc& PhysXDesc = RetailDesc.Sdk;
+	PhysXDesc.flags = 0x80000000;
+	RetailDesc.GpuHeapSize = 0;
+	RetailDesc.MeshCacheSize = 0xffffffff;
+	if (GSystemSettings.bPhysXEnhanced)
+	{
+		RetailDesc.GpuHeapSize = 128;
+		INT GpuHeapSize = -1;
+		INT MeshCacheSize = -1;
+		GConfig->GetInt(TEXT("Engine.Engine"), TEXT("PhysXGpuHeapSize"), GpuHeapSize, GEngineIni);
+		GConfig->GetInt(TEXT("Engine.Engine"), TEXT("PhysXMeshCacheSize"), MeshCacheSize, GEngineIni);
+		if (GpuHeapSize >= 0)
+		{
+			RetailDesc.GpuHeapSize = GpuHeapSize;
+		}
+		if (MeshCacheSize >= 0)
+		{
+			RetailDesc.MeshCacheSize = MeshCacheSize;
+		}
+	}
+#else
 	// Optimize PhysX GPU memory usage
 	NxPhysicsSDKDesc PhysXDesc;
 
-#if _WINDOWS
+#if _WINDOWS && !XBOX
 	// PhysXDesc.gpuHeapSize is the total amount of GPU memory (in MB) set aside for PhysX.
 	// PhysXDesc.meshCacheSize is the portion of the PhysX GPU heap dedicated to the mesh cache.
 	if( !bDisablePhysXHardware ) 
@@ -1582,11 +1362,16 @@ void InitGameRBPhys()
 	}
 	check(PhysXDesc.isValid());
 #endif // _WINDOWS
+#endif // UE3_RETAIL_EXPLICIT_PHYSX_LINK
 
 #if USE_QUICKLOAD_CONVEX
 	GNovodeXQuickLoad = static_cast<NxExtensionQuickLoad *>(NxCreateExtension(NX_EXT_QUICK_LOAD));
 	check(GNovodeXQuickLoad);
+#if defined(UE3_RETAIL_EXPLICIT_PHYSX_LINK)
+	NxUserAllocator * QLAllocator = GNovodeXQuickLoad->wrapAllocator(*Allocator);
+#else
 	NxUserAllocator * QLAllocator = GNovodeXQuickLoad->wrapAllocator(*Allocator, NxExtensionQuickLoad::RemoveSDKReferencesToQLMesh);
+#endif
 	NxSDKCreateError OutError = NXCE_NO_ERROR;
 	GNovodexSDK = NxCreatePhysicsSDK(NX_PHYSICS_SDK_VERSION, QLAllocator, Stream, PhysXDesc, &OutError);
 	if(!GNovodexSDK)
@@ -1598,7 +1383,11 @@ void InitGameRBPhys()
 	#if WITH_PHYSX_COOKING
 		GNovodexCooking->NxInitCooking(&GNovodexSDK->getFoundationSDK().getAllocator(), Stream);
 	#endif
+#if defined(UE3_RETAIL_EXPLICIT_PHYSX_LINK)
+	GNovodeXQuickLoad->initialize(*GNovodexSDK, GNovodexCooking);
+#else
 	GNovodeXQuickLoad->initialize(*GNovodexSDK);
+#endif
 #else
 	GNovodexSDK = NxCreatePhysicsSDK(NX_PHYSICS_SDK_VERSION, Allocator, Stream, PhysXDesc);
 	#if WITH_PHYSX_COOKING
@@ -1631,8 +1420,10 @@ void InitGameRBPhys()
 
 	// Some flags for legacy behaviour
 	GNovodexSDK->setParameter(NX_ADAPTIVE_FORCE, 0);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	GNovodexSDK->setParameter(NX_IMPROVED_SPRING_SOLVER, 0);
 	GNovodexSDK->setParameter(NX_FAST_MASSIVE_BP_VOLUME_DELETION, 1);
+#endif
 
 #if XBOX
 	SetPhysCookingXenon();
@@ -1663,7 +1454,9 @@ void InitGameRBPhys()
 
 #endif // WITH_NOVODEX
 }
+#endif
 
+#if !UE3_GENERIC_EDITOR
 void DestroyGameRBPhys()
 {
 #if WITH_NOVODEX
@@ -1703,6 +1496,7 @@ void DestroyGameRBPhys()
 
 #endif
 }
+#endif
 
 /** Change the global physics-data cooking mode to cook to Xenon target. */
 void SetPhysCookingXenon()
@@ -1753,6 +1547,7 @@ ECookedPhysicsDataEndianess GetCookedPhysDataEndianess(const TArray<BYTE>& InDat
 static INT NovodexSceneCount = 1;
 
 /** Exposes creation of physics-engine scene outside Engine (for use with PhAT for example). */
+#if !UE3_GENERIC_EDITOR
 FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
 {
 #if WITH_NOVODEX
@@ -1761,13 +1556,23 @@ FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
 	check( GWorld && GWorld->GetWorldInfo() );
 	AWorldInfo * Info = GWorld->GetWorldInfo();
 	check(Info);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const auto& SceneTiming = Info->PhysicsTimings;
+	const auto& PrimaryTiming = SceneTiming.PrimarySceneTiming;
+#else
 	FPhysXSceneProperties & SceneProperties = Info->PhysicsProperties;
+	const auto& PrimaryTiming = SceneProperties.PrimaryScene;
+#endif
 	const UBOOL bPhysXHWPresent = IsPhysXHardwarePresent();
 
 	NxSceneDesc SceneDesc;
 	SceneDesc.gravity = nGravity;
-	SceneDesc.maxTimestep = SceneProperties.PrimaryScene.TimeStep;
-	SceneDesc.maxIter = ::Min(SceneProperties.PrimaryScene.MaxSubSteps, Info->MaxPhysicsSubsteps);
+	SceneDesc.maxTimestep = PrimaryTiming.TimeStep;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	SceneDesc.maxIter = PrimaryTiming.MaxSubSteps;
+#else
+	SceneDesc.maxIter = ::Min(PrimaryTiming.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#endif
 	SceneDesc.timeStepMethod = NX_TIMESTEP_FIXED;
 
 #if XBOX
@@ -1792,8 +1597,13 @@ FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
 	SceneDesc.userContactModify = &nContactModifyObject; // See the GNovodexSDK->setActorGroupPairFlags
 	SceneDesc.staticStructure = NX_PRUNING_DYNAMIC_AABB_TREE;
 	SceneDesc.dynamicStructure = NX_PRUNING_NONE;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	SceneDesc.dynamicTreeRebuildRateHint = 100;
+#endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	SceneDesc.simType = NX_SIMULATION_SW;
+#else
 	if( SceneProperties.PrimaryScene.bUseHardware && bPhysXHWPresent )
    	{
  		SceneDesc.simType = NX_SIMULATION_HW;
@@ -1804,6 +1614,8 @@ FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
  		SceneDesc.simType = NX_SIMULATION_SW;
  		debugf( TEXT("Primary PhysX scene will be in software.") );
    	}
+
+#endif
 
 	// Create FRBPhysScene container
 	FRBPhysScene* NewRBPhysScene = new FRBPhysScene();	// moved this, now done before physics scene creation (so we may loop)
@@ -1859,32 +1671,57 @@ FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
 		
 #if defined(_WINDOWS)
 		CompartmentDesc.type = NX_SCT_RIGIDBODY;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+		CompartmentDesc.deviceCode = NX_DC_CPU;
+		CompartmentDesc.gridHashCellSize = 100.0f;
+#else
 		CompartmentDesc.deviceCode =
 			( SceneProperties.CompartmentRigidBody.bUseHardware && bPhysXHWPresent ) ? NX_DC_PPU_AUTO_ASSIGN : NX_DC_CPU;
+#endif
 		ScenePair.RigidBodyCompartment = ScenePair.PrimaryScene->createCompartment(CompartmentDesc);
 		check(ScenePair.RigidBodyCompartment);
 #endif
 		
 #if !defined(NX_DISABLE_FLUIDS)
 		CompartmentDesc.type = NX_SCT_FLUID;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+		CompartmentDesc.deviceCode = bPhysXHWPresent ? NX_DC_PPU_AUTO_ASSIGN : NX_DC_CPU;
+		CompartmentDesc.gridHashCellSize = 20.0f;
+#else
 		CompartmentDesc.deviceCode =
 			( SceneProperties.CompartmentFluid.bUseHardware && bPhysXHWPresent ) ? NX_DC_PPU_AUTO_ASSIGN : NX_DC_CPU;
 		if (GIsEditor && !GIsGame)
 		{
 			CompartmentDesc.deviceCode = NX_DC_CPU;
 		}
+#endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if(GNumHardwareThreads > 1)
+		{
+			ScenePair.FluidCompartment = ScenePair.PrimaryScene->createCompartment(CompartmentDesc);
+		}
+#else
 		ScenePair.FluidCompartment = ScenePair.PrimaryScene->createCompartment(CompartmentDesc);
 		check(ScenePair.FluidCompartment);
+#endif
 #endif
 
 #if !CONSOLE // compartments not supported on xenon yet
 		CompartmentDesc.type = NX_SCT_CLOTH;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+		CompartmentDesc.deviceCode = bPhysXHWPresent ? NX_DC_PPU_AUTO_ASSIGN : NX_DC_CPU;
+		CompartmentDesc.gridHashCellSize = 20.0f;
+#else
 		CompartmentDesc.deviceCode = ( SceneProperties.CompartmentCloth.bUseHardware && bPhysXHWPresent ) ? NX_DC_PPU_AUTO_ASSIGN : NX_DC_CPU;
 		if (GIsEditor && !GIsGame)
 		{
 			CompartmentDesc.deviceCode = NX_DC_CPU;
 		}
+#endif
 		ScenePair.ClothCompartment = ScenePair.PrimaryScene->createCompartment(CompartmentDesc);
 		check(ScenePair.ClothCompartment);
 #endif	
@@ -2016,8 +1853,10 @@ FRBPhysScene* CreateRBPhysScene(const FVector& Gravity)
 	return NULL;
 #endif // WITH_NOVODEX
 }
+#endif
 
 /** Exposes destruction of physics-engine scene outside Engine. */
+#if !UE3_GENERIC_EDITOR
 void DestroyRBPhysScene(FRBPhysScene* Scene)
 {
 #if WITH_NOVODEX
@@ -2093,7 +1932,9 @@ void DestroyRBPhysScene(FRBPhysScene* Scene)
 	delete Scene;
 #endif // WITH_NOVODEX
 }
+#endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void DeferredReleaseNxJoint(NxJoint* InJoint, UBOOL bFreezeBody)
 {
 #if WITH_NOVODEX
@@ -2105,15 +1946,28 @@ void DeferredReleaseNxJoint(NxJoint* InJoint, UBOOL bFreezeBody)
 #endif // WITH_NOVODEX
 }
 
+#endif
+
 void DeferredReleaseNxActor(NxActor* InActor, UBOOL bFreezeBody)
 {
 #if WITH_NOVODEX
 	check(InActor != NULL);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (GWorld && GWorld->InTick && GWorld->TickGroup == TG_DuringAsyncWork)
+	{
+		GNovodexPendingKillActor.AddItem(InActor);
+	}
+	else
+	{
+		InActor->getScene().releaseActor(*InActor);
+	}
+#else
 	GNovodexPendingKillActor.AddItem(InActor);
 	if ((bFreezeBody == TRUE) && (InActor->isDynamic() == TRUE))
 	{
 		InActor->raiseBodyFlag(NX_BF_FROZEN);
 	}
+#endif
 #endif // WITH_NOVODEX
 }
 
@@ -2123,7 +1977,20 @@ void DeferredReleaseNxActor(NxActor* InActor, UBOOL bFreezeBody)
 */
 void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 {
-#if WITH_NOVODEX
+#if UE3_GENERIC_EDITOR
+	if(!UE3SceneDrainRetired(GetEditorPhysicsScene(PhysScene)))
+	{
+		appErrorf(TEXT("Could not fetch physics results before releasing world physics resources."));
+	}
+#elif WITH_NOVODEX
+#if UE3_RETAIL_NATIVE_LOOKUP
+	for (INT Index = 0; Index < GNovodexPendingKillActor.Num(); ++Index)
+	{
+		NxActor* Actor = GNovodexPendingKillActor(Index);
+		Actor->getScene().releaseActor(*Actor);
+	}
+	GNovodexPendingKillActor.Empty();
+#else
 	INT LastIndex = bCalledFromTick ? GNovodexPendingKillActor.Num() - 4 : 0;
 	LastIndex = !GIsEditor ? Max<INT>(LastIndex, 0) : 0;
 	// Clean up any deferred actors.
@@ -2162,6 +2029,7 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 	{
 		GNovodexPendingKillJoint.Empty();
 	}
+#endif
 #if !NX_DISABLE_CLOTH
 	// Clean up any Cloths in the 'pending kill' array. (Note: to be done before deleting cloth meshes)
 	NxScene* nxScene = PhysScene->GetNovodexPrimaryScene();
@@ -2175,7 +2043,7 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 #endif
 		nxScene->simulate(0);
 		nxScene->fetchResults(NX_ALL_FINISHED, true);
-#if !defined(NX_DISABLE_FLUIDS)
+#if !UE3_RETAIL_NATIVE_LOOKUP && !defined(NX_DISABLE_FLUIDS)
 		PhysScene->PhysXEmitterManager->PostSyncPhysXData();
 #endif
 	}
@@ -2192,6 +2060,7 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 	GNovodexPendingKillCloths.Empty();
 #endif	// !NX_DISABLE_CLOTH
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Clean up any force fields in the 'pending kill' array.
 	for(INT i=0; i<GNovodexPendingKillForceFields.Num(); i++)
 	{
@@ -2225,6 +2094,8 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 		// We still have pending actors, so don't try to free shapes
 		return;
 	}
+
+#endif
 
 	// Clean up any convex meshes in the 'pending kill' array.
 	INT ConvexIndex = 0;
@@ -2293,6 +2164,9 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 	{
 		NxHeightField* HF = GNovodexPendingKillHeightfield(i);
 		check(HF);
+#if UE3_RETAIL_NATIVE_LOOKUP
+		GNovodexSDK->releaseHeightField(*HF);
+#else
 		// During level transition, a stray reference can be still active due to the destruction order of
 		// the BodyInstance and the CollisionComponent. In this case we skip the cleanup and we will do it
 		// next time.
@@ -2301,7 +2175,11 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 			GNovodexSDK->releaseHeightField(*HF);
 			GNovodexPendingKillHeightfield.RemoveSwap( i-- );
 		}
+#endif
 	}
+#if UE3_RETAIL_NATIVE_LOOKUP
+	GNovodexPendingKillHeightfield.Empty();
+#endif
 
 	// Clean up any CCD skeletons in the 'pending kill' array.
 	for(INT i=0; i<GNovodexPendingKillCCDSkeletons.Num(); i++)
@@ -2333,7 +2211,7 @@ void DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick)
 	GNovodexPendingKillClothMesh.Empty();
 #endif // !NX_DISABLE_CLOTH
 
-#if !NX_DISABLE_SOFTBODY
+#if !UE3_RETAIL_NATIVE_LOOKUP && !NX_DISABLE_SOFTBODY
 	// Clean up any SoftBody meshes in the 'pending kill' array.
 	for(INT i=0; i<GNovodexPendingKillSoftBodyMesh.Num(); i++)
 	{
@@ -2551,13 +2429,18 @@ static void StatRBPhysScene(FRBPhysScene* Scene)
 }
 
 /** Exposes ticking of physics-engine scene outside Engine. */
+#if !UE3_GENERIC_EDITOR
+#if UE3_RETAIL_NATIVE_LOOKUP
+void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime, FLOAT TimeStep, UBOOL bFixedTimeStep)
+#else
 void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
+#endif
 {
 #if WITH_NOVODEX
 	SCOPE_CYCLE_COUNTER(STAT_RBTotalDynamicsTime);
 
 
-#if SUPPORT_DOUBLE_BUFFERING
+#if SUPPORT_DOUBLE_BUFFERING || UE3_RETAIL_NATIVE_LOOKUP
 	// put this here to make sure it is called from all codepaths (game, PhAT, ...)
 	if (Scene->UsingBufferedScene)
 	{
@@ -2565,13 +2448,16 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 	}
 	#endif
 
-#if STATS && !FINAL_RELEASE
+#if (STATS && !FINAL_RELEASE) || UE3_RETAIL_NATIVE_LOOKUP
 	// Render debug info.
 	if(Scene->UsingBufferedScene)
 	{
 		Scene->AddNovodexDebugLines(GWorld->LineBatcher);
 	}
 
+#endif
+
+#if STATS && !FINAL_RELEASE
 	if( GStatManager.GetGroup(STATGROUP_Physics)->bShowGroup ||
 		GStatManager.GetGroup(STATGROUP_PhysicsCloth)->bShowGroup ||
 		GStatManager.GetGroup(STATGROUP_PhysicsFluid)->bShowGroup ||
@@ -2589,8 +2475,17 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 	check( GWorld && GWorld->GetWorldInfo() );
 	AWorldInfo * Info = GWorld->GetWorldInfo();
 	check(Info);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const auto& SceneTiming = Info->PhysicsTimings;
+	const auto& PrimaryTiming = SceneTiming.PrimarySceneTiming;
+#else
 	FPhysXSceneProperties & SceneProperties = Info->PhysicsProperties;
+	const auto& PrimaryTiming = SceneProperties.PrimaryScene;
+#endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const FLOAT UseDelta = DeltaTime;
+#else
 	FLOAT UseDelta;
 	if(Info->bPhysicsIgnoreDeltaTime)
 	{
@@ -2607,15 +2502,24 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 		UseDelta = ::Min(DeltaTime, Info->MaxPhysicsDeltaTime);
 	}
 
-	FLOAT MaxSubstep = SceneProperties.PrimaryScene.TimeStep;
-	INT MaxSubsteps = ::Min(SceneProperties.PrimaryScene.MaxSubSteps, Info->MaxPhysicsSubsteps);
-	UBOOL bUseFixedTimestep = SceneProperties.PrimaryScene.bFixedTimeStep;
+#endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FLOAT MaxSubstep = TimeStep;
+	const INT MaxSubsteps = PrimaryTiming.MaxSubSteps;
+	const UBOOL bUseFixedTimestep = bFixedTimeStep;
+#else
+	FLOAT MaxSubstep = PrimaryTiming.TimeStep;
+	const INT MaxSubsteps = ::Min(PrimaryTiming.MaxSubSteps, Info->MaxPhysicsSubsteps);
+	const UBOOL bUseFixedTimestep = PrimaryTiming.bFixedTimeStep;
+#endif
 
 	INT NumSubSteps;
 	if(bUseFixedTimestep)
 	{
 		NumSubSteps = MaxSubsteps;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		MaxSubstep *= Info->TimeDilation;
+#endif
 	}
 	else
 	{
@@ -2665,10 +2569,16 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 		{
 			if(ScenePair->RigidBodyCompartment)
 			{
-				FLOAT MaxTimeStep	= SceneProperties.CompartmentRigidBody.TimeStep;
-				INT	MaxAllowedIters = ::Min(SceneProperties.CompartmentRigidBody.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const auto& Timing = SceneTiming.CompartmentTimingRigidBody;
+				const INT MaxAllowedIters = Timing.MaxSubSteps;
+#else
+				const auto& Timing = SceneProperties.CompartmentRigidBody;
+				const INT MaxAllowedIters = ::Min(Timing.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#endif
+				FLOAT MaxTimeStep = Timing.TimeStep;
 				INT MaxIters		= MaxAllowedIters;
-				if(!SceneProperties.CompartmentRigidBody.bFixedTimeStep)
+				if(!Timing.bFixedTimeStep)
 				{
 					MaxIters    = appCeil(UseDelta/MaxTimeStep);
 					MaxIters    = Clamp<INT>(MaxIters, 1, MaxAllowedIters);
@@ -2678,10 +2588,16 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 			}
 			if(ScenePair->FluidCompartment)
 			{
-				FLOAT MaxTimeStep	= SceneProperties.CompartmentFluid.TimeStep;
-				INT	MaxAllowedIters = ::Min(SceneProperties.CompartmentFluid.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const auto& Timing = SceneTiming.CompartmentTimingFluid;
+				const INT MaxAllowedIters = Timing.MaxSubSteps;
+#else
+				const auto& Timing = SceneProperties.CompartmentFluid;
+				const INT MaxAllowedIters = ::Min(Timing.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#endif
+				FLOAT MaxTimeStep = Timing.TimeStep;
 				INT MaxIters		= MaxAllowedIters;
-				if(!SceneProperties.CompartmentFluid.bFixedTimeStep)
+				if(!Timing.bFixedTimeStep)
 				{
 					MaxIters    = appCeil(UseDelta/MaxTimeStep);
 					MaxIters    = Clamp<INT>(MaxIters, 1, MaxAllowedIters);
@@ -2691,10 +2607,16 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 			}
 			if(ScenePair->ClothCompartment)
 			{
-				FLOAT MaxTimeStep	= SceneProperties.CompartmentCloth.TimeStep;
-				INT	MaxAllowedIters = ::Min(SceneProperties.CompartmentCloth.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const auto& Timing = SceneTiming.CompartmentTimingCloth;
+				const INT MaxAllowedIters = Timing.MaxSubSteps;
+#else
+				const auto& Timing = SceneProperties.CompartmentCloth;
+				const INT MaxAllowedIters = ::Min(Timing.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#endif
+				FLOAT MaxTimeStep = Timing.TimeStep;
 				INT MaxIters		= MaxAllowedIters;
-				if(!SceneProperties.CompartmentCloth.bFixedTimeStep)
+				if(!Timing.bFixedTimeStep)
 				{
 					MaxIters    = appCeil(UseDelta/MaxTimeStep);
 					MaxIters    = Clamp<INT>(MaxIters, 1, MaxAllowedIters);
@@ -2704,10 +2626,16 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 			}
 			if(ScenePair->SoftBodyCompartment && ScenePair->SoftBodyCompartment != ScenePair->ClothCompartment)
 			{
-				FLOAT MaxTimeStep	= SceneProperties.CompartmentSoftBody.TimeStep;
-				INT	MaxAllowedIters = ::Min(SceneProperties.CompartmentSoftBody.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const auto& Timing = SceneTiming.CompartmentTimingCloth;
+				const INT MaxAllowedIters = Timing.MaxSubSteps;
+#else
+				const auto& Timing = SceneProperties.CompartmentSoftBody;
+				const INT MaxAllowedIters = ::Min(Timing.MaxSubSteps, Info->MaxPhysicsSubsteps);
+#endif
+				FLOAT MaxTimeStep = Timing.TimeStep;
 				INT MaxIters		= MaxAllowedIters;
-				if(!SceneProperties.CompartmentSoftBody.bFixedTimeStep)
+				if(!Timing.bFixedTimeStep)
 				{
 					MaxIters    = appCeil(UseDelta/MaxTimeStep);
 					MaxIters    = Clamp<INT>(MaxIters, 1, MaxAllowedIters);
@@ -2744,6 +2672,7 @@ void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime)
 	//GStatChart->AddDataPoint( FString(TEXT("PhysKickoff")), (FLOAT)(GPhysicsStats.RBKickOffDynamicsTime.Value * GSecondsPerCycle * 1000.0) );
 #endif // WITH_NOVODEX
 }
+#endif
 
 #if WITH_NOVODEX
 void FetchNovodexResults( NxScene* NovodexScene, NxSimulationStatus StatusCondition, DOUBLE Timeout )
@@ -2777,6 +2706,7 @@ void FetchNovodexResults( NxScene* NovodexScene, NxSimulationStatus StatusCondit
 /**
  * Waits for the scene to be done processing and fires off any physics events
  */
+#if !UE3_GENERIC_EDITOR
 void WaitRBPhysScene(FRBPhysScene* Scene)
 {
 #if WITH_NOVODEX
@@ -2813,11 +2743,13 @@ void WaitRBPhysScene(FRBPhysScene* Scene)
 
 #endif // WITH_NOVODEX
 }
+#endif
 
 
 /**
  * Waits for the scene compartments to be done processing and fires off any physics events
  */
+#if !UE3_GENERIC_EDITOR
 void WaitPhysCompartments(FRBPhysScene* Scene)
 {
 #if WITH_NOVODEX
@@ -2845,6 +2777,7 @@ void WaitPhysCompartments(FRBPhysScene* Scene)
 	}
 #endif // WITH_NOVODEX
 }
+#endif
 
 
 /** 
@@ -2870,8 +2803,12 @@ void DispatchRBCollisionNotifies(FRBPhysScene* RBPhysScene)
 			// Need to check IsValidForNotify again in case first call broke something.
 			if(NotifyInfo.bCallEvent1 && NotifyInfo.Info1.Actor && NotifyInfo.IsValidForNotify())
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				NotifyInfo.Info1.Actor->OnRigidBodyCollision(NotifyInfo.Info0, NotifyInfo.Info1, NotifyInfo.RigidCollisionData);
+#else
 				NotifyInfo.RigidCollisionData.SwapContactOrders();
 				NotifyInfo.Info1.Actor->OnRigidBodyCollision(NotifyInfo.Info1, NotifyInfo.Info0, NotifyInfo.RigidCollisionData);
+#endif
 			}
 		}
 	}
@@ -2889,6 +2826,7 @@ void DispatchRBCollisionNotifies(FRBPhysScene* RBPhysScene)
 	RBPhysScene->PendingPushNotifies.Empty();
 }
 
+#if !UE3_GENERIC_EDITOR
 void FRBPhysScene::SetGravity(const FVector& NewGrav)
 {
 #if WITH_NOVODEX
@@ -2900,6 +2838,7 @@ void FRBPhysScene::SetGravity(const FVector& NewGrav)
 	}
 #endif
 }
+#endif
 
 UINT FRBPhysScene::FindPhysMaterialIndex(UPhysicalMaterial* PhysMat)
 {
@@ -2975,6 +2914,7 @@ UINT FRBPhysScene::FindPhysMaterialIndex(UPhysicalMaterial* PhysMat)
 /** When a UPhysicalMaterial goes away, remove from mapping and discard NxMaterial. */
 void FRBPhysScene::RemovePhysMaterial(UPhysicalMaterial* PhysMat)
 {
+
 	// Find the name of the PhysicalMaterial
 	const FName PhysMatName = PhysMat->GetFName();
 
@@ -3015,6 +2955,54 @@ IMPLEMENT_COMPARE_CONSTREF(FPhysXAlloc, UnPhysLevel, { return strcmp(A.Filename,
 //// EXEC
 UBOOL ExecRBCommands(const TCHAR* Cmd, FOutputDevice* Ar)
 {
+#if UE3_GENERIC_EDITOR
+	if (ParseCommand(&Cmd, TEXT("NXVIS")))
+	{
+		if (ParseCommand(&Cmd, TEXT("PHYSX_CLEAR_ALL")))
+		{
+			ClearEditorPhysicsVisualization();
+			Ar->Logf(TEXT("Clearing all PhysX Debug Flags."));
+			return TRUE;
+		}
+
+		static const struct { const TCHAR* Name; UE3PhysicsDebugFlag Flag; } Modes[] =
+		{
+			{ TEXT("WORLDAXES"), UE3_DEBUG_WORLD_AXES },
+			{ TEXT("BODYAXES"), UE3_DEBUG_BODY_AXES },
+			{ TEXT("MASSAXES"), UE3_DEBUG_BODY_MASS_AXES },
+			{ TEXT("CONTACTPOINT"), UE3_DEBUG_CONTACT_POINT },
+			{ TEXT("CONTACTS"), UE3_DEBUG_CONTACT_NORMAL },
+			{ TEXT("CONTACTNORMAL"), UE3_DEBUG_CONTACT_NORMAL },
+			{ TEXT("CONTACTERROR"), UE3_DEBUG_CONTACT_ERROR },
+			{ TEXT("CONTACTFORCE"), UE3_DEBUG_CONTACT_FORCE },
+			{ TEXT("JOINTLIMITS"), UE3_DEBUG_JOINT_LIMITS },
+			{ TEXT("JOINTLOCALAXES"), UE3_DEBUG_JOINT_LOCAL_AXES },
+			{ TEXT("COLLISION_AABBS"), UE3_DEBUG_COLLISION_AABBS },
+			{ TEXT("COLLISION"), UE3_DEBUG_COLLISION_SHAPES },
+			{ TEXT("COLLISION_AXES"), UE3_DEBUG_COLLISION_AXES },
+			{ TEXT("COLLISION_COMPOUNDS"), UE3_DEBUG_COLLISION_COMPOUNDS },
+			{ TEXT("COLLISION_FNORMALS"), UE3_DEBUG_COLLISION_FNORMALS },
+			{ TEXT("COLLISION_EDGES"), UE3_DEBUG_COLLISION_EDGES },
+			{ TEXT("COLLISION_STATIC"), UE3_DEBUG_COLLISION_STATIC },
+			{ TEXT("COLLISION_DYAMIC"), UE3_DEBUG_COLLISION_DYNAMIC },
+			{ TEXT("BODY_LINEAR_VELOCITY"), UE3_DEBUG_BODY_LINEAR_VELOCITY },
+			{ TEXT("BODY_ANGULAR_VELOCITY"), UE3_DEBUG_BODY_ANGULAR_VELOCITY },
+			{ TEXT("ACTOR_AXES"), UE3_DEBUG_ACTOR_AXES }
+		};
+		for (INT Index = 0; Index < ARRAY_COUNT(Modes); ++Index)
+		{
+			if (ParseCommand(&Cmd, Modes[Index].Name))
+			{
+				Ar->Logf(ToggleEditorPhysicsVisualization(Modes[Index].Flag) ? TEXT("Flag set.") : TEXT("Flag un-set."));
+				return TRUE;
+			}
+		}
+
+		Ar->Logf(TEXT("No matching PhysX4 visualization flag."));
+		return TRUE;
+	}
+#endif
+
 #if WITH_NOVODEX
 
 #if WITH_APEX

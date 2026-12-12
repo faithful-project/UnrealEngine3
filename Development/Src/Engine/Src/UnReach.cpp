@@ -8,9 +8,50 @@
 #include "EnginePrivate.h"
 #include "UnPath.h"
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+
+static_assert(sizeof(UReachSpec) == 0x98);
+static_assert(offsetof(UReachSpec, Start) == 0x50);
+static_assert(offsetof(UReachSpec, End) == 0x54);
+static_assert(offsetof(UReachSpec, CollisionRadius) == 0x68);
+static_assert(offsetof(UReachSpec, CollisionHeight) == 0x6c);
+static_assert(offsetof(UReachSpec, reachFlags) == 0x70);
+static_assert(offsetof(UReachSpec, ForcedPathSizeName) == 0x8c);
+static_assert(offsetof(UReachSpec, BlockedBy) == 0x94);
+static_assert(sizeof(UForcedReachSpec) == 0x98);
+static_assert(sizeof(USlotToSlotReachSpec) == 0x9c);
+static_assert(sizeof(USwatTurnReachSpec) == 0x9c);
+static_assert(offsetof(USlotToSlotReachSpec, SpecDirection) == 0x98);
+static_assert(offsetof(USwatTurnReachSpec, SpecDirection) == 0x98);
+
+namespace
+{
+	const Native* FindReachSpecNative(const TCHAR* Name)
+	{
+		if (appStrcmp(Name, TEXT("intUReachSpecexecCostFor")) == 0)
+		{
+			static const Native CostFor = static_cast<Native>(&UReachSpec::execCostFor);
+			return &CostFor;
+		}
+		return NULL;
+	}
+}
+
+void InitializeRetailReachSpecRegistrant(INT& Lookup)
+{
+	UReachSpec::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindReachSpecNative);
+}
+#endif
+
 FString UReachSpec::PrintDebugInfo()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return FString::Printf(TEXT("%s\t\t\t%s\tto\t%s\t\tH: %d\tR: %d"), *GetName(), *Start->GetName(), *End->GetName(), CollisionHeight, CollisionRadius);
+#else
 	return FString::Printf(TEXT("%s\t\t\t%s\tto\t%s\t\tH: %d\tR: %d\tDisabled: %d"), *GetName(), *Start->GetName(), *End->GetName(), CollisionHeight, CollisionRadius, bDisabled );
+#endif
 }
 
 INT APawn::calcMoveFlags()
@@ -24,7 +65,14 @@ INT APawn::calcMoveFlags()
 /** returns whether this path is currently blocked and unusable to the given pawn */
 UBOOL UReachSpec::IsBlockedFor(APawn* P)
 {
-	if( End.Nav() == NULL || End.Nav()->bBlocked || (End.Nav()->bBlockedForVehicles && P->bPathfindsAsVehicle) )
+	ANavigationPoint* const EndPoint = End.Nav();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (EndPoint == NULL)
+	{
+		return TRUE;
+	}
+#endif
+	if (EndPoint->bBlocked || (EndPoint->bBlockedForVehicles && P->bPathfindsAsVehicle))
 	{
 		return TRUE;
 	}
@@ -36,17 +84,21 @@ UBOOL UReachSpec::IsBlockedFor(APawn* P)
 
 		if (BlockedBy != P)
 		{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if(P->Controller != NULL && P->Controller->ShouldIgnoreNavigationBlockingFor(BlockedBy))
 			{
 				return FALSE;
 			}
-			else if(BlockedBy->bBlocksNavigation)
+#endif
+			if(BlockedBy->bBlocksNavigation)
 			{				
-				// if this returns false just bail, don't NULL out the BlockedBy ptr (in case it's still a valid block for some other pawn)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+				// This blocker can still apply to another pawn.
 				if( !P->IsBlockedBy(BlockedBy,NULL) )
 				{
 					return FALSE;
 				}
+#endif
 
 				// offset the trace by the Pawn's MaxStepHeight so that objects the Pawn could walk over are not detected
 				FLOAT StepAdjustment = P->MaxStepHeight * 0.5f;
@@ -98,7 +150,11 @@ INT UReachSpec::CostFor(APawn *P)
 {
 	INT Cost = 0;
 
-	if (End.Nav() == NULL || IsBlockedFor(P) || (End.Nav()->bMayCausePain && End->PhysicsVolume && End->PhysicsVolume->WillHurt(P)))
+	if (
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		End.Nav() == NULL ||
+#endif
+		IsBlockedFor(P) || (End.Nav()->bMayCausePain && End->PhysicsVolume && End->PhysicsVolume->WillHurt(P)))
 	{
 		return UCONST_BLOCKEDPATHCOST;
 	}
@@ -118,6 +174,7 @@ INT UReachSpec::CostFor(APawn *P)
 	{
 		Cost = appTrunc(Cost * P->NonPreferredVehiclePathMultiplier);
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (P->Controller->InUseNodeCostMultiplier > 0.f)
 	{
 		// Scale cost if there is someone sitting on the end of this spec
@@ -147,6 +204,7 @@ INT UReachSpec::CostFor(APawn *P)
 			}
 		}
 	}
+#endif
 
 	return Cost;
 }
@@ -162,7 +220,11 @@ void UReachSpec::execCostFor(FFrame& Stack, RESULT_DECL)
 INT UReachSpec::AdjustedCostFor( APawn* P, const FVector& StartToGoalDir, ANavigationPoint* Goal, INT Cost )
 {
 	// scale cost to make paths away from the goal direction more expensive
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const FLOAT DotToGoal = Clamp<FLOAT>(1.f - (Direction | StartToGoalDir),0.1f,2.f);
+#else
 	const FLOAT DotToGoal = Clamp<FLOAT>(1.f - (GetDirection() | StartToGoalDir),0.1f,2.f);
+#endif
 	// Additional cost based on the distance to goal, and based on the distance travelled
 	Cost += appTrunc(((End->Location - Goal->Location).Size() * DotToGoal) + (Distance * DotToGoal));
 
@@ -188,7 +250,11 @@ Values >= BLOCKEDPATHCOST indicate this path is blocked to the pawn
 */
 INT ULadderReachSpec::CostFor(APawn *P)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if ( !P->bCanClimbLadders )
+#else
 	if( !P->bCanClimbLadders && !(P->Physics == PHYS_Flying || P->Physics == PHYS_RigidBody) )
+#endif
 	{
 		return UCONST_BLOCKEDPATHCOST;
 	}
@@ -236,6 +302,7 @@ UBOOL USlotToSlotReachSpec::CanBeSkipped( APawn* P )
 	return TRUE;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** overridden to not try and do any workaround stuff since this is a fixed slot-to-slot spec.. if there's something in our way, just bail */
 UBOOL USlotToSlotReachSpec::PrepareForMove(AController* C)
 {
@@ -271,6 +338,7 @@ UBOOL USlotToSlotReachSpec::PrepareForMove(AController* C)
 
 	return bResult;
 }
+#endif
 
 INT UMantleReachSpec::CostFor(APawn* P)
 {
@@ -283,6 +351,12 @@ INT UMantleReachSpec::CostFor(APawn* P)
 		return UCONST_BLOCKEDPATHCOST;
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (!P->bCanMantle)
+	{
+		return UCONST_BLOCKEDPATHCOST;
+	}
+#else
 	if( P->Physics != PHYS_Flying && P->Physics != PHYS_RigidBody )
 	{
 		// If it's a climb up and pawn can't climb OR
@@ -293,6 +367,7 @@ INT UMantleReachSpec::CostFor(APawn* P)
 			return UCONST_BLOCKEDPATHCOST;
 		}
 	}
+#endif
 	if (IsBlockedFor(P))
 	{
 		return UCONST_BLOCKEDPATHCOST;
@@ -313,26 +388,30 @@ INT USwatTurnReachSpec::CostFor(APawn *P)
 	return Distance + End.Nav()->Cost;
 }
 
-INT UCoverSlipReachSpec::CostFor(APawn *P)
+INT UCoverSlipReachSpec::CostFor(APawn* P)
 {
 	if (!P->bCanCoverSlip)
 	{
 		return UCONST_BLOCKEDPATHCOST;
 	}
-	else
-	{
-		return Super::CostFor(P);
-	}
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return IsBlockedFor(P) ? UCONST_BLOCKEDPATHCOST : Distance + End.Nav()->eventSpecialCost(P, this);
+#else
+	return Super::CostFor(P);
+#endif
 }
 
-FVector UCoverSlipReachSpec::GetForcedPathSize( ANavigationPoint* Start, ANavigationPoint* End, AScout* Scout )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+FVector UCoverSlipReachSpec::GetForcedPathSize(ANavigationPoint* Start, ANavigationPoint* End, AScout* Scout)
 {
-	if( Scout != NULL )
+	if (Scout != NULL)
 	{
-		return Scout->GetSize(FName(TEXT("Common"),FNAME_Find));
+		return Scout->GetSize(FName(TEXT("Common"), FNAME_Find));
 	}
-	return Super::GetForcedPathSize( Start, End, Scout );
+	return Super::GetForcedPathSize(Start, End, Scout);
 }
+#endif
 
 INT UWallTransReachSpec::CostFor(APawn *P)
 {
@@ -420,7 +499,13 @@ UBOOL UReachSpec::PrepareForMove(AController* C)
 													FVector(CollisionRadius, CollisionRadius, CollisionHeight - StepAdjustment), TRACE_Pawns | TRACE_Others | TRACE_Blocking, C->Pawn );
 		for (FCheckResult* CheckHit = Hits; CheckHit != NULL && !bResult; CheckHit = CheckHit->GetNext())
 		{
-			if ( CheckHit->Actor != NULL && !CheckHit->Actor->IsStatic() && !C->ShouldIgnoreNavigationBlockingFor(CheckHit->Actor) && CheckHit->Actor != Start && CheckHit->Actor != End &&
+			if ( CheckHit->Actor != NULL &&
+#if UE3_RETAIL_NATIVE_LOOKUP
+				CheckHit->Actor->bBlocksNavigation &&
+#else
+				!CheckHit->Actor->IsStatic() && !C->ShouldIgnoreNavigationBlockingFor(CheckHit->Actor) &&
+#endif
+				CheckHit->Actor != Start && CheckHit->Actor != End &&
 				(Dir | (CheckHit->Actor->Location - Start->Location).SafeNormal()) > KINDA_SMALL_NUMBER )
 			{
 				ANavigationPoint* WorkaroundEnd = End.Nav();
@@ -436,8 +521,12 @@ UBOOL UReachSpec::PrepareForMove(AController* C)
 					{
 						if (!C->eventHandlePathObstruction(CheckHit->Actor))
 						{
+#if UE3_RETAIL_NATIVE_LOOKUP
+							C->MoveTimer = -1.f;
+#else
 							debugfSuppressed(NAME_DevPath, TEXT("AI goal %s obstructed by bBlocksNavigation Actor %s"), *End->GetName(), *CheckHit->Actor->GetName());
 							C->FailMove();
+#endif
 							BlockedBy = CheckHit->Actor;
 						}
 						bResult = TRUE;
@@ -504,7 +593,11 @@ UBOOL UReachSpec::PrepareForMove(AController* C)
 						// we failed to find a way around
 						if (!C->eventHandlePathObstruction(CheckHit->Actor))
 						{
+#if UE3_RETAIL_NATIVE_LOOKUP
+							C->MoveTimer = -1.f;
+#else
 							C->FailMove();
+#endif
 							BlockedBy = CheckHit->Actor;
 						}
 						bResult = TRUE;
@@ -746,12 +839,45 @@ FVector UReachSpec::GetForcedPathSize( ANavigationPoint* Start, ANavigationPoint
 		return Scout->GetSize(FName(TEXT("Vehicle"),FNAME_Find));
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return Scout->GetSize(appStricmp(GGameName, TEXT("War")) == 0
+		? ForcedPathSizeName : FName(TEXT("Common"), FNAME_Find));
+#else
 	return Scout->GetDefaultForcedPathSize(this);
+#endif
 }
 
-FVector UMantleReachSpec::GetForcedPathSize( ANavigationPoint* Start, ANavigationPoint* End, AScout* Scout )
+FVector UMantleReachSpec::GetForcedPathSize(ANavigationPoint* Start, ANavigationPoint* End, AScout* Scout)
 {
-	return Super::GetForcedPathSize(Start,End,Scout);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	ACoverSlotMarker* Source = Cast<ACoverSlotMarker>(Start);
+	ACoverSlotMarker* Target = Cast<ACoverSlotMarker>(End);
+	if (Source != NULL && Target != NULL)
+	{
+		const FVector SourceLocation = Source->GetSlotLocation();
+		const FVector TargetLocation = Target->GetSlotLocation();
+		const FLOAT MidHeight = Source->OwningSlot.Link->MidHeight;
+		FVector Size(-1.f, -1.f, 0.f);
+		for (INT Index = Scout->PathSizes.Num() - 1; Index >= 0; --Index)
+		{
+			const FPathSizeInfo& PathSize = Scout->PathSizes(Index);
+			FCheckResult Hit;
+			if (GWorld->SingleLineCheck(Hit, Source,
+				SourceLocation + FVector(0.f, 0.f, MidHeight + PathSize.Radius), TargetLocation,
+				TRACE_World | TRACE_StopAtAnyHit | TRACE_ComplexCollision, FVector(PathSize.Radius))
+				&& !Hit.bStartPenetrating)
+			{
+				Size.X = Max(Size.X, PathSize.Radius);
+				Size.Y = Max(Size.Y, PathSize.Height);
+			}
+		}
+		if (Size.X >= 0.f)
+		{
+			return Size;
+		}
+	}
+#endif
+	return Super::GetForcedPathSize(Start, End, Scout);
 }
 
 void UMantleReachSpec::ReInitialize()
@@ -930,3 +1056,11 @@ FVector USwatTurnReachSpec::GetForcedPathSize( ANavigationPoint* Start, ANavigat
 	return Super::GetForcedPathSize( Start, End, Scout );
 }
 
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassForcedReachSpec() { return UForcedReachSpec::StaticClass(); }
+UClass* StaticClassSlotToSlotReachSpec() { return USlotToSlotReachSpec::StaticClass(); }
+UClass* StaticClassSwatTurnReachSpec() { return USwatTurnReachSpec::StaticClass(); }
+}
+#endif

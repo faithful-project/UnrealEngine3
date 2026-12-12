@@ -15,6 +15,14 @@
 
 IMPLEMENT_CLASS(UPhysicsLODVerticalEmitter);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UPhysicsLODVerticalEmitter) == 0x40);
+namespace UE3::RetailEngine
+{
+UClass* StaticClassPhysicsLODVerticalEmitter() { return UPhysicsLODVerticalEmitter::StaticClass(); }
+}
+#endif
+
 #if WITH_NOVODEX && !NX_DISABLE_FLUIDS
 
 void FPhysXVerticalEmitter::SetBudgets()
@@ -49,6 +57,20 @@ void FPhysXVerticalEmitter::SetBudgets()
 		GlobalPacketPerPsBudget = NxMath::clamp(Info->VerticalProperties.Emitters.PacketsPerPhysXParticleSystemMax, 900, 1);
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void FPhysXVerticalEmitter::AddForceField(FForceApplicator& Applicator, const FBox& Bounds)
+{
+    for (INT Index = 0; Index < ParticleSystems.Num(); ++Index)
+    {
+        UPhysXParticleSystem* System = ParticleSystems(Index);
+        if (System && System->PSys)
+        {
+            System->PSys->AddForceField(Applicator, Bounds);
+        }
+    }
+}
+#endif
 
 FLOAT FPhysXVerticalEmitter::GetEffectiveStepSize()
 {
@@ -219,7 +241,13 @@ void FPhysXVerticalEmitter::Tick(FLOAT DeltaTime)
 			WasEditorSceneTicked = FALSE;
 		}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const AWorldInfo* Info = GWorld->GetWorldInfo();
+		const FPhysXTiming& Timing = Info->PhysicsTimings.PrimarySceneTiming;
+		TickRBPhysScene(Ps.CascadeScene, Min(DeltaTime, Info->MaxPhysicsDeltaTime), Timing.TimeStep, Timing.bFixedTimeStep);
+#else
 		TickRBPhysScene(Ps.CascadeScene, DeltaTime);
+#endif
 		WasEditorSceneTicked = TRUE;
 
 		TickCommon();

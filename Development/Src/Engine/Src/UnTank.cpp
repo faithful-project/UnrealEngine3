@@ -8,7 +8,7 @@
 
 #if WITH_NOVODEX
 #include "UnNovodexSupport.h"
-#endif // WITH_NOVODEX
+#endif
 
 IMPLEMENT_CLASS(USVehicleSimTank);
 
@@ -175,3 +175,15 @@ void USVehicleSimTank::ProcessCarInput(ASVehicle* Vehicle)
 		Vehicle->DriverViewYaw = Vehicle->Rotation.Yaw;
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(USVehicleSimTank) == 0xf4);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassSVehicleSimTank()
+{
+	return USVehicleSimTank::StaticClass();
+}
+}
+#endif

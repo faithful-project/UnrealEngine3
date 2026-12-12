@@ -58,6 +58,10 @@ using namespace std;
 #include "NxStream.h"
 #include "NxPhysics.h"
 #include "NxCooking.h"
+#if defined(UE3_RETAIL_EXPLICIT_PHYSX_LINK)
+#include "PhysXLoader.h"
+static_assert(NX_PHYSICS_SDK_VERSION == 0x02080000, "Retail requires the PhysX 2.8.0 SDK");
+#endif
 #include "NxSceneQuery.h"
 #include "NxExtensions.h"
 #include "NxExtensionQuickLoad.h"
@@ -99,6 +103,7 @@ using namespace std;
 // Unreal to Novodex conversion
 NxMat34 U2NMatrixCopy(const FMatrix& uTM);
 NxMat34 U2NTransform(const FMatrix& uTM);
+void ScaleNovodexTMPosition(NxMat34& TM, const FVector& Scale3D);
 NxVec3 U2NVectorCopy(const FVector& uVec);
 NxVec3 U2NPosition(const FVector& uVec);
 NxQuat U2NQuaternion(const FQuat& uQuat);
@@ -259,12 +264,6 @@ extern TArray<NxJoint*>			GNovodexPendingKillJoint;
  */
 extern TArray<NxConvexMesh*>	GNovodexPendingKillConvex;
 
-/** 
- *	Array of NxTriangleMesh objects which are awaiting cleaning up.
- *	This needs to be deferred, as you can't destroy them until all uses of the mesh have been destroyed, and GC guarantees no order.
- */
-extern TArray<NxTriangleMesh*>	GNovodexPendingKillTriMesh;
-
 /** Array of heightfield objects to be cleaned up. */
 extern TArray<NxHeightField*>	GNovodexPendingKillHeightfield;
 
@@ -298,11 +297,7 @@ extern TArray<class UserForceFieldShapeGroup* >		GNovodexPendingKillForceFieldSh
  */
 extern TArray<NxCloth*>			GNovodexPendingKillCloths;
 
-/** 
-*	Array of NxClothMesh objects which are awaiting cleaning up.
-*	This needs to be deferred, as you can't destroy them until all uses of the mesh have been destroyed, and GC guarantees no order.
-*/
-extern TArray<NxClothMesh*>		GNovodexPendingKillClothMesh;
+#include "UnNovodexCloth.h"
 #endif // !NX_DISABLE_CLOTH
 #if !NX_DISABLE_SOFTBODY
 /** 
@@ -343,11 +338,7 @@ extern INT						GNumPhysXTriMeshes;
 /** Number of frames to wait before releasing a mesh - to avoid any problems where it is still being used. */
 const INT DelayNxMeshDestruction = 2;
 
-/** Allows you to force data to be re-cooked on load, instead of using cooked data in packages. */
-const UBOOL bUsePrecookedPhysData = TRUE;
-
 /** Loads BSP as convex hulls instead of tri-meshes. */
-const UBOOL bUseConvexBSP = FALSE;
 
 /** Util for seeing if PhysX hardware is present in this computer. */
 UBOOL IsPhysXHardwarePresent();
@@ -472,18 +463,6 @@ void AddForceNoWake(NxActor *Actor, const NxVec3 &force);
 
 /** Add a force to an NxActor, but only if the force is non-zero. */
 void AddForceZeroCheck(NxActor *Actor, const NxVec3 &force);
-
-/** Perform a cloth line check, uses an approximate obb for non zero extent checks. */
-UBOOL ClothLineCheck(
-				USkeletalMeshComponent* SkelComp,
-				FCheckResult &Result,
-                const FVector& End,
-                const FVector& Start,
-                const FVector& Extent,
-				DWORD TraceFlags);
-
-/** Perform a point check against a cloth(uses an approximate OBB) */
-UBOOL ClothPointCheck(FCheckResult &Result, USkeletalMeshComponent* SkelComp, const FVector& Location, const FVector& Extent);
 
 /** Perform a soft body line check. */
 UBOOL SoftBodyLineCheck(

@@ -386,8 +386,7 @@ void UPhysicsAsset::WeldBodies(INT BaseBodyIndex, INT AddBodyIndex, USkeletalMes
 		}
 
 		// Update face data.
-		if (!cElem->GenerateHullData())
-			Body1->AggGeom.ConvexElems.Remove(NewPrimIndex);
+		cElem->GenerateHullData();
 	}
 
 	// We need to update the collision disable table to shift any pairs that included body2 to include body1 instead.
@@ -523,7 +522,9 @@ INT UPhysicsAsset::CreateNewBody(FName InBodyName)
 
 	check(BodySetupIndex == BodyInstanceIndex);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UpdateBodySetupIndexMap();
+#endif
 	UpdateBodyIndices();
 
 	// Return index of new body.
@@ -575,12 +576,15 @@ void UPhysicsAsset::DestroyBody(INT bodyIndex)
 	BodySetup.Remove(bodyIndex);
 	DefaultInstance->Bodies.Remove(bodyIndex);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UpdateBodySetupIndexMap();
+#endif
 	// Update body indices.
 	UpdateBodyIndices();
 }
 
 /** Update the BoundsBodies array and cache the indices of bodies marked with bConsiderForBounds to BoundsBodies array. */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void UPhysicsAsset::UpdateBoundsBodiesArray()
 {
 	BoundsBodies.Empty();
@@ -607,6 +611,8 @@ void UPhysicsAsset::UpdateBodySetupIndexMap()
 		BodySetupIndexMap.Set(BodySetup(i)->BoneName, i);
 	}
 }
+
+#endif
 
 // Ensure 'Outers' of objects are correct.
 void UPhysicsAsset::FixOuters()
@@ -660,6 +666,7 @@ void UPhysicsAsset::FixOuters()
 	}
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void UPhysicsAsset::PostLoad()
 {
 	Super::PostLoad();
@@ -676,31 +683,5 @@ void UPhysicsAsset::PostLoad()
 	}
 }
 
-///// THUMBNAIL SUPPORT //////
-
-/** 
- * Returns a one line description of an object for viewing in the thumbnail view of the generic browser
- */
-FString UPhysicsAsset::GetDesc()
-{
-	return FString::Printf( TEXT("%d Bodies, %d Constraints"), BodySetup.Num(), ConstraintSetup.Num() );
-}
-
-/** 
- * Returns detailed info to populate listview columns
- */
-FString UPhysicsAsset::GetDetailedDescription( INT InIndex )
-{
-	FString Description = TEXT( "" );
-	switch( InIndex )
-	{
-	case 0:
-		Description = FString::Printf( TEXT( "%d Bodies" ), BodySetup.Num() );
-		break;
-	case 1:
-		Description = FString::Printf( TEXT( "%d Constraints" ), ConstraintSetup.Num() );
-		break;
-	}
-	return( Description );
-}
-
+#include "UnPhysAssetDescription.inl"
+#endif

@@ -9,7 +9,222 @@
 #include "EnginePrivate.h"
 #include "UnPath.h"
 
-#if WITH_EDITOR
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+
+static_assert(sizeof(ANavigationPoint) == 0x314);
+static_assert(offsetof(ANavigationPoint, NavOctreeObject) == 0x1c8);
+static_assert(offsetof(ANavigationPoint, PathList) == 0x1fc);
+static_assert(offsetof(ANavigationPoint, CostArray) == 0x254);
+static_assert(offsetof(ANavigationPoint, CylinderComponent) == 0x29c);
+static_assert(offsetof(ANavigationPoint, MaxPathSize) == 0x2a8);
+static_assert(offsetof(ANavigationPoint, NetworkID) == 0x2c8);
+static_assert(offsetof(ANavigationPoint, CanSeeMePoints) == 0x2e4);
+static_assert(offsetof(ANavigationPoint, UsageCount) == 0x304);
+static_assert(offsetof(ANavigationPoint, Users) == 0x308);
+
+namespace
+{
+	const Native* FindNavigationPointNative(const TCHAR* Name)
+	{
+		struct FEntry
+		{
+			const TCHAR* Name;
+			Native Function;
+		};
+		static const FEntry Entries[] =
+		{
+			{ TEXT("intANavigationPointexecGetAllNavInRadius"), static_cast<Native>(&ANavigationPoint::execGetAllNavInRadius) },
+			{ TEXT("intANavigationPointexecCanTeleport"), static_cast<Native>(&ANavigationPoint::execCanTeleport) },
+			{ TEXT("intANavigationPointexecGetReachSpecTo"), static_cast<Native>(&ANavigationPoint::execGetReachSpecTo) },
+			{ TEXT("intANavigationPointexecGetBoundingCylinder"), static_cast<Native>(&ANavigationPoint::execGetBoundingCylinder) },
+			{ TEXT("intANavigationPointexecCanSee"), static_cast<Native>(&ANavigationPoint::execCanSee) },
+			{ TEXT("intANavigationPointexecSeenFrom"), static_cast<Native>(&ANavigationPoint::execSeenFrom) },
+			{ TEXT("intANavigationPointexecCanBeSeenFrom"), static_cast<Native>(&ANavigationPoint::execCanBeSeenFrom) },
+			{ TEXT("intANavigationPointexecHasVisibilityTo"), static_cast<Native>(&ANavigationPoint::execHasVisibilityTo) },
+			{ TEXT("intANavigationPointexecUnoccupy"), static_cast<Native>(&ANavigationPoint::execUnoccupy) },
+			{ TEXT("intANavigationPointexecOccupy"), static_cast<Native>(&ANavigationPoint::execOccupy) },
+			{ TEXT("intANavigationPointexecUsage"), static_cast<Native>(&ANavigationPoint::execUsage) },
+		};
+		for (const FEntry& Entry : Entries)
+		{
+			if (appStrcmp(Entry.Name, Name) == 0)
+			{
+				return &Entry.Function;
+			}
+		}
+		return NULL;
+	}
+}
+
+static_assert(sizeof(APortalMarker) == 0x318);
+static_assert(sizeof(ATeleporter) == 0x33c);
+
+
+static const Native* FindPortalMarkerNative(const TCHAR* Name)
+{
+	static const Native Callback = static_cast<Native>(&ANavigationPoint::execCanTeleport);
+	return appStrcmp(Name, TEXT("intAPortalMarkerexecCanTeleport")) == 0 ? &Callback : NULL;
+}
+
+void InitializeRetailPortalMarkerRegistrant(INT& Lookup)
+{
+	APortalMarker::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindPortalMarkerNative);
+}
+
+
+static const Native* FindTeleporterNative(const TCHAR* Name)
+{
+	static const Native Callback = static_cast<Native>(&ANavigationPoint::execCanTeleport);
+	return appStrcmp(Name, TEXT("intATeleporterexecCanTeleport")) == 0 ? &Callback : NULL;
+}
+
+void InitializeRetailTeleporterRegistrant(INT& Lookup)
+{
+	ATeleporter::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindTeleporterNative);
+}
+
+void InitializeRetailNavigationPointRegistrant(INT& Lookup)
+{
+	ANavigationPoint::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindNavigationPointNative);
+}
+
+INT ANavigationPoint::Usage() const
+{
+	return UsageCount;
+}
+
+void ANavigationPoint::Occupy(AController* NewUser)
+{
+	if (!Users.ContainsItem(NewUser))
+	{
+		++UsageCount;
+		Users.AddItem(NewUser);
+	}
+}
+
+void ANavigationPoint::Unoccupy(AController* OldUser)
+{
+	if (UsageCount > 0)
+	{
+		--UsageCount;
+		Users.RemoveItem(OldUser);
+	}
+}
+
+UBOOL ANavigationPoint::SeenFrom(ANavigationPoint* Other) const
+{
+	return CanSeeMePoints.ContainsItem(Other);
+}
+
+UBOOL ANavigationPoint::CanSee(ANavigationPoint* Other)
+{
+	return Other->CanSeeMePoints.ContainsItem(this);
+}
+
+UBOOL ANavigationPoint::HasVisibilityTo(FVector Offset, ANavigationPoint* Other, FVector OtherOffset)
+{
+	return Other->CanBeSeenFrom(OtherOffset, this, Offset);
+}
+
+UBOOL ANavigationPoint::CanBeSeenFrom(FVector Offset, ANavigationPoint* Other, FVector OtherOffset)
+{
+	FCheckResult Hit(1.f);
+	const DWORD TraceFlags = TRACE_World | TRACE_StopAtAnyHit | TRACE_ComplexCollision | TRACE_Accurate;
+	return GWorld->SingleLineCheck(Hit, NULL, Location + Offset, Other->Location + OtherOffset, TraceFlags)
+		|| Hit.Actor == this;
+}
+#endif
+
+#if UE3_RETAIL_TD
+void ANavigationPoint::SetNetworkID(INT InNetworkID)
+{
+	if (NetworkID == InNetworkID)
+	{
+		return;
+	}
+
+	NetworkID = InNetworkID;
+	for (INT SpecIndex = 0; SpecIndex < PathList.Num(); ++SpecIndex)
+	{
+		UReachSpec* Spec = PathList(SpecIndex);
+		if (Spec && Spec->End.Nav() && !Spec->IsA(UProscribedReachSpec::StaticClass()))
+		{
+			Spec->End.Nav()->SetNetworkID(InNetworkID);
+		}
+	}
+}
+
+namespace
+{
+constexpr INT SecondaryNetworkShift = 16;
+
+UBOOL HasSecondaryNetworkID(const ANavigationPoint& Nav)
+{
+	return (static_cast<DWORD>(Nav.NetworkID) >> SecondaryNetworkShift) != 0;
+}
+
+void SetSecondaryNetworkID(ANavigationPoint& Nav, DWORD SecondaryID)
+{
+	if (HasSecondaryNetworkID(Nav))
+	{
+		return;
+	}
+
+	Nav.NetworkID = static_cast<INT>(static_cast<DWORD>(Nav.NetworkID) |
+		(SecondaryID << SecondaryNetworkShift));
+	for (INT SpecIndex = 0; SpecIndex < Nav.PathList.Num(); ++SpecIndex)
+	{
+		UReachSpec* Spec = Nav.PathList(SpecIndex);
+		if (Spec && Spec->End.Nav() && Spec->reachFlags < R_JUMP &&
+			!Spec->IsA(UProscribedReachSpec::StaticClass()))
+		{
+			SetSecondaryNetworkID(*Spec->End.Nav(), SecondaryID);
+		}
+	}
+}
+}
+
+void ANavigationPoint::BuildNetworkIDs()
+{
+	ANavigationPoint* FirstNav = GWorld->GetFirstNavigationPoint();
+	for (ANavigationPoint* Nav = FirstNav; Nav; Nav = Nav->nextNavigationPoint)
+	{
+		Nav->NetworkID = INDEX_NONE;
+	}
+
+	INT Network = 0;
+	for (ANavigationPoint* Root = FirstNav; Root; )
+	{
+		if (Root->NetworkID == INDEX_NONE)
+		{
+			Root->SetNetworkID(++Network);
+			Root = FirstNav;
+		}
+		else
+		{
+			Root = Root->nextNavigationPoint;
+		}
+	}
+
+	DWORD SecondaryNetwork = 0;
+	for (ANavigationPoint* Root = FirstNav; Root; )
+	{
+		if (!HasSecondaryNetworkID(*Root))
+		{
+			SetSecondaryNetworkID(*Root, ++SecondaryNetwork);
+			Root = FirstNav;
+		}
+		else
+		{
+			Root = Root->nextNavigationPoint;
+		}
+	}
+}
+#elif WITH_EDITOR
 void ANavigationPoint::SetNetworkID(INT InNetworkID)
 {
 	NetworkID = InNetworkID;
@@ -194,6 +409,7 @@ void ANavigationPoint::ClearCrossLevelReferences()
 		}
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	for( INT VolIdx = 0; VolIdx < Volumes.Num(); VolIdx++ )
 	{
 		FActorReference& VolRef = Volumes(VolIdx);
@@ -209,6 +425,7 @@ void ANavigationPoint::ClearCrossLevelReferences()
 			VolRef.Guid = *VolRef->GetGuid();
 		}
 	}
+#endif
 }
 
 void ANavigationPoint::GetActorReferences(TArray<FActorReference*> &ActorRefs, UBOOL bIsRemovingLevel)
@@ -232,6 +449,7 @@ void ANavigationPoint::GetActorReferences(TArray<FActorReference*> &ActorRefs, U
 				}
 			}
 		}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		for( INT VolIdx = 0; VolIdx < Volumes.Num(); VolIdx++ )
 		{
 			FActorReference& VolRef = Volumes(VolIdx);
@@ -244,10 +462,13 @@ void ANavigationPoint::GetActorReferences(TArray<FActorReference*> &ActorRefs, U
 				}
 			}
 		}
+#endif
 
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 		// handle the forced/proscribed lists as well
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if (GIsEditor)
+#endif
 		{
 			for (INT PathIdx = 0; PathIdx < EditorForcedPaths.Num(); PathIdx++)
 			{
@@ -268,12 +489,13 @@ void ANavigationPoint::GetActorReferences(TArray<FActorReference*> &ActorRefs, U
 				}
 			}
 		}
-#endif // WITH_EDITORONLY_DATA
+#endif // WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 	}
 }
 
 void ANavigationPoint::PostScriptDestroyed()
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::PostScriptDestroyed();
 
 	UReachSpec* OutSpec = NULL;
@@ -302,9 +524,14 @@ void ANavigationPoint::PostScriptDestroyed()
 			}
 		}
 	}
+#endif
 
 	GetLevel()->RemoveFromNavList( this, TRUE );
+#if UE3_RETAIL_NATIVE_LOOKUP
+	ANavigationPoint::RemoveFromNavigationOctree();
+#else
 	RemoveFromNavigationOctree();
+#endif
 }
 
 /**
@@ -371,7 +598,9 @@ void ANavigationPoint::GetBoundingCylinder(FLOAT& CollisionRadius, FLOAT& Collis
 
 void ANavigationPoint::SetVolumes(const TArray<class AVolume*>& Volumes)
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	PhysicsVolume = WorldInfo->GetDefaultPhysicsVolume();
+#endif
 	Super::SetVolumes( Volumes );
 
 	if ( PhysicsVolume )
@@ -380,7 +609,9 @@ void ANavigationPoint::SetVolumes(const TArray<class AVolume*>& Volumes)
 
 void ANavigationPoint::SetVolumes()
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	PhysicsVolume = WorldInfo->GetDefaultPhysicsVolume();
+#endif
 	Super::SetVolumes();
 
 	if ( PhysicsVolume )
@@ -411,7 +642,17 @@ UBOOL ANavigationPoint::CanReach(ANavigationPoint *Dest, FLOAT Dist, UBOOL bUseF
 	{
 		if ( !PathList(i)->IsProscribed() && (bAllowFlying || !(PathList(i)->reachFlags & R_FLY)))
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			UReachSpec* const Spec = PathList(i);
+			if (Spec->End.Actor == NULL)
+			{
+				Spec->End.Actor = GWorld->FindActorByGuid(Spec->End.Guid);
+			}
+			if (Spec->Distance > KINDA_SMALL_NUMBER && Spec->End.Actor != NULL &&
+				Spec->End.Nav()->CanReach(Dest, Dist - Spec->Distance, FALSE, bAllowFlying))
+#else
 			if (PathList(i)->Distance > KINDA_SMALL_NUMBER && ~PathList(i)->End != NULL && PathList(i)->End.Nav()->CanReach(Dest, Dist - PathList(i)->Distance, FALSE, bAllowFlying))
+#endif
 			{
 				bCanReach = TRUE;
 				return TRUE;
@@ -422,7 +663,7 @@ UBOOL ANavigationPoint::CanReach(ANavigationPoint *Dest, FLOAT Dist, UBOOL bUseF
 	return FALSE;
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ANavigationPoint::ReviewPath(APawn* Scout)
 {
 	// check for invalid path distances
@@ -487,7 +728,9 @@ UReachSpec* ANavigationPoint::GetReachSpecTo( ANavigationPoint *Nav, UClass* Spe
 		UReachSpec* Spec = PathList(i);
 		if(  Spec && 
 			 (SpecClass == NULL || SpecClass == Spec->GetClass()) &&
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			 (!Spec->bDisabled || SpecClass != NULL) &&
+#endif
 			 Spec->End == Nav )
 		{
 			return Spec;
@@ -522,9 +765,15 @@ void ANavigationPoint::PostEditMove( UBOOL bFinished )
 		if( Reach )
 		{
 			ANavigationPoint* Nav = (ANavigationPoint*)(~Reach->End);
+#if UE3_RETAIL_NATIVE_LOOKUP
+			if (Nav != NULL)
+#else
 			if( Nav && Nav->WorldInfo )
+#endif
 			{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				// Only force update Nav Points that have already been added to the world
+#endif
 				Nav->ForceUpdateComponents(FALSE,FALSE);
 			}
 		}
@@ -532,6 +781,9 @@ void ANavigationPoint::PostEditMove( UBOOL bFinished )
 
 	if( bFinished )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		GWorld->GetWorldInfo()->bPathsRebuilt = FALSE;
+#else
 		// AddToWorld() will call this during the game if streaming level offset is specified,
 		// but that case obviously doesn't require a path rebuild
 		if (!GIsAssociatingLevel)
@@ -542,6 +794,7 @@ void ANavigationPoint::PostEditMove( UBOOL bFinished )
 			}
 			GWorld->GetWorldInfo()->bPathsRebuilt = FALSE;
 		}
+#endif
 		bPathsChanged = TRUE;
 
 		// Validate collision
@@ -579,7 +832,7 @@ void ANavigationPoint::Spawned()
 
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ANavigationPoint::CleanUpPruned()
 {
 	for( INT i = PathList.Num() - 1; i >= 0; i-- )
@@ -593,6 +846,9 @@ void ANavigationPoint::CleanUpPruned()
 	PathList.Shrink();
 }
 
+#endif
+
+#if WITH_EDITOR || UE3_RETAIL_NATIVE_LOOKUP
 UBOOL ANavigationPoint::CanConnectTo(ANavigationPoint* Nav, UBOOL bCheckDistance)
 {
 	if ( (bOneWayPath && (((Nav->Location - Location) | Rotation.Vector()) <= 0))
@@ -606,6 +862,9 @@ UBOOL ANavigationPoint::CanConnectTo(ANavigationPoint* Nav, UBOOL bCheckDistance
 	}
 }
 
+#endif
+
+#if WITH_EDITOR || UE3_RETAIL_TD
 UBOOL ALadder::CanConnectTo(ANavigationPoint* Nav, UBOOL bCheckDistance)
 {
 	// don't allow normal connection to other Ladder actors on same ladder
@@ -626,11 +885,13 @@ UBOOL ANavigationPoint::ShouldBeBased()
 	return ((PhysicsVolume == NULL || !PhysicsVolume->bWaterVolume) && !bNotBased && CylinderComponent);
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ANavigationPoint::AddForcedSpecs( AScout *Scout )
 {
 }
+#endif
 
+#if WITH_EDITOR || UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Builds a forced reachspec from this navigation point to the
  * specified navigation point.
@@ -650,7 +911,15 @@ UReachSpec* ANavigationPoint::ForcePathTo(ANavigationPoint *Nav, AScout *Scout, 
 		{
 			if( !ReachSpecClass )
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				ReachSpecClass = LoadClass<UReachSpec>(NULL, TEXT("TdGame.TdForcedReachSpec"), NULL, LOAD_None, NULL);
+				if (ReachSpecClass == NULL)
+				{
+					return NULL;
+				}
+#else
 				ReachSpecClass = UForcedReachSpec::StaticClass();
+#endif
 			}
 
 			// create the forced spec
@@ -671,6 +940,9 @@ UReachSpec* ANavigationPoint::ForcePathTo(ANavigationPoint *Nav, AScout *Scout, 
 	return NULL;
 }
 
+#endif
+
+#if WITH_EDITOR || UE3_RETAIL_TD
 /**
  * If path from this NavigationPoint to Nav should be proscribed,
  * Builds a proscribed reachspec fromt his navigation point to the
@@ -883,7 +1155,7 @@ void ANavigationPoint::SortPathList()
  * done in a separate pass at the end because it's expensive and so we want to early out in the maximum number
  * of cases (e.g. if suitable short range paths already get there)
  */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ANavigationPoint::AddLongPaths(AScout* Scout, UBOOL bOnlyChanged)
 {
 	if (bBuildLongPaths && !bDestinationOnly)
@@ -973,7 +1245,7 @@ UBOOL ATeleporter::CanTeleport(AActor* A)
 	return (A != NULL && A->bCanTeleport && (bCanTeleportVehicles || Cast<AVehicle>(A) == NULL));
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void APlayerStart::addReachSpecs(AScout *Scout, UBOOL bOnlyChanged)
 {
 	ANavigationPoint::addReachSpecs(Scout, bOnlyChanged);
@@ -1161,7 +1433,7 @@ void ANavigationPoint::FindBase()
 
 /* Prune paths when an acceptable route using an intermediate path exists
 */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 INT ANavigationPoint::PrunePaths()
 {
 	INT pruned = 0;
@@ -1500,11 +1772,14 @@ void ANavigationPoint::UpdateMaxPathSize()
 	for (INT i = 0; i < PathList.Num(); i++)
 	{
 		UReachSpec* Spec = PathList(i);
-		if( !Spec->bDisabled )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (Spec->bDisabled)
 		{
-			MaxPathSize.Radius = ::Max<FLOAT>(MaxPathSize.Radius, PathList(i)->CollisionRadius);
-			MaxPathSize.Height = ::Max<FLOAT>(MaxPathSize.Height, PathList(i)->CollisionHeight);
+			continue;
 		}
+#endif
+		MaxPathSize.Radius = ::Max<FLOAT>(MaxPathSize.Radius, Spec->CollisionRadius);
+		MaxPathSize.Height = ::Max<FLOAT>(MaxPathSize.Height, Spec->CollisionHeight);
 	}
 }
 
@@ -1710,7 +1985,7 @@ UBOOL ALiftCenter::ShouldBeBased()
 	return true;
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ALiftCenter::ReviewPath(APawn* Scout)
 {
 	if ( !MyLift || (MyLift != Base) )
@@ -1921,8 +2196,13 @@ ANavigationPoint* APickupFactory::SpecifyEndAnchor(APawn* RouteFinder)
  */
 UBOOL ANavigationPoint::IsUsableAnchorFor(APawn* P)
 {
-	return ( !bBlocked && (!bFlyingPreferred || P->bCanFly) && (!bBlockedForVehicles || !P->IsA(AVehicle::StaticClass())) &&
-		MaxPathSize.Radius >= P->CylinderComponent->CollisionRadius && MaxPathSize.Height >= P->CylinderComponent->CollisionHeight && P->IsValidAnchor(this) );
+	const UBOOL bCanUsePath = !bBlocked && (!bFlyingPreferred || P->bCanFly) && (!bBlockedForVehicles || !P->IsA(AVehicle::StaticClass()));
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return bCanUsePath;
+#else
+	return bCanUsePath && MaxPathSize.Radius >= P->CylinderComponent->CollisionRadius &&
+		MaxPathSize.Height >= P->CylinderComponent->CollisionHeight && P->IsValidAnchor(this);
+#endif
 }
 
 void AVolumePathNode::InitForPathFinding()
@@ -2021,7 +2301,7 @@ void AVolumePathNode::InitForPathFinding()
 /* addReachSpecs()
 Virtual function - adds reachspecs to path for every path reachable from it. 
 */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void AVolumePathNode::addReachSpecs(AScout * Scout, UBOOL bOnlyChanged)
 {
 	bPathsChanged = bPathsChanged || !bOnlyChanged;
@@ -2184,7 +2464,7 @@ UBOOL AVolumePathNode::ReachedBy(APawn *P, const FVector &TestPosition, const FV
 	return ( Dir.SizeSquared() < CylinderComponent->CollisionRadius * CylinderComponent->CollisionRadius );
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void AVolumePathNode::ReviewPath(APawn* Scout)
 {
 }
@@ -2248,6 +2528,9 @@ void ADoorMarker::CheckForErrors()
 	}
 }
 
+#endif
+
+#if WITH_EDITOR || UE3_RETAIL_TD
 INT APortalTeleporter::AddMyMarker(AActor* S)
 {
 	AScout* Scout = Cast<AScout>(S);
@@ -2355,9 +2638,22 @@ UBOOL ANavigationPoint::CanTeleport(AActor* A)
 	return FALSE;
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+IMPLEMENT_CLASS(AObjective);
+static_assert(sizeof(AObjective) == 0x314);
+namespace UE3::RetailEngine
+{
+UClass* StaticClassObjective() { return AObjective::StaticClass(); }
+}
+#endif
+
 void ARoute::GetActorReferences(TArray<FActorReference*> &ActorRefs, UBOOL bIsRemovingLevel)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	auto& RouteList = NavList;
+#else
 	Super::GetActorReferences(ActorRefs,bIsRemovingLevel);
+#endif
 	for (INT Idx = 0; Idx < RouteList.Num(); Idx++)
 	{
 		FActorReference &ActorRef = RouteList(Idx);
@@ -2371,6 +2667,7 @@ void ARoute::GetActorReferences(TArray<FActorReference*> &ActorRefs, UBOOL bIsRe
 		}
 	}
 }
+#if !UE3_RETAIL_NATIVE_LOOKUP
 ////// EditorLinkSelectionInterface
 void ARoute::LinkSelection(USelection* SelectedActors)
 {
@@ -2379,9 +2676,16 @@ void ARoute::LinkSelection(USelection* SelectedActors)
 	Points.RemoveItem(this);
 	AutoFillRoute(RFA_Overwrite,Points);
 }
+#endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+void ARoute::AutoFillRoute(ERouteFillAction RFA, const TArray<ANavigationPoint*>& Points)
+{
+	auto& RouteList = NavList;
+#else
 void ARoute::AutoFillRoute( ERouteFillAction RFA, TArray<AActor*>& Points )
 {
+#endif
 	// If overwriting or clearing
 	if( RFA == RFA_Overwrite || 
 		RFA == RFA_Clear )
@@ -2396,11 +2700,19 @@ void ARoute::AutoFillRoute( ERouteFillAction RFA, TArray<AActor*>& Points )
 		// Go through each selected point
 		for( INT Idx = 0; Idx < Points.Num(); Idx++ )
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			ANavigationPoint* Actor = Points(Idx);
+#else
 			AActor* Actor = Points(Idx);
+#endif
 			if( Actor )
 			{
 				// Add to the list
+#if UE3_RETAIL_NATIVE_LOOKUP
+				FNavReference Item(EC_EventParm);
+#else
 				FActorReference Item(EC_EventParm);
+#endif
 				Item.Actor = Actor;
 
 				// If point is in another map from the route
@@ -2408,7 +2720,11 @@ void ARoute::AutoFillRoute( ERouteFillAction RFA, TArray<AActor*>& Points )
 					GetOutermost() != Item.Actor->GetOutermost() )
 				{
 					// Use GUID
+#if UE3_RETAIL_NATIVE_LOOKUP
+					Item.Guid = Actor->NavGuid;
+#else
 					Item.Guid = *Item.Actor->GetGuid();
+#endif
 				}
 
 				RouteList.AddItem( Item );
@@ -2436,21 +2752,31 @@ void ARoute::AutoFillRoute( ERouteFillAction RFA, TArray<AActor*>& Points )
 	ForceUpdateComponents(FALSE,FALSE);
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_NATIVE_LOOKUP
 void ARoute::CheckForErrors()
 {
 	Super::CheckForErrors();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	auto& RouteList = NavList;
+#endif
 
 	for( INT Idx = 0; Idx < RouteList.Num(); Idx++ )
 	{
 		AActor* Actor = ~RouteList(Idx);
 		if( !Actor )
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			GWarn->MapCheck_Add(MCTYPE_ERROR, this, *FString::Printf(TEXT("NavList Index %d Has Invalid NavigationPoint"), Idx), TEXT(""));
+#else
 			GWarn->MapCheck_Add( MCTYPE_ERROR, this, *FString::Printf( LocalizeSecure( LocalizeUnrealEd( "MapCheck_Message_InvalidActorAtRouteListIndex" ), *GetName(), Idx ) ), TEXT( "InvalidActorAtRouteListIndex" ) );
+#endif
 		}
 	}
 }
 
+#endif
+
+#if WITH_EDITOR && !UE3_RETAIL_NATIVE_LOOKUP
 UBOOL ARoute::HasRefToActor( AActor* A, INT* out_Idx /*=NULL*/ )
 {
 	for( INT Idx = 0; Idx < RouteList.Num(); Idx++ )

@@ -6,6 +6,11 @@
 
 #include "NvApexManager.h"
 
+#if WITH_NOVODEX
+class NxTriangleMesh;
+extern TArray<NxTriangleMesh*> GNovodexPendingKillTriMesh;
+#endif
+
 /**
  * Physics stats
  */
@@ -94,14 +99,18 @@ const FLOAT Rad2U = 10430.2192f;
 const FLOAT U2Rad = 0.000095875262f;
 
 const FLOAT PhysSkinWidth = 0.025f;
+const UBOOL bUseConvexBSP = FALSE;
 
 #if WITH_NOVODEX
 /** Used to know when cached physics data needs to be re-cooked due to a version increase. */
 extern INT	GCurrentPhysXVersion;
 // Touch this value if something in UE3 related to physics changes
-extern BYTE	CurrentEpicPhysDataVersion;
+extern BYTE	GCurrentEpicPhysDataVersion;
 // This value will auto-update as the SDK changes
 extern INT	GCurrentCachedPhysDataVersion;
+
+/** When false, recook collision instead of reading the packaged data. */
+const UBOOL bUsePrecookedPhysData = TRUE;
 
 #if WITH_APEX
 class FIApexScene;
@@ -351,6 +360,11 @@ struct FPushNotifyInfo
 
 /** Container object for a physics engine 'scene'. */
 
+#if UE3_GENERIC_EDITOR
+struct UE3Physics;
+struct UE3PhysicsScene;
+#endif
+
 class FRBPhysScene
 {
 public:
@@ -366,12 +380,17 @@ public:
 	/** Array of 'push' notifies (overlaps with Pawn's 'push' sensor body). */
 	TArray<FPushNotifyInfo>			PendingPushNotifies;
 	
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
+	/** Number of simulation substeps and whether results are pending. */
+	INT NumSubSteps;
+	UBOOL CompartmentsRunning;
+#endif
+
 #if WITH_NOVODEX
 	// Cloth velocity buffer opt
 	TArray<FVector>					ClothVelocityScratch;
 
-	/** Used to track the number of substeps for stats */
-	INT								NumSubSteps;
+
 	/** This is used to get the actual NxScene from the GNovodexSceneMap. */
 	INT								NovodexSceneIndex;
 
@@ -401,8 +420,7 @@ public:
 	/** TRUE if double buffering is currently enabled. */
 	UBOOL                           UsingBufferedScene;
 	
-	/** TRUE if the compartments are currently simulating. */
-	UBOOL							CompartmentsRunning;
+
 
 	INT								CompartmentFrameNumber;
 
@@ -422,10 +440,14 @@ public:
 	:	NovodexSceneIndex( -1 )
 	,PhysXEmitterManager(NULL)
 	,UsingBufferedScene(FALSE)
-	,CompartmentsRunning(FALSE)
 	,CompartmentFrameNumber(0)
 #endif
-	{}
+	{
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
+		NumSubSteps = 0;
+		CompartmentsRunning = FALSE;
+#endif
+	}
 
 	void SetGravity(const FVector& NewGrav);
 	UINT FindPhysMaterialIndex(UPhysicalMaterial* PhysMat);
@@ -436,7 +458,20 @@ public:
 
 FRBPhysScene*		CreateRBPhysScene(const FVector& Gravity);
 void				DestroyRBPhysScene(FRBPhysScene* Scene);
-void				TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime);
+#if UE3_RETAIL_NATIVE_LOOKUP
+void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime, FLOAT TimeStep, UBOOL bFixedTimeStep);
+#else
+void TickRBPhysScene(FRBPhysScene* Scene, FLOAT DeltaTime);
+#endif
+#if UE3_GENERIC_EDITOR
+UE3Physics* GetEditorPhysics();
+void ForgetEditorPhysicalMaterial(UPhysicalMaterial* PhysMat);
+void DispatchEditorConstraintBreaks(FRBPhysScene* Scene);
+void AddEditorPhysicsDebugLines(FRBPhysScene* Scene, class ULineBatchComponent* LineBatcher);
+UBOOL ToggleEditorPhysicsVisualization(DWORD Flag);
+void ClearEditorPhysicsVisualization();
+UE3PhysicsScene* GetEditorPhysicsScene(FRBPhysScene* Scene);
+#endif
 void				DeferredReleaseNxJoint(class NxJoint* InJoint, UBOOL bFreezeBody);
 void				DeferredReleaseNxActor(class NxActor* InActor, UBOOL bFreezeBody);
 void				DeferredRBResourceCleanup(FRBPhysScene* PhysScene, UBOOL bCalledFromTick = FALSE);
@@ -470,16 +505,50 @@ struct FRigidBodyState
 	FRigidBodyState(INT)
 	{
 		Position = LinVel = AngVel = FVector(0,0,0);
-		Quaternion = FQuat::Identity;
+		SetQuaternion(FQuat::Identity);
 		bNewData = 0;
 	}
 
+	FQuat GetQuaternion() const
+	{
+#if UE3_RETAIL_TD
+		return FQuat(Quaternion.X, Quaternion.Y, Quaternion.Z, Quaternion.W);
+#else
+		return Quaternion;
+#endif
+	}
+
+	void SetQuaternion(const FQuat& Value)
+	{
+#if UE3_RETAIL_TD
+		Quaternion = { Value.X, Value.Y, Value.Z, Value.W };
+#else
+		Quaternion = Value;
+#endif
+	}
+
 	FVector		Position;
+#if UE3_RETAIL_TD
+	// Script stores these four scalars at +0x0c, not at SIMD alignment.
+	struct FQuaternion
+	{
+		FLOAT X, Y, Z, W;
+	} Quaternion;
+#else
 	FQuat		Quaternion;
+#endif
 	FVector		LinVel; // UCONST_RBSTATE_LINVELSCALE times actual (precision reasons)
 	FVector		AngVel; // UCONST_RBSTATE_ANGVELSCALE times actual (precision reasons)
 	BYTE		bNewData;
 };
+
+#if UE3_RETAIL_TD && _WINDOWS && !PLATFORM_64BITS
+static_assert(alignof(FQuat) == 16);
+static_assert(alignof(FRigidBodyState) == 4 && sizeof(FRigidBodyState) == 0x38);
+static_assert(offsetof(FRigidBodyState, Position) == 0x00 && offsetof(FRigidBodyState, Quaternion) == 0x0c);
+static_assert(offsetof(FRigidBodyState, LinVel) == 0x1c && offsetof(FRigidBodyState, AngVel) == 0x28);
+static_assert(offsetof(FRigidBodyState, bNewData) == 0x34);
+#endif
 
 
 // ---------------------------------------------
@@ -541,7 +610,11 @@ public:
 	FBox	CalcAABB(const FMatrix& BoneTM, FLOAT Scale);
 
 	/** Returns FALSE if there is a HIT (Unreal style) */
-	UBOOL	LineCheck(FCheckResult& Result, const FMatrix& Matrix, FLOAT Scale, const FVector& End, const FVector& Start, const FVector& Extent, UBOOL bSkipCloseAndParallelChecks=FALSE) const;
+	UBOOL	LineCheck(FCheckResult& Result, const FMatrix& Matrix, FLOAT Scale, const FVector& End, const FVector& Start, const FVector& Extent
+#if !UE3_RETAIL_TD
+		, UBOOL bSkipCloseAndParallelChecks=FALSE
+#endif
+	) const;
 
 	/** Returns FALSE if there is a HIT (Unreal style) */
 	UBOOL	PointCheck(FCheckResult& Result, FLOAT& OutBestDistance, const FMatrix& BoxMatrix, FLOAT BoxScale, const FVector& Location, const FVector& Extent) const;
@@ -607,7 +680,11 @@ public:
 	FBox	CalcAABB(const FMatrix& BoneTM, const FVector& Scale3D);
 
 	/** Returns FALSE if there is a HIT (Unreal style) */
-	UBOOL	LineCheck(FCheckResult& Result, const FMatrix& WorldToBox, const FVector& LocalEnd, const FVector& LocalStart, const FVector& BoxExtent, UBOOL bSkipCloseAndParallelChecks=FALSE) const;
+	UBOOL	LineCheck(FCheckResult& Result, const FMatrix& WorldToBox, const FVector& LocalEnd, const FVector& LocalStart, const FVector& BoxExtent
+#if !UE3_RETAIL_TD
+		, UBOOL bSkipCloseAndParallelChecks=FALSE
+#endif
+	) const;
 
 	/** Returns FALSE if there is a HIT (Unreal style) */
 	UBOOL	PointCheck(FCheckResult& Result, FLOAT& OutBestDistance, const FMatrix& WorldToBox, const FVector& LocalLocation, const FVector& BoxExtent) const;
@@ -756,7 +833,9 @@ public:
 	TArrayNoInit<FKSphylElem>		SphylElems;
 	TArrayNoInit<FKConvexElem>		ConvexElems;
 	FKConvexGeomRenderInfo*			RenderInfo;
+#if !UE3_RETAIL_TD
 	BITFIELD						bSkipCloseAndParallelChecks:1;
+#endif
 	
 	FKAggregateGeom() {}
 
