@@ -4,16 +4,25 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnActorClothPhysics.h"
+#endif
 #include "UnNet.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+#endif
 #include "EngineAIClasses.h"
 #include "EnginePhysicsClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineMeshClasses.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineFoliageClasses.h"
 #include "UnStatChart.h"
 #include "BSPOps.h"
 #include "EngineAnimClasses.h"
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+#endif
 
 /**
  * PERF_ISSUE_FINDER
@@ -68,15 +77,61 @@ IMPLEMENT_CLASS(UFloorToCeilingReachSpec);
 IMPLEMENT_CLASS(UCeilingReachSpec);
 IMPLEMENT_CLASS(APathNode);
 IMPLEMENT_CLASS(ANavigationPoint);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(APylon);
 IMPLEMENT_CLASS(ADynamicPylon);
 IMPLEMENT_CLASS(AAISwitchablePylon);
+#endif
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(AScout) == 0x3ec);
+static_assert(offsetof(AScout, PathSizes) == 0x3c4);
+static_assert(sizeof(FPathSizeInfo) == 0x18);
+#endif
 IMPLEMENT_CLASS(AScout);
 IMPLEMENT_CLASS(AProjectile);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(AProjectile) == 0x1fc);
+static_assert(offsetof(AProjectile, InstigatorController) == 0x1ec);
+
+namespace
+{
+const Native* FindProjectileNative(const TCHAR* Name)
+{
+	if (appStrcmp(Name, TEXT("intAProjectileexecGetTeamNum")) == 0)
+	{
+		static const Native GetTeamNum = static_cast<Native>(&AActor::execGetTeamNum);
+		return &GetTeamNum;
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailProjectileRegistrant(INT& Lookup)
+{
+	AProjectile::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindProjectileNative);
+}
+#endif
+
 IMPLEMENT_CLASS(ATeleporter);
 IMPLEMENT_CLASS(APlayerStart);
 IMPLEMENT_CLASS(AKeypoint);
 IMPLEMENT_CLASS(ATargetPoint);
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(ATargetPoint) == sizeof(AKeypoint));
+#endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(AInventory) == 0x210);
+static_assert(offsetof(AInventory, Inventory) == 0x1c0);
+static_assert(offsetof(AInventory, InvManager) == 0x1c4);
+static_assert(offsetof(AInventory, InventorySlot) == 0x1d8);
+static_assert(sizeof(AWeapon) == 0x2bc);
+static_assert(sizeof(AInventoryManager) == 0x1dc);
+static_assert(offsetof(AInventoryManager, InventoryChain) == 0x1c0);
+static_assert(sizeof(ADroppedPickup) == 0x1d0);
+static_assert(sizeof(APickupFactory) == 0x330);
+#endif
 IMPLEMENT_CLASS(AInventory);
 IMPLEMENT_CLASS(AInventoryManager);
 IMPLEMENT_CLASS(APickupFactory);
@@ -85,10 +140,117 @@ IMPLEMENT_CLASS(ATrigger_PawnsOnly);
 IMPLEMENT_CLASS(AHUD);
 IMPLEMENT_CLASS(USavedMove);
 IMPLEMENT_CLASS(AInfo);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+class AInternetInfo : public AInfo
+{
+    DECLARE_BASE_CLASS(AInternetInfo,AInfo,CLASS_Transient,CASTCLASS_None,Engine)
+    DECLARE_SERIALIZER_AND_DTOR(AInternetInfo)
+    enum {IsIntrinsic=0};
+    DECLARE_INTRINSIC_CONSTRUCTOR(AInternetInfo)
+    NO_DEFAULT_CONSTRUCTOR(AInternetInfo)
+};
+
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(AInternetInfo) == 0x1c0);
+#endif
+
+IMPLEMENT_CLASS(AInternetInfo);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassInternetInfo() { return AInternetInfo::StaticClass(); }
+}
+#endif
 IMPLEMENT_CLASS(AReplicationInfo);
 IMPLEMENT_CLASS(APlayerReplicationInfo);
 IMPLEMENT_CLASS(AGameReplicationInfo);
 IMPLEMENT_CLASS(ADroppedPickup);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace UE3::RetailEngine
+{
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(USavedMove) == 0xd8);
+static_assert(offsetof(USavedMove, NextMove) == 0x3c);
+static_assert(offsetof(USavedMove, DoubleClickMove) == 0x4c);
+static_assert(offsetof(USavedMove, StartLocation) == 0x50);
+static_assert(offsetof(USavedMove, AccelDotThreshold) == 0xd4);
+#endif
+
+UClass* StaticClassSavedMove()
+{
+	return USavedMove::StaticClass();
+}
+
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(AMutator) == 0x1d4);
+static_assert(offsetof(AMutator, NextMutator) == 0x1c0);
+static_assert(offsetof(AMutator, GroupNames) == 0x1c4);
+#endif
+
+UClass* StaticClassMutator()
+{
+	return AMutator::StaticClass();
+}
+
+UClass* StaticClassWeapon()
+{
+	return AWeapon::StaticClass();
+}
+
+UClass* StaticClassInventory()
+{
+	return AInventory::StaticClass();
+}
+
+UClass* StaticClassPickupFactory()
+{
+	return APickupFactory::StaticClass();
+}
+}
+
+namespace
+{
+const Native* FindDroppedPickupNative(const TCHAR* Name)
+{
+	if (appStrcmp(Name, TEXT("intADroppedPickupexecRemoveFromNavigation")) == 0)
+	{
+		static const Native Remove = static_cast<Native>(&ADroppedPickup::execRemoveFromNavigation);
+		return &Remove;
+	}
+	if (appStrcmp(Name, TEXT("intADroppedPickupexecAddToNavigation")) == 0)
+	{
+		static const Native Add = static_cast<Native>(&ADroppedPickup::execAddToNavigation);
+		return &Add;
+	}
+	return NULL;
+}
+
+const Native* FindInventoryManagerNative(const TCHAR* Name)
+{
+	if (appStrcmp(Name, TEXT("intAInventoryManagerexecInventoryActors")) == 0)
+	{
+		static const Native InventoryActors = static_cast<Native>(&AInventoryManager::execInventoryActors);
+		return &InventoryActors;
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailDroppedPickupRegistrant(INT& Lookup)
+{
+	ADroppedPickup::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindDroppedPickupNative);
+}
+
+void InitializeRetailInventoryManagerRegistrant(INT& Lookup)
+{
+	AInventoryManager::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindInventoryManagerNative);
+}
+#endif
+
 IMPLEMENT_CLASS(AController);
 IMPLEMENT_CLASS(AAIController);
 IMPLEMENT_CLASS(APlayerController);
@@ -97,11 +259,14 @@ IMPLEMENT_CLASS(AVehicle);
 IMPLEMENT_CLASS(ALadder);
 IMPLEMENT_CLASS(UDamageType);
 IMPLEMENT_CLASS(UKillZDamageType);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(ABrush) == 0x1e4);
+#endif
+
 IMPLEMENT_CLASS(ABrush);
 IMPLEMENT_CLASS(ABrushShape);
 IMPLEMENT_CLASS(AVolume);
 IMPLEMENT_CLASS(APhysicsVolume);
-IMPLEMENT_CLASS(AGravityVolume);
 IMPLEMENT_CLASS(ADefaultPhysicsVolume);
 IMPLEMENT_CLASS(ALadderVolume);
 IMPLEMENT_CLASS(APotentialClimbWatcher);
@@ -112,6 +277,13 @@ IMPLEMENT_CLASS(UEdCoordSystem);
 IMPLEMENT_CLASS(ALiftCenter);
 IMPLEMENT_CLASS(ALiftExit);
 IMPLEMENT_CLASS(UBookMark);
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UBookMark) == 0x54);
+namespace UE3::RetailEngine
+{
+UClass* StaticClassBookMark() { return UBookMark::StaticClass(); }
+}
+#endif
 IMPLEMENT_CLASS(UBookMark2D);
 IMPLEMENT_CLASS(UKismetBookMark);
 IMPLEMENT_CLASS(UClipPadEntry);
@@ -127,7 +299,9 @@ IMPLEMENT_CLASS(ACullDistanceVolume);
 IMPLEMENT_CLASS(AEmitterPool);
 IMPLEMENT_CLASS(ASkyLight);
 IMPLEMENT_CLASS(ASkyLightToggleable);
+#if !UE3_RETAIL_TD
 IMPLEMENT_CLASS(AAutoTestManager);
+#endif
 IMPLEMENT_CLASS(UEditorLinkSelectionInterface);
 IMPLEMENT_CLASS(UInterface_Speaker);
 IMPLEMENT_CLASS(UAICommandBase);
@@ -146,6 +320,7 @@ FArchive& operator<<( FArchive& Ar, FActorReference& T )
 	return Ar;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FArchive& operator<<( FArchive& Ar, FCoverReference& T )
 {
 	Ar << ((FActorReference&)T);
@@ -160,6 +335,7 @@ FArchive& operator<<( FArchive& Ar, FCoverReference& T )
 	
 	return Ar;
 }
+#endif
 
 FBasedPosition::FBasedPosition()
 {
@@ -412,7 +588,9 @@ INT* AActor::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT
 			//DOREP(Actor,DrawScale3D); // Doesn't work in networking, because of vector rounding
 			DOREP(Actor,bCollideActors);
 			DOREP(Actor,bCollideWorld);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			DOREP(Actor,ReplicatedCollisionType);
+#endif
 			DOREP(Actor,bHidden);
 			if( bCollideActors || bCollideWorld )
 			{
@@ -450,9 +628,34 @@ INT* AActor::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT
 	return Ptr;
 }
 
+UBOOL AActor::DelayScriptReplication(FLOAT LastFullUpdateTime)
+{
+	return FALSE;
+}
+
+UBOOL APawn::DelayScriptReplication(FLOAT LastFullUpdateTime)
+{
+	return LastFullUpdateTime != GWorld->GetTimeSeconds();
+}
+
 INT* APawn::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
 	checkSlow(StaticClass()->ClassFlags & CLASS_NativeReplication);
+
+	static const FLOAT FullReplicationInterval = 0.09f;
+	if( !bTearOff && !bNetInitial &&
+		GWorld->GetTimeSeconds() - Channel->LastFullUpdateTime < FullReplicationInterval )
+	{
+		const APawn* Previous = reinterpret_cast<const APawn*>(Recent);
+		if( NEQ(PlayerReplicationInfo, Previous->PlayerReplicationInfo, Map, Channel) )
+		{
+			static UProperty* ReplicatedInfo = GetReplicatedProperty(
+				StaticClass(), APawn::StaticClass(), TEXT("PlayerReplicationInfo"));
+			*Ptr++ = ReplicatedInfo->RepIndex;
+		}
+		return Super::GetOptimizedRepList(Recent, Retire, Ptr, Map, Channel);
+	}
+	Channel->LastFullUpdateTime = GWorld->GetTimeSeconds();
 
 	// listing these properties here guarantees they will be received no later than receiving bTearOff (which is in the Super call)
 	if (bTearOff && bNetDirty)
@@ -465,16 +668,20 @@ INT* APawn::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT*
 	Ptr = Super::GetOptimizedRepList(Recent,Retire,Ptr,Map,Channel);
 	if ( Role==ROLE_Authority )
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if( bNetDirty )
 		{
 			DOREP(Pawn,HealthMax);
 		}
+
+#endif
 
 		if (!bNetOwner || bDemoRecording)
 		{
 			DOREP(Pawn,RemoteViewPitch);
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if( bNetInitial && !bNetOwner )
 		{
 			DOREP(Pawn,bRootMotionFromInterpCurve);
@@ -487,13 +694,21 @@ INT* APawn::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT*
 			}
 		}
 
+#endif
+
 		if ( bNetDirty )
 		{
 			DOREP(Pawn,PlayerReplicationInfo); 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			if (bNetOwner)
+#else
 			if (bNetOwner || bReplicateHealthToAll)
+#endif
 			{
 				DOREP(Pawn,Health);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				DOREP(Pawn,HealthMax);
+#endif
 			}
 			else
 			{
@@ -533,10 +748,12 @@ INT* APawn::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT*
 				DOREP(Pawn,JumpZ);
 				DOREP(Pawn,AirControl);
 				DOREP(Pawn,InvManager);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				if (bNetInitial)
 				{
 					DOREP(Pawn,bCanSwatTurn);
 				}
+#endif
 			}
 
 			if (!bNetOwner || bDemoRecording)
@@ -568,8 +785,10 @@ INT* APawn::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT*
 				DOREP(Pawn,TakeHitLocation);
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			DOREP(Pawn, bUsedByMatinee);
 			DOREP(Pawn, bFastAttachedMove);
+#endif
 		}
 	}
 
@@ -603,6 +822,18 @@ INT* ASVehicle::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, 
 
 	Ptr = Super::GetOptimizedRepList(Recent,Retire,Ptr,Map,Channel);
 	
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (Physics == PHYS_RigidBody)
+	{
+		const FRigidBodyState& PreviousState = reinterpret_cast<const ASVehicle*>(Recent)->VState.RBState;
+		if (Controller != NULL
+			|| (VState.RBState.Position - PreviousState.Position).SizeSquared() > 0.4f
+			|| (VState.RBState.GetQuaternion() - PreviousState.GetQuaternion()).SizeSquared() > 0.001f)
+		{
+			DOREP(SVehicle,VState);
+		}
+	}
+#else
 	if (Physics == PHYS_RigidBody && (Controller != NULL || NEQ(VState.RBState, ((ASVehicle*)Recent)->VState.RBState, Map, Channel)))
 	{
 		DOREP(SVehicle,VState);
@@ -612,6 +843,7 @@ INT* ASVehicle::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, 
 	{
 		DOREP(SVehicle,MaxSpeed);
 	}
+#endif
 
 	return Ptr;
 }
@@ -649,6 +881,7 @@ INT* APlayerController::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* 
 	return Ptr;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void APhysicsVolume::Spawned()
 {
 	Super::Spawned();
@@ -732,6 +965,7 @@ void APhysicsVolume::Unregister()
 
 	NextPhysicsVolume = NULL;
 }
+#endif
 
 INT* APhysicsVolume::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
@@ -754,8 +988,9 @@ INT* APhysicsVolume::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Ret
 	return Ptr;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 static inline UBOOL NEQ(FMusicTrackStruct& A,FMusicTrackStruct& B,UPackageMap* Map,UActorChannel* Channel) {return (A.TheSoundCue != B.TheSoundCue) || (A.MP3Filename != B.MP3Filename);}
-
+#endif
 
 INT* AWorldInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
@@ -770,6 +1005,7 @@ INT* AWorldInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire,
 		DOREP(WorldInfo,TimeDilation);
 		DOREP(WorldInfo,WorldGravityZ);
 		DOREP(WorldInfo,bHighPriorityLoading);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// bias towards doing nothing instead of sending NULL if the music can't be serialized, so the client keeps using the old track
 		if (ReplicatedMusicTrack.TheSoundCue == NULL || Map->SupportsObject(ReplicatedMusicTrack.TheSoundCue))
 		{
@@ -779,6 +1015,8 @@ INT* AWorldInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire,
 		{
 			Channel->bActorMustStayDirty = TRUE;
 		}
+#endif
+
 	}
 
 	return Ptr;
@@ -792,12 +1030,111 @@ INT* AReplicationInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* R
 	return Ptr;
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(APlayerReplicationInfo) == 0x258);
+static_assert(offsetof(APlayerReplicationInfo, Score) == 0x1c0);
+static_assert(offsetof(APlayerReplicationInfo, PlayerAlias) == 0x1e0);
+static_assert(offsetof(APlayerReplicationInfo, Team) == 0x1fc);
+static_assert(offsetof(APlayerReplicationInfo, ExactPing) == 0x238);
+static_assert(offsetof(APlayerReplicationInfo, UniqueId) == 0x248);
+
+namespace
+{
+const Native* FindPlayerReplicationInfoNative(const TCHAR* Name)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Function;
+	} Entries[] =
+	{
+		{ TEXT("intAPlayerReplicationInfoexecGetTeamNum"), static_cast<Native>(&APlayerReplicationInfo::execGetTeamNum) },
+		{ TEXT("intAPlayerReplicationInfoexecUpdatePing"), static_cast<Native>(&APlayerReplicationInfo::execUpdatePing) },
+		{ TEXT("intAPlayerReplicationInfoexecGetPlayerAlias"), static_cast<Native>(&APlayerReplicationInfo::execGetPlayerAlias) },
+		{ TEXT("intAPlayerReplicationInfoexecAreUniqueNetIdsEqual"), static_cast<Native>(&APlayerReplicationInfo::execAreUniqueNetIdsEqual) },
+	};
+	for (const auto& Entry : Entries)
+	{
+		if (appStrcmp(Name, Entry.Name) == 0)
+		{
+			return &Entry.Function;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailPlayerReplicationInfoRegistrant(INT& Lookup)
+{
+	APlayerReplicationInfo::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindPlayerReplicationInfoNative);
+}
+
+FString APlayerReplicationInfo::GetPlayerAlias()
+{
+	return PlayerAlias.Len() != 0 ? PlayerAlias : PlayerName;
+}
+
+UBOOL APlayerReplicationInfo::AreUniqueNetIdsEqual(APlayerReplicationInfo* OtherPRI) const
+{
+	return OtherPRI != NULL && UniqueId == OtherPRI->UniqueId;
+}
+
+void APlayerReplicationInfo::execGetPlayerAlias(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	*static_cast<FString*>(Result) = GetPlayerAlias();
+}
+
+void APlayerReplicationInfo::execAreUniqueNetIdsEqual(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_OBJECT(APlayerReplicationInfo, OtherPRI);
+	P_FINISH;
+	*static_cast<UBOOL*>(Result) = AreUniqueNetIdsEqual(OtherPRI);
+}
+#endif
+
 INT* APlayerReplicationInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
 	checkSlow(StaticClass()->ClassFlags & CLASS_NativeReplication);
 
 	Ptr = Super::GetOptimizedRepList(Recent,Retire,Ptr,Map,Channel);
 	
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (Role == ROLE_Authority && bNetDirty)
+	{
+		DOREP(PlayerReplicationInfo,Score);
+		DOREP(PlayerReplicationInfo,Deaths);
+		DOREP(PlayerReplicationInfo,bHasFlag);
+		if (!bNetOwner)
+		{
+			DOREP(PlayerReplicationInfo,Ping);
+			DOREP(PlayerReplicationInfo,PacketLoss);
+		}
+		DOREP(PlayerReplicationInfo,PlayerLocationHint);
+		DOREP(PlayerReplicationInfo,PlayerName);
+		DOREP(PlayerReplicationInfo,PlayerAlias);
+		DOREP(PlayerReplicationInfo,Team);
+		DOREP(PlayerReplicationInfo,TeamId);
+		DOREP(PlayerReplicationInfo,bAdmin);
+		DOREP(PlayerReplicationInfo,bIsFemale);
+		DOREP(PlayerReplicationInfo,bIsSpectator);
+		DOREP(PlayerReplicationInfo,bOnlySpectator);
+		DOREP(PlayerReplicationInfo,bWaitingPlayer);
+		DOREP(PlayerReplicationInfo,bReadyToPlay);
+		DOREP(PlayerReplicationInfo,bOutOfLives);
+		DOREP(PlayerReplicationInfo,bControllerVibrationAllowed);
+		DOREP(PlayerReplicationInfo,StartTime);
+		DOREP(PlayerReplicationInfo,UniqueId);
+		if (bNetInitial)
+		{
+			DOREP(PlayerReplicationInfo,PlayerId);
+			DOREP(PlayerReplicationInfo,bBot);
+			DOREP(PlayerReplicationInfo,StartTime);
+			DOREP(PlayerReplicationInfo,bIsInactive);
+		}
+	}
+#else
 	if (bNetDirty)
 	{
 		DOREP(PlayerReplicationInfo,Score);
@@ -827,10 +1164,92 @@ INT* APlayerReplicationInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirem
 			DOREP(PlayerReplicationInfo,bIsInactive);
 		}
 	}
+#endif
 
 	return Ptr;
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace
+{
+const Native* FindGameReplicationInfoNative(const TCHAR* Name)
+{
+	static const Native OnSameTeam = static_cast<Native>(&AGameReplicationInfo::execOnSameTeam);
+	return appStrcmp(Name, TEXT("intAGameReplicationInfoexecOnSameTeam")) == 0 ? &OnSameTeam : NULL;
+}
+}
+
+void InitializeRetailGameReplicationInfoRegistrant(INT& Lookup)
+{
+	AGameReplicationInfo::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindGameReplicationInfoNative);
+}
+
+namespace
+{
+const Native* FindTeamInfoNative(const TCHAR* Name)
+{
+	static const Native GetTeamNum = static_cast<Native>(&ATeamInfo::execGetTeamNum);
+	return appStrcmp(Name, TEXT("intATeamInfoexecGetTeamNum")) == 0 ? &GetTeamNum : NULL;
+}
+}
+
+void InitializeRetailTeamInfoRegistrant(INT& Lookup)
+{
+	ATeamInfo::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindTeamInfoNative);
+}
+
+INT* AGameReplicationInfo::GetOptimizedRepList(BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel)
+{
+	Ptr = Super::GetOptimizedRepList(Recent, Retire, Ptr, Map, Channel);
+	if (Role != ROLE_Authority || !bNetDirty)
+	{
+		return Ptr;
+	}
+
+	AGameReplicationInfo* Previous = reinterpret_cast<AGameReplicationInfo*>(Recent);
+
+#define REPLICATE_CHANGED(Field) \
+	if (NEQ(Field, Previous->Field, Map, Channel)) \
+	{ \
+		static UProperty* Property = GetReplicatedProperty(StaticClass(), StaticClass(), TEXT(#Field)); \
+		*Ptr++ = Property->RepIndex; \
+	}
+
+	REPLICATE_CHANGED(bStopCountDown);
+	REPLICATE_CHANGED(bMatchHasBegun);
+	REPLICATE_CHANGED(bMatchIsOver);
+	REPLICATE_CHANGED(Winner);
+	REPLICATE_CHANGED(MatchID);
+
+	if (bNetInitial)
+	{
+		REPLICATE_CHANGED(GameClass);
+		REPLICATE_CHANGED(RemainingTime);
+		REPLICATE_CHANGED(ElapsedTime);
+		REPLICATE_CHANGED(ServerName);
+		REPLICATE_CHANGED(ShortName);
+		REPLICATE_CHANGED(AdminName);
+		REPLICATE_CHANGED(AdminEmail);
+		REPLICATE_CHANGED(ServerRegion);
+		REPLICATE_CHANGED(MessageOfTheDay);
+		REPLICATE_CHANGED(GoalScore);
+		REPLICATE_CHANGED(TimeLimit);
+		REPLICATE_CHANGED(MaxLives);
+		REPLICATE_CHANGED(bTrackStats);
+		REPLICATE_CHANGED(bIsArbitrated);
+		Previous->RemainingMinute = RemainingMinute;
+	}
+	else
+	{
+		REPLICATE_CHANGED(RemainingMinute);
+	}
+#undef REPLICATE_CHANGED
+
+	return Ptr;
+}
+#else
 INT* AGameReplicationInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
 	checkSlow(StaticClass()->ClassFlags & CLASS_NativeReplication);
@@ -863,6 +1282,7 @@ INT* AGameReplicationInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetiremen
 
 	return Ptr;
 }
+#endif
 
 INT* ATeamInfo::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire, INT* Ptr, UPackageMap* Map, UActorChannel* Channel )
 {
@@ -920,6 +1340,9 @@ INT* AInventory::GetOptimizedRepList( BYTE* Recent, FPropertyRetirement* Retire,
 	{
 		DOREP(Inventory,InvManager);
 		DOREP(Inventory,Inventory);
+#if UE3_RETAIL_NATIVE_LOOKUP
+		DOREP(Inventory,InventorySlot);
+#endif
 	}
 
 	return Ptr;
@@ -943,14 +1366,15 @@ INT* AMatineeActor::GetOptimizedRepList(BYTE* Recent, FPropertyRetirement* Retir
 		DOREP(MatineeActor,bPaused);
 		DOREP(MatineeActor,PlayRate);
 		DOREP(MatineeActor,Position);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		DOREPARRAY(MatineeActor, AIGroupNames);
 		DOREPARRAY(MatineeActor, AIGroupPawns);
-
 		// If we couldn't replicate a property, make sure we try again right away
 		if (Channel->bActorMustStayDirty)
 		{
 			bForceNetUpdate = TRUE;
 		}
+#endif
 	}	
 
 	return Ptr;
@@ -962,6 +1386,22 @@ INT* AKActor::GetOptimizedRepList(BYTE* Recent, FPropertyRetirement* Retire, INT
 
 	Ptr = Super::GetOptimizedRepList(Recent, Retire, Ptr, Map, Channel);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const FRigidBodyState& Previous = reinterpret_cast<const AKActor*>(Recent)->RBState;
+	if ((RBState.Position - Previous.Position).SizeSquared() > 0.4f
+		|| (RBState.GetQuaternion() - Previous.GetQuaternion()).SizeSquared() > 0.001f)
+	{
+		static UProperty* StateProperty = GetReplicatedProperty(StaticClass(), AKActor::StaticClass(), TEXT("RBState"));
+		*Ptr++ = StateProperty->RepIndex;
+	}
+	if (bNetInitial)
+	{
+		DOREP(KActor,bWakeOnLevelStart);
+		DOREP(KActor,DrawScaleX);
+		DOREP(KActor,DrawScaleY);
+		DOREP(KActor,DrawScaleZ);
+	}
+#else
 	if (bNeedsRBStateReplication)
 	{
 		DOREP(KActor,RBState);
@@ -971,6 +1411,8 @@ INT* AKActor::GetOptimizedRepList(BYTE* Recent, FPropertyRetirement* Retire, INT
 		DOREP(KActor,bWakeOnLevelStart);
 		DOREP(KActor,ReplicatedDrawScale3D);
 	}
+
+#endif
 
 	return Ptr;
 }
@@ -1030,7 +1472,9 @@ static FLOAT				SavedPosition;
 static BYTE					SavedPhysics;
 static UBOOL				SavedbHidden;
 static AActor*				SavedOwner;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 static BYTE					SavedReplicatedCollisionType;
+#endif
 
 /** GetNetPriority()
 @param Viewer		PlayerController owned by the client for whom net priority is being determined
@@ -1083,7 +1527,9 @@ void AActor::PreNetReceive()
 	SavedPhysics = Physics;
 	SavedbHidden = bHidden;
 	SavedOwner = Owner;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	SavedReplicatedCollisionType = ReplicatedCollisionType;
+#endif
 }
 
 void APawn::PreNetReceive()
@@ -1118,6 +1564,7 @@ void AActor::PostNetReceive()
 		SetOwner(SavedOwner);
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// process ReplicatedCollisionType first and restore flags on the Actor so that the replicated values take precedence
 	if (ReplicatedCollisionType != SavedReplicatedCollisionType)
 	{
@@ -1161,6 +1608,7 @@ void AActor::PostNetReceive()
 	}
 	if ( DrawScale!=SavedDrawScale )
 		SetDrawScale(SavedDrawScale);
+#endif
 
 	if (Physics != SavedPhysics)
 	{
@@ -1336,7 +1784,11 @@ void APawn::PostNetReceiveLocation()
 	if( Role == ROLE_SimulatedProxy )
 	{
 		FCheckResult Hit(1.f);
-		if ( GWorld->EncroachingWorldGeometry(Hit,SavedLocation+CollisionComponent->Translation,GetCylinderExtent(), FALSE, this) )
+		if ( GWorld->EncroachingWorldGeometry(Hit,SavedLocation+CollisionComponent->Translation,GetCylinderExtent(), FALSE
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			, this
+#endif
+			) )
 		{
 			APawn* DefaultPawn = (APawn*)(GetClass()->GetDefaultActor());
 
@@ -1386,6 +1838,7 @@ void APawn::SmoothCorrection(const FVector& OldLocation)
 		}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 FLOAT AMatineeActor::GetNetPriority(const FVector& ViewPos, const FVector& ViewDir, APlayerController* Viewer, UActorChannel* InChannel, FLOAT Time, UBOOL bLowBandwidth)
 {
 	FLOAT Result = Super::GetNetPriority(ViewPos, ViewDir, Viewer, InChannel, Time, bLowBandwidth);
@@ -1399,19 +1852,27 @@ FLOAT AMatineeActor::GetNetPriority(const FVector& ViewPos, const FVector& ViewD
 	return Result;
 }
 
+#endif
+
 void AMatineeActor::PreNetReceive()
 {
 	Super::PreNetReceive();
 
 	SavedInterpAction = InterpAction;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	SavedbIsPlaying = bIsPlaying;
+	SavedPosition = Position;
+#else
 
  	if (InterpAction != NULL)
  	{
  		SavedbIsPlaying = bIsPlaying;
  		SavedPosition = InterpAction->Position;
  	}
+#endif
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** @hack: saves and restores fade state for a PC when it goes out of scope
  * used for fade track hack below */
 struct FSavedFadeState
@@ -1432,7 +1893,7 @@ private:
 	FLOAT FadeAmount;
 	FLOAT FadeTimeRemaining;
 };
-
+#endif
 void AMatineeActor::PostNetReceive()
 {
 	Super::PostNetReceive();
@@ -1468,19 +1929,23 @@ void AMatineeActor::PostNetReceive()
 		// start up interpolation, if necessary
 		if (!SavedbIsPlaying && (bIsPlaying || Position != SavedPosition))
 		{	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// will initialize, set this flag to be FALSE, so that it can initialize it
 			AllAIGroupsInitialized = FALSE;		
 			// clear all flags
 			appMemzero(AIGroupInitStage, sizeof(INT)*UCONST_MAX_AIGROUP_NUMBER);
 
+#endif
 			InterpAction->InitInterp();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// re-initialize AIGroup Actors for clients
 			if (ClientInitializeAIGroupActors())
 			{
 				AllAIGroupsInitialized = TRUE;
 			}
 
+#endif
 			// if we're playing forward, call Play() to process any special properties on InterpAction that may affect the meaning of 'Position' (bNoResetOnRewind, etc)
 			if (!bReversePlayback)
 			{
@@ -1495,8 +1960,12 @@ void AMatineeActor::PostNetReceive()
 			for (INT i = 0; i < ObjectVars.Num(); i++)
 			{
 				AActor* Actor = Cast<AActor>(*(ObjectVars(i)));
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				UInterpGroupInst * GrInst = InterpAction->FindGroupInst(Actor);
 				if (Actor != NULL && !Actor->bDeleteMe && GrInst != NULL) //@see: USeqAct_Interp::Activated()
+#else
+				if (Actor != NULL && !Actor->bDeleteMe)
+#endif
 				{
 					Actor->LatentActions.AddItem(InterpAction);
 					InterpAction->LatentActors.AddItem(Actor);
@@ -1506,11 +1975,16 @@ void AMatineeActor::PostNetReceive()
 						// if actor has already been ticked, reupdate physics with updated position from track.
 						// Fixes Matinee viewing through a camera at old position for 1 frame.
 						Actor->performPhysics(1.f);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						Actor->eventInterpolationStarted(InterpAction);
+#else
 						Actor->eventInterpolationStarted(InterpAction, GrInst);
+#endif
 					}
 				}
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// go through all pawn in the list and initialize
 			for ( INT I=0; I<UCONST_MAX_AIGROUP_NUMBER; ++I )
 			{
@@ -1541,8 +2015,10 @@ void AMatineeActor::PostNetReceive()
 					}
 				}
 			}
+#endif
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// if it's playing, but AI group isn't initialized yet
 		// then try initialize
 		if ( bIsPlaying && AllAIGroupsInitialized == FALSE )
@@ -1596,9 +2072,11 @@ void AMatineeActor::PostNetReceive()
 				}
 			}
 		}
+#endif
 		// if we received a different current position
 		if (Position != SavedPosition)
 		{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			//@hack: negate fade tracks if we're updating a stopped matinee
 			// the right fix is probably to pass bJump=TRUE to UpdateInterp() when (!bIsPlaying && !SavedbIsPlaying),
 			// but that may have lots of other side effects I don't have time to test right now
@@ -1613,13 +2091,15 @@ void AMatineeActor::PostNetReceive()
 					}
 				}
 			}
-
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (bIsPlaying && SavedPosition != -1 && Abs(Position - SavedPosition) < ClientSidePositionErrorTolerance)
 			{
 				// The error value between us and the server is too small to change gameplay, but will cause visual pops
 				Position = SavedPosition;
 			}
 			else
+#endif
 			{
 				// set to position replicated from server
 				InterpAction->UpdateInterp(Position, false, false);
@@ -1629,7 +2109,11 @@ void AMatineeActor::PostNetReceive()
 					AActor *InterpActor = InterpAction->LatentActors(i);
 					if (InterpActor != NULL && !InterpActor->IsPendingKill() && InterpActor->Physics == PHYS_Interpolating)
 					{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						InterpActor->physInterpolating(0.0f);
+#else
 						InterpAction->LatentActors(i)->physInterpolating(InterpActor->WorldInfo->DeltaSeconds);
+#endif
 					}
 				}
 			}
@@ -1638,9 +2122,11 @@ void AMatineeActor::PostNetReceive()
 		if ((SavedbIsPlaying || Position != SavedPosition) && !bIsPlaying)
 		{
 			InterpAction->TermInterp();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			AllAIGroupsInitialized = FALSE;
 			// clear all flags
 			appMemzero(AIGroupInitStage, sizeof(INT)*UCONST_MAX_AIGROUP_NUMBER);
+#endif
 			// find affected actors and remove InterpAction from their LatentActions list
 			while (InterpAction->LatentActors.Num() > 0)
 			{
@@ -1693,6 +2179,12 @@ void APlayerController::SetPlayer( UPlayer* InPlayer )
 		eventInitInputSystem();
 	}
 
+#if defined(UE3_RETAIL_TD)
+	if (GWorld->GetNetMode() != NM_Client)
+	{
+		eventInitUniquePlayerId();
+	}
+#endif
 	eventSpawnPlayerCamera();
 
 	// notify script that we've been assigned a valid player
@@ -1714,6 +2206,198 @@ UBOOL AActor::IsReadyForFinishDestroy()
 	return Super::IsReadyForFinishDestroy() && DetachFence.GetNumPendingFences() == 0;
 }
 
+/** returns whether this Actor should be considered relevant because it is visible through
+ * the other side of any the passed in list of PortalTeleporters
+ */
+UBOOL AActor::IsRelevantThroughPortals(APlayerController* RealViewer)
+{
+	if (RealViewer->bCheckRelevancyThroughPortals)
+	{
+		FCheckResult Hit(1.0f);
+		for (INT i = 0; i < RealViewer->VisiblePortals.Num(); i++)
+		{
+			if ( RealViewer->VisiblePortals(i).Destination != NULL &&
+				GWorld->SingleLineCheck(Hit, this, Location, RealViewer->VisiblePortals(i).Destination->Location, TRACE_World | TRACE_StopAtAnyHit | TRACE_ComplexCollision) )
+			{
+				return TRUE;
+			}
+		}
+	}
+
+	return FALSE;
+}
+
+UBOOL AActor::IsNetRelevantFor(APlayerController* RealViewer, AActor* Viewer, const FVector& SrcLocation)
+{
+	if( bAlwaysRelevant || IsOwnedBy(Viewer) || IsOwnedBy(RealViewer) || this==Viewer || Viewer==Instigator )
+	{
+		return TRUE;
+	}
+	else if ( Base && (BaseSkelComponent || ((Base == Owner) && !bOnlyOwnerSee)) )
+	{
+		return Base->IsNetRelevantFor( RealViewer, Viewer, SrcLocation );
+	}
+	else if( (bHidden || bOnlyOwnerSee) && !bBlockActors )
+	{
+		return FALSE;
+	}
+	else
+	{
+		FCheckResult Hit(1.f);
+
+		return ( GWorld->SingleLineCheck( Hit, this, SrcLocation, Location, TRACE_World|TRACE_StopAtAnyHit|TRACE_ComplexCollision, FVector(0.f,0.f,0.f) ) || IsRelevantThroughPortals(RealViewer));
+	}
+}
+
+void AActor::EditorUpdateBase()
+{
+	if( Base )
+	{
+		// this will only happen for placed actors at level startup
+		AActor* NewBase = Base;
+		USkeletalMeshComponent* NewSkelComp = BaseSkelComponent;
+		FName NewBaseBoneName = BaseBoneName;
+
+		SetBase(NULL);
+
+		// If a bone name is specified, attempt to attach to a skeletalmeshcomponent. 
+		if(NewBaseBoneName != NAME_None)
+		{
+			// First see if we have a Base SkeletalMeshComponent specified
+			USkeletalMeshComponent* BaseSkelComp = NewSkelComp;
+
+			// Ignore BaseSkelComponent if its Owner is not the Base.
+			if(BaseSkelComp && BaseSkelComp->GetOwner() != NewBase)
+			{
+				BaseSkelComp = NULL;
+			}
+
+			// If not, see if the CollisionComponent in the Base is a SkeletalMesh
+			if(!BaseSkelComp)
+			{									
+				BaseSkelComp = Cast<USkeletalMeshComponent>( NewBase->CollisionComponent );
+			}
+
+			// If that failed, see if its a pawn, and use its Mesh pointer.
+			APawn* Pawn = Cast<APawn>(NewBase);
+			if(!BaseSkelComp && Pawn)
+			{
+				BaseSkelComp = Pawn->Mesh;
+			}
+
+			// If BaseSkelComp is still NULL at this point, SetBase will fail gracefully and just attach it relative to the Actor ref frame as usual.
+			SetBase( NewBase, FVector(0,0,1), 0, BaseSkelComp, NewBaseBoneName );
+		}
+		else // Normal case - just attaching to actor.
+		{
+			SetBase( NewBase, FVector(0,0,1), 0 );
+		}
+	}
+
+	// explicitly clear the base when referencing actors in other levels
+	if ( Base && Base->GetOuter() != GetOuter() )
+	{
+		SetBase(NULL);
+	}
+}
+
+/** 
+ *	Utility for updating all actors attached to this one to satisfy their RelativeLocation/RelativeRotation. 
+ *	Should only be used in the editor!
+ */
+void AActor::EditorUpdateAttachedActors(const TArray<AActor*>& IgnoreActors)
+{
+	FRotationTranslationMatrix ActorTM( Rotation, Location );
+
+	for( INT i=0; i<Attached.Num(); i++ )
+	{
+		AActor* Other = Attached(i);
+
+		// If we have an attached actor, which isn't deleted, and we are not ignoring, update its location.
+		if(Other && !Other->bDeleteMe && !IgnoreActors.ContainsItem(Other))
+		{
+			// Matrix of parent of this Actor
+			FMatrix BaseTM;
+
+			// If its based on a SkeletalMeshComponent, use the bone matrix as the parent transform.
+			if( Other->BaseSkelComponent )
+			{
+				const INT BoneIndex = Other->BaseSkelComponent->MatchRefBone(Other->BaseBoneName);
+				if(BoneIndex != INDEX_NONE)
+				{
+					BaseTM = Other->BaseSkelComponent->GetBoneMatrix(BoneIndex);
+					BaseTM.RemoveScaling();
+				}
+				// If we couldn't find the bone - just use Actor as base.
+				else
+				{
+					BaseTM = ActorTM;
+				}
+			}
+			// If its not attached to a bone, just use the Actor transform.
+			else
+			{
+				BaseTM = ActorTM;
+			}
+
+			// CAlculate relative transform, and apply it
+			const FRotationTranslationMatrix HardRelMatrix(Other->RelativeRotation, Other->RelativeLocation);
+			const FMatrix NewWorldTM = HardRelMatrix * BaseTM;
+			const FVector NewWorldPos = NewWorldTM.GetOrigin();
+			const FRotator NewWorldRot = NewWorldTM.Rotator();
+
+			// Update actors location and rotatation.
+			Other->Location = NewWorldPos;
+			Other->Rotation = NewWorldRot;
+
+			Other->ForceUpdateComponents();
+
+			// Now update anything which are based on _this_ thing.
+			Other->EditorUpdateAttachedActors(IgnoreActors);
+		}
+	}
+}
+
+/** 
+ *	Called before the Actor is saved. 
+ */
+void AActor::PreSave()
+{
+	Super::PreSave();
+#if WITH_EDITORONLY_DATA
+	// update the base of this actor
+	EditorUpdateBase();
+#endif // WITH_EDITORONLY_DATA
+}
+
+/** Notification that this Actor has been renamed. Used so we can rename any SequenceEvents that ref to us. */
+void AActor::PostRename()
+{
+	// Only do this check outside gameplay
+	if(GWorld && !GWorld->HasBegunPlay())
+	{
+		// If we have a Kismet Sequence for this actor's level..
+		if(GWorld->GetGameSequence())
+		{
+			// Find all SequenceEvents (will recurse into subSequences)
+			TArray<USequenceObject*> SeqObjs;
+			GWorld->GetGameSequence()->FindSeqObjectsByClass( USequenceEvent::StaticClass(), SeqObjs );
+
+			// Then see if any of them refer to this Actor.
+			for(INT i=0; i<SeqObjs.Num(); i++)
+			{
+				USequenceEvent* Event = CastChecked<USequenceEvent>( SeqObjs(i) );
+
+				if(Event->Originator == this)
+				{
+					USequenceEvent* DefEvent = Event->GetArchetype<USequenceEvent>();
+					Event->ObjName = FString::Printf( TEXT("%s %s"), *GetName(), *DefEvent->ObjName );
+				}
+			}
+		}
+	}
+}
+
 void AActor::PostLoad()
 {
 	Super::PostLoad();
@@ -1727,28 +2411,42 @@ void AActor::PostLoad()
 		}
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if (GIsGame && !IsTemplate())
 	{
 		// remove empty Components entries in game (from editor-only components and such)
 		// don't remove from templates as this could break the order needed for proper loading with archetypes
 		Components.RemoveItem(NULL);
 	}
+#endif
 
 	// add ourselves to our Owner's Children array
 	if (Owner != NULL)
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		checkSlow(!Owner->Children.ContainsItem(this));
+#endif
 		Owner->Children.AddItem(this);
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	for (INT Index = 0; Index < Components.Num(); ++Index)
+	{
+		if (UActorComponent* Component = Components(Index))
+		{
+			Component->SetOwner(this);
+		}
+	}
+#endif
+
 	SetDefaultCollisionType();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if ( GIsEditor )
 	{
 		// Propagate the hidden at editor startup flag to the transient hidden flags
 		bHiddenEdTemporary = bHiddenEd;
 		bHiddenEdScene = bHiddenEd;
-
 		// Check/warning when loading actors in editor. Should never load bDeleteMe Actors!
 		if ( bDeleteMe )
 		{
@@ -1761,6 +2459,7 @@ void AActor::PostLoad()
 		Layer = Group_DEPRECATED;
 		bHiddenEdLayer = bHiddenEdGroup_DEPRECATED;
 	}
+#endif
 }
 
 void AActor::ProcessEvent( UFunction* Function, void* Parms, void* Result )
@@ -1873,7 +2572,9 @@ void AActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 		}
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	GWorld->bDoDelayedUpdateCullDistanceVolumes = TRUE;
+#endif
 
 	GCallbackEvent->Send( CALLBACK_UpdateUI );
 	Super::PostEditChangeProperty(PropertyChangedEvent);
@@ -1887,6 +2588,33 @@ void AActor::PostEditMove(UBOOL bFinished)
 		// propagate our movement
 		GObjectPropagator->OnActorMove(this);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (GIsEditor && !GIsPlayInEditorWorld)
+		{
+			for (INT Index = 0; Index < Components.Num(); ++Index)
+			{
+				const UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Components(Index));
+				if (Primitive && Primitive->bAcceptsDecals)
+				{
+					GEngine->IssueDecalUpdateRequest();
+					break;
+				}
+			}
+		}
+
+		for (FActorIterator It; It; ++It)
+		{
+			ARB_ConstraintActor* Constraint = Cast<ARB_ConstraintActor>(*It);
+			if (Constraint && (Constraint->ConstraintActor1 == this ||
+				Constraint->ConstraintActor2 == this || Constraint->PulleyPivotActor1 == this ||
+				Constraint->PulleyPivotActor2 == this))
+			{
+				Constraint->UpdateConstraintFramesFromActor();
+			}
+		}
+
+		GCallbackEvent->Send(CALLBACK_UpdateUI);
+#else
 		if ( GIsEditor && !GIsPlayInEditorWorld )
 		{
 #if WITH_EDITOR
@@ -1930,13 +2658,14 @@ void AActor::PostEditMove(UBOOL bFinished)
 		GCallbackEvent->Send( CALLBACK_OnActorMoved, this );
 
 		GCallbackEvent->Send( CALLBACK_UpdateUI );
+#endif
 	}
 	
 	// Mark components as dirty so their rendering gets updated.
 	MarkComponentsAsDirty();
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 /**
  * Called by ApplyDeltaToActor to perform an actor class-specific operation based on widget manipulation.
  * The default implementation is simply to translate the actor's location.
@@ -1983,6 +2712,9 @@ void AActor::EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMat
 
 	GCallbackEvent->Send( CALLBACK_UpdateUI );
 }
+#endif
+
+#if WITH_EDITOR
 /**
 * Called by MirrorActors to perform a mirroring operation on the actor
 */
@@ -2023,6 +2755,7 @@ void AActor::SetDefaultCollisionType()
 				{
 					CollisionType = (bBlockActors && CollisionComponent->BlockActors) ? COLLIDE_BlockWeapons : COLLIDE_TouchWeapons;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					// See if we are COLLIDE_BlockWeaponsKickable
 					if( CollisionType == COLLIDE_BlockWeapons && 
 						CollisionComponent->BlockRigidBody && 
@@ -2030,6 +2763,7 @@ void AActor::SetDefaultCollisionType()
 					{
 						CollisionType = COLLIDE_BlockWeaponsKickable;
 					}
+#endif
 				}
 			}
 			else if (CollisionComponent->BlockNonZeroExtent)
@@ -2063,7 +2797,9 @@ void AActor::SetCollisionType(BYTE NewCollisionType)
 {
 	UBOOL bOldCollideActors = bCollideActors;
 	CollisionType = (ECollisionType)NewCollisionType;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	ReplicatedCollisionType = CollisionType;
+#endif
 	bNetDirty = TRUE;
 	SetCollisionFromCollisionType();
 	// see if we need to update touching actors
@@ -2102,7 +2838,11 @@ void AActor::SetCollisionFromCollisionType()
 			if (Components(i) != NULL && Components(i)->IsAttached())
 			{
 				PreviouslyAttachedComponents.AddItem(Components(i));
+#if UE3_RETAIL_NATIVE_LOOKUP
+				Components(i)->ConditionalDetach(FALSE);
+#else
 				Components(i)->ConditionalDetach(TRUE);
+#endif
 			}
 		}
 
@@ -2120,35 +2860,53 @@ void AActor::SetCollisionFromCollisionType()
 						CollisionComponent->BlockActors = DefaultActor->CollisionComponent->BlockActors;
 						CollisionComponent->BlockNonZeroExtent = DefaultActor->CollisionComponent->BlockNonZeroExtent;
 						CollisionComponent->BlockZeroExtent = DefaultActor->CollisionComponent->BlockZeroExtent;
+#if UE3_RETAIL_NATIVE_LOOKUP
+						CollisionComponent->BlockRigidBody = DefaultActor->CollisionComponent->BlockRigidBody;
+#else
 						CollisionComponent->SetBlockRigidBody(DefaultActor->CollisionComponent->BlockRigidBody);
+#endif
 					}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					else
 					{
 						debugf(NAME_Warning, TEXT("SetCollisionFromCollisionType(): class %s has no default CollisionComponent so %s's CollisionComponent cannot be reset to defaults."), *GetClass()->GetName(), *GetName());
 					}
+#endif
 					break;
 			}
 			case COLLIDE_NoCollision:
 				bCollideActors = FALSE;
+#if UE3_RETAIL_NATIVE_LOOKUP
+				CollisionComponent->CollideActors = FALSE;
+				CollisionComponent->BlockRigidBody = FALSE;
+#else
 				bBlockActors = FALSE;
 				CollisionComponent->CollideActors = FALSE;
 				CollisionComponent->SetBlockRigidBody(FALSE);
+#endif
 				break;
 			case COLLIDE_BlockAll:
 			case COLLIDE_BlockWeapons:
 			case COLLIDE_BlockAllButWeapons:
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			case COLLIDE_BlockWeaponsKickable:
+#endif
 				bCollideActors = TRUE;
 				bBlockActors = TRUE;
 				CollisionComponent->CollideActors = TRUE;
 				CollisionComponent->BlockActors = TRUE;
 				CollisionComponent->BlockNonZeroExtent = (CollisionType == COLLIDE_BlockAll || CollisionType == COLLIDE_BlockAllButWeapons);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				CollisionComponent->BlockRigidBody = CollisionComponent->BlockNonZeroExtent;
+				CollisionComponent->BlockZeroExtent = (CollisionType == COLLIDE_BlockAll || CollisionType == COLLIDE_BlockWeapons);
+#else
 				CollisionComponent->SetBlockRigidBody(CollisionComponent->BlockNonZeroExtent || (CollisionType == COLLIDE_BlockWeaponsKickable));
 				CollisionComponent->BlockZeroExtent = (CollisionType == COLLIDE_BlockAll || CollisionType == COLLIDE_BlockWeapons || CollisionType == COLLIDE_BlockWeaponsKickable);
 				if(CollisionType == COLLIDE_BlockWeaponsKickable)
 				{
 					CollisionComponent->SetRBChannel(RBCC_EffectPhysics);
 				}
+#endif
 				break;
 			case COLLIDE_TouchAll:
 			case COLLIDE_TouchWeapons:
@@ -2169,13 +2927,19 @@ void AActor::SetCollisionFromCollisionType()
 					bBlockActors = FALSE;
 					CollisionComponent->CollideActors = TRUE;
 					CollisionComponent->BlockActors = FALSE;
+#if UE3_RETAIL_NATIVE_LOOKUP
+					CollisionComponent->BlockRigidBody = FALSE;
+#else
 					CollisionComponent->SetBlockRigidBody(FALSE);
+#endif
 					CollisionComponent->BlockNonZeroExtent = (CollisionType == COLLIDE_TouchAll || CollisionType == COLLIDE_TouchAllButWeapons);
 					CollisionComponent->BlockZeroExtent = (CollisionType == COLLIDE_TouchAll || CollisionType == COLLIDE_TouchWeapons);
 				}
 				break;
 			default:
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				debugf(NAME_Error, TEXT("%s set CollisionType to unknown value %i"), *GetFullName(), INT(CollisionType));
+#endif
 				bCollideActors = FALSE;
 				break;
 		}
@@ -2333,6 +3097,7 @@ void AActor::BuildPhysStaticMeshCache(ULevel* Level,
 
 			SMComp->CookPhysConvexDataForScale(Level, TotalScale3D, TriByteCount, TriMeshCount, HullByteCount, HullCount);
 		}
+#if !UE3_RETAIL_TD
 		else
 		{
 			UApexStaticDestructibleComponent* ApexSDComp = Cast<UApexStaticDestructibleComponent>(Comp);
@@ -2344,6 +3109,7 @@ void AActor::BuildPhysStaticMeshCache(ULevel* Level,
 				ApexSDComp->CookPhysConvexDataForScale(Level, TotalScale3D, TriByteCount, TriMeshCount, HullByteCount, HullCount);
 			}
 		}
+#endif
 	}
 }
 
@@ -2364,6 +3130,24 @@ void AActor::UnTouchActors()
 		}
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UE3::RetailEngine::UntouchNonOverlappingActors(AActor& Actor)
+{
+	for (INT Index = 0; Index < Actor.Touching.Num();)
+	{
+		AActor* Other = Actor.Touching(Index);
+		if (Other && !Actor.IsOverlapping(Other))
+		{
+			Actor.EndTouch(Actor.Touching(Index), FALSE);
+		}
+		else
+		{
+			++Index;
+		}
+	}
+}
+#endif
 
 /** FindTouchingActors()
 Touch all actors which are overlapping
@@ -2402,7 +3186,11 @@ void AActor::FindTouchingActors()
 				}
 
 				NewTouching.AddItem(Test->Actor);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				BeginTouch(Test->Actor, Test->Component, HitLocation, NormalDir);
+#else
 				BeginTouch( Test->Actor, Test->Component, HitLocation, NormalDir, Test->SourceComponent );
+#endif
 			}
 		}						
 
@@ -2632,8 +3420,15 @@ UBOOL AActor::IsOverlapping( AActor* Other, FCheckResult* Hit, UPrimitiveCompone
 		return 0;
 	}
 
-	// Things that do encroaching (movers, rigid body actors etc.) can't encroach each other!
-	if(this->IsEncroacher() && Other->IsEncroacher())
+#if defined(UE3_RETAIL_TD)
+	const auto IsOverlapEncroacher = [](const AActor* Actor)
+	{
+		return Actor->bCollideActors && (Actor->Physics == PHYS_RigidBody || Actor->Physics == PHYS_Interpolating);
+	};
+#else
+	const auto IsOverlapEncroacher = [](const AActor* Actor) { return Actor->IsEncroacher(); };
+#endif
+	if (IsOverlapEncroacher(this) && IsOverlapEncroacher(Other))
 	{
 		return 0;
 	}
@@ -2676,6 +3471,7 @@ UBOOL AActor::IsOverlapping( AActor* Other, FCheckResult* Hit, UPrimitiveCompone
 		BoxActor = this;
 		bForceSimpleCollision = TRUE;
 	}
+#if !defined(UE3_RETAIL_TD)
 	// For fluid surfaces, test the bounding box against the fluid.
 	else if(this->IsAFluidSurface())
 	{
@@ -2687,17 +3483,43 @@ UBOOL AActor::IsOverlapping( AActor* Other, FCheckResult* Hit, UPrimitiveCompone
 		PrimitiveActor = Other;
 		BoxActor = this;
 	}
+#endif
 	// For Encroachers, we test the complex primitive of the mover against the bounding box of the other thing.
-	else if(this->IsEncroacher())
+	else if (IsOverlapEncroacher(this))
 	{
 		PrimitiveActor = this;
 		BoxActor = Other;	
 	}
-	else if(Other->IsEncroacher())
+	else if (IsOverlapEncroacher(Other))
 	{
 		PrimitiveActor = Other;	
 		BoxActor = this;
 	}
+#if defined(UE3_RETAIL_TD)
+	else
+	{
+		UCylinderComponent* MyCylinder = Cast<UCylinderComponent>(CollisionComponent);
+		UCylinderComponent* OtherCylinder = Cast<UCylinderComponent>(Other->CollisionComponent);
+		if (MyCylinder && OtherCylinder)
+		{
+			return CylCylIntersect(MyCylinder, OtherCylinder, OverlapAdjust, Hit);
+		}
+		if (MyCylinder)
+		{
+			BoxActor = this;
+			PrimitiveActor = Other;
+		}
+		else if (OtherCylinder)
+		{
+			BoxActor = Other;
+			PrimitiveActor = this;
+		}
+		else
+		{
+			return FALSE;
+		}
+	}
+#else
 	// if we've been provided with both components to test, early out and just check those two components
 	else if( OtherPrimitiveComponent != NULL && OtherPrimitiveComponent->CollideActors &&
 			MyPrimitiveComponent != NULL && MyPrimitiveComponent->CollideActors)
@@ -2792,6 +3614,7 @@ UBOOL AActor::IsOverlapping( AActor* Other, FCheckResult* Hit, UPrimitiveCompone
 		
 		return FALSE;		
 	}
+#endif
 
 	check(BoxActor);
 	check(PrimitiveActor);
@@ -2915,6 +3738,7 @@ void AActor::SetTickGroup(BYTE NewTickGroup)
  * to disable ticking will not take effect until the end of the current list to avoid shuffling
  * elements around while they are being iterated over
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void AActor::SetTickIsDisabled(UBOOL bInDisabled)
 {
 	if (bInDisabled != bTickIsDisabled && !bDeleteMe && !bStatic)
@@ -2936,6 +3760,7 @@ void AActor::SetTickIsDisabled(UBOOL bInDisabled)
 		bTickIsDisabled = bInDisabled;
 	}
 }
+#endif
 
 
 /*-----------------------------------------------------------------------------
@@ -3371,6 +4196,7 @@ UBOOL AProjectile::IgnoreBlockingBy( const AActor *Other ) const
 	return ( !bBlockedByInstigator && Other == Instigator );
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** 
   *  Static to dynamic meshes don't block pawns or projectiles
   */
@@ -3378,8 +4204,9 @@ UBOOL AKActorFromStatic::IgnoreBlockingBy( const AActor *Other ) const
 {
 	return (Other->GetAPawn() != NULL);
 }
+#endif
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void APawn::EditorApplyRotation(const FRotator& DeltaRotation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
 {
 	Super::EditorApplyRotation(DeltaRotation, bAltDown, bShiftDown, bCtrlDown);
@@ -3476,6 +4303,7 @@ UBOOL AActor::IsReferencedByKismet( USequenceObject** pReferencer/*=NULL*/ ) con
  * @param Reason (out) - If this function returns false, contains the reason why the Kismet action is not allowed to execute on this Actor
  * @return whether the AskingOp can correctly modify this Actor
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL AActor::SupportsKismetModification(USequenceOp* AskingOp, FString& Reason) const
 {
 	// the primary thing that goes wrong is the effect works on server but can't replicate to the client
@@ -3496,6 +4324,7 @@ UBOOL AActor::SupportsKismetModification(USequenceOp* AskingOp, FString& Reason)
 		return TRUE;
 	}
 }
+#endif
 
 /** @return whether this Actor has exactly one attached colliding component (directly or indirectly)
  *  and that component is its CollisionComponent
@@ -3509,9 +4338,14 @@ UBOOL AActor::HasSingleCollidingComponent()
 	}
 	else
 	{
-		for (INT i = 0; i < AllComponents.Num(); i++)
+#if UE3_RETAIL_TD
+		const auto& CollisionCandidates = Components;
+#else
+		const auto& CollisionCandidates = AllComponents;
+#endif
+		for (INT i = 0; i < CollisionCandidates.Num(); i++)
 		{
-			UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(AllComponents(i));
+			UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(CollisionCandidates(i));
 			if (Primitive != NULL && Primitive->CollideActors && Primitive != CollisionComponent)
 			{
 				return FALSE;
@@ -3544,6 +4378,9 @@ AActor* AActor::GetHitActor()
 
 UBOOL AActor::IsHiddenEd() const
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return bHiddenEd || bHiddenEdGroup || bHiddenEdCustom;
+#else
 	// If any of the standard hide flags are set, return TRUE
 	if( bHiddenEdLayer || bHiddenEdCustom || !bEditable || ( GIsEditor && ( bHiddenEdTemporary || bHiddenEdLevel || bHiddenEdScene ) ) )
 	{
@@ -3551,6 +4388,7 @@ UBOOL AActor::IsHiddenEd() const
 	}
 	// Otherwise, it's visible
 	return FALSE;
+#endif
 }
 
 // Get the name of the map from the last used URL
@@ -3658,9 +4496,15 @@ void ABrush::PostLoad()
 #if !CONSOLE
 	if ( GIsEditor && !Rotation.IsZero() )
 	{
-		// Only path up the rotation if this is a level-placed actor (ie not a prefab).
-		if ( GetOuter() && GetOuter()->IsA(ULevel::StaticClass()) )
+		if (GetOuter() && GetOuter()->IsA(ULevel::StaticClass())
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			&& !IsVolumeBrush()
+#endif
+			)
 		{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			Rotation = FRotator(0,0,0);
+#else
 			if ( IsVolumeBrush() )
 			{
 				const FRotator OldRotation = Rotation;
@@ -3671,6 +4515,7 @@ void ABrush::PostLoad()
 			{
 				Rotation = FRotator(0,0,0);
 			}
+#endif
 
 			GWarn->MapCheck_Add( MCTYPE_WARNING, this, *FString::Printf( LocalizeSecure( LocalizeUnrealEd( "MapCheck_Message_BrushRotationFixed" ), *GetName() ) ), TEXT( "BrushRotationFixed" ) );
 		}
@@ -3679,7 +4524,11 @@ void ABrush::PostLoad()
 	// Assign the default material to brush polys with NULL material references.
 	if ( Brush && Brush->Polys )
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (IsABrush() && IsStatic() && !IsVolumeBrush())
+#else
 		if ( IsStaticBrush() )
+#endif
 		{
 			for( INT PolyIndex = 0 ; PolyIndex < Brush->Polys->Element.Num() ; ++PolyIndex )
 			{
@@ -3705,7 +4554,11 @@ FColor ABrush::GetWireColor() const
 {
 	FColor Color = GEngine->C_BrushWire;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (IsABrush() && IsStatic() && !IsAVolume())
+#else
 	if( IsStaticBrush() )
+#endif
 	{
 		Color = bColored ?						BrushColor :
 				CsgOper == CSG_Subtract ?		GEngine->C_SubtractWire :
@@ -3719,10 +4572,12 @@ FColor ABrush::GetWireColor() const
 	{
 		Color = bColored ? BrushColor : GEngine->C_Volume;
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	else if( IsBrushShape() )
 	{
 		Color = bColored ? BrushColor : GEngine->C_BrushShape;
 	}
+#endif
 
 	return Color;
 }
@@ -3771,8 +4626,28 @@ UBOOL AActor::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceActor, DW
 	return FALSE;
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static constexpr DWORD RetailTraceIgnoreForAI = 0x80000;
+
+UBOOL ADynamicSMActor::ShouldTraceMover(UPrimitiveComponent* Primitive, AActor* SourceActor, DWORD TraceFlags)
+{
+	if ((bIgnoreForAITraces && (TraceFlags & RetailTraceIgnoreForAI)) || !(TraceFlags & TRACE_Movers))
+	{
+		return FALSE;
+	}
+	if (TraceFlags & TRACE_OnlyProjActor)
+	{
+		return bProjTarget || (bBlockActors && Primitive->BlockActors);
+	}
+	return !(TraceFlags & TRACE_Blocking) || (SourceActor && SourceActor->IsBlockedBy(this, Primitive));
+}
+#endif
+
 UBOOL AInterpActor::ShouldTrace(UPrimitiveComponent *Primitive,AActor *SourceActor, DWORD TraceFlags)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return ShouldTraceMover(Primitive, SourceActor, TraceFlags);
+#else
 	if( TraceFlags & TRACE_Movers ) 
 	{
 		if( TraceFlags & TRACE_OnlyProjActor )
@@ -3785,6 +4660,7 @@ UBOOL AInterpActor::ShouldTrace(UPrimitiveComponent *Primitive,AActor *SourceAct
 		}
 	}
 	return FALSE;
+#endif
 }
 
 UBOOL ATrigger_PawnsOnly::ShouldTrace(UPrimitiveComponent *Primitive,AActor *SourceActor, DWORD TraceFlags)
@@ -3797,6 +4673,7 @@ UBOOL ATrigger_PawnsOnly::ShouldTrace(UPrimitiveComponent *Primitive,AActor *Sou
 	return Super::ShouldTrace(Primitive, SourceActor, TraceFlags);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * This will look over the set of all attached of components that are SetBased on this Actor
  * and then ShadowParent them to our MyPrimComp and use MyLightEnv.
@@ -3913,8 +4790,10 @@ void AActor::SetShadowParentOnAllAttachedComponents(UPrimitiveComponent* MyPrimC
 		}
 	}
 }
+#endif
 
-#if WITH_EDITOR
+
+#if WITH_EDITOR || UE3_RETAIL_TD
 void AInterpActor::CheckForErrors()
 {
 	Super::CheckForErrors();
@@ -3922,11 +4801,18 @@ void AInterpActor::CheckForErrors()
 	{
 		if ( StaticMeshComponent && StaticMeshComponent->BlockRigidBody ) // GWarn'd by ADynamicSMActor::CheckForErrors()
 		{
+#if UE3_RETAIL_TD
+			GWarn->MapCheck_Add(MCTYPE_WARNING, this, *FString::Printf(
+				TEXT("%s : InterpActor's StaticMeshComponent has BlockRigidBody, but is based on an actor with PHYS_RigidBody"),
+				*GetName()), TEXT("BlockRigidBodyWithRigidBody"));
+#else
 			GWarn->MapCheck_Add( MCTYPE_WARNING, this, *FString::Printf( LocalizeSecure( LocalizeUnrealEd( "MapCheck_Message_BlockRigidBodyWithRigidBody" ), *GetName() ) ), TEXT( "BlockRigidBodyWithRigidBody" ) );
+#endif
 		}
 	}
 	
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Warn the user that the actor is attached to a node which doesn't exist in all LOD of the skeletal mesh
 	if( StaticMeshComponent && BaseSkelComponent )
 	{
@@ -3980,31 +4866,37 @@ void AInterpActor::CheckForErrors()
 		}
 	}
 
+#endif
 }
 #endif
 
-UBOOL AVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceActor, DWORD TraceFlags)
+UBOOL AVolume::ShouldTrace(UPrimitiveComponent* Primitive, AActor* SourceActor, DWORD TraceFlags)
 {
-	if( bPawnsOnly && (SourceActor == NULL || SourceActor->GetAPawn() == NULL) )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (bPawnsOnly && (SourceActor == NULL || SourceActor->GetAPawn() == NULL))
 	{
 		return FALSE;
 	}
-	else if( bWorldGeometry && (TraceFlags & TRACE_LevelGeometry) )
+#endif
+	if (bWorldGeometry)
 	{
-		return TRUE;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (bIgnoreForAITraces && (TraceFlags & RetailTraceIgnoreForAI))
+		{
+			return FALSE;
+		}
+#endif
+		return (TraceFlags & TRACE_LevelGeometry) != 0;
 	}
-	else if( !bWorldGeometry && (TraceFlags & TRACE_Volumes) )
+	if (!(TraceFlags & TRACE_Volumes))
 	{
-		if( TraceFlags & TRACE_OnlyProjActor )
-		{
-			return (bProjTarget || (bBlockActors && Primitive->BlockActors));
-		}
-		else
-		{
-			return (!(TraceFlags & TRACE_Blocking) || (SourceActor && SourceActor->IsBlockedBy(this,Primitive)));
-		}
+		return FALSE;
 	}
-	return FALSE;
+	if (TraceFlags & TRACE_OnlyProjActor)
+	{
+		return bProjTarget || (bBlockActors && Primitive->BlockActors);
+	}
+	return !(TraceFlags & TRACE_Blocking) || (SourceActor && SourceActor->IsBlockedBy(this, Primitive));
 }
 
 /**
@@ -4017,6 +4909,7 @@ UBOOL AVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceActor, D
  * 
  * @param TraceFlags - misc flags describing the trace
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL ADynamicBlockingVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceActor, DWORD TraceFlags)
 {
 	if( bPawnsOnly && (SourceActor == NULL || SourceActor->GetAPawn() == NULL) )
@@ -4031,7 +4924,9 @@ UBOOL ADynamicBlockingVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor 
 
 	return Super::ShouldTrace(Primitive, SourceActor, TraceFlags);
 }
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void AVolume::PostEditImport()
 {
 	Super::PostEditImport();
@@ -4044,6 +4939,7 @@ void AVolume::PostEditImport()
 	}
 #endif // !CONSOLE
 }
+#endif
 
 /**
  * Serialize function.
@@ -4055,6 +4951,7 @@ void ALevelStreamingVolume::Serialize( FArchive& Ar )
 	Super::Serialize( Ar );
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
 * Performs operations after the object is loaded. 
 */
@@ -4076,6 +4973,7 @@ void ALevelStreamingVolume::PostLoad()
 		}
 	}
 }
+#endif
 
 /**
  * Called after change has occured - used to force update of contained primitives.
@@ -4187,7 +5085,11 @@ void ACullDistanceVolume::GetPrimitiveMaxDrawDistances(TMap<UPrimitiveComponent*
 
 UBOOL APhysicsVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceActor, DWORD TraceFlags)
 {
-	if( bPawnsOnly && (SourceActor == NULL || SourceActor->GetAPawn() == NULL) )
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (bIgnoreForAITraces && (TraceFlags & RetailTraceIgnoreForAI))
+#else
+	if (bPawnsOnly && (SourceActor == NULL || SourceActor->GetAPawn() == NULL))
+#endif
 	{
 		return FALSE;
 	}
@@ -4195,7 +5097,7 @@ UBOOL APhysicsVolume::ShouldTrace(UPrimitiveComponent* Primitive,AActor *SourceA
 	return ((TraceFlags & TRACE_PhysicsVolumes) || Super::ShouldTrace(Primitive,SourceActor,TraceFlags));
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void ATrigger::EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
 {
 	const FVector ModifiedScale = DeltaScale * 500.0f;
@@ -4234,6 +5136,7 @@ static void ApplyScaleToFloat(FLOAT& Dst, const FVector& DeltaScale, FLOAT Magni
 	Dst = Max( 0.0f, Dst );
 }
 
+#if !UE3_RETAIL_TD
 void APointLight::PostLoad()
 {
 	Super::PostLoad();
@@ -4287,6 +5190,7 @@ void ADirectionalLight::PostLoad()
 		LightComponent->Function = NULL;
 	}
 }
+#endif
 
 #if WITH_EDITOR
 void AWindPointSource::EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
@@ -4299,6 +5203,9 @@ void AWindPointSource::EditorApplyScale(const FVector& DeltaScale, const FMatrix
 	PostEditChange();
 }
 
+#endif
+
+#if WITH_EDITOR || UE3_RETAIL_TD
 void APointLight::EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
 {
 	UPointLightComponent* PointLightComponent = Cast<UPointLightComponent>( LightComponent );
@@ -4494,7 +5401,11 @@ void AActor::SetForcedInitialReplicatedProperty(UProperty* PropToReplicate, UBOO
  */
 UBOOL AActor::FindSpot(FVector BoxExtent, FVector& SpotLocation)
 {
-	return GWorld->FindSpot(BoxExtent, SpotLocation, bCollideComplex, this);
+	return GWorld->FindSpot(BoxExtent, SpotLocation, bCollideComplex
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, this
+#endif
+		);
 }
 
 /**
@@ -4575,6 +5486,7 @@ BYTE AActor::MovingWhichWay( FLOAT& Amount )
 void AActor::SetHUDLocation(FVector NewHUDLocation)
 {}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FVector AWeapon::GetPhysicalFireStartLoc(FVector AimDir)
 {
 	FLOAT MuzzleDist;
@@ -4610,6 +5522,7 @@ FVector AWeapon::GetPhysicalFireStartLoc(FVector AimDir)
 	}
 	return MuzzleLoc;
 }
+#endif
 
 /**
  *	Calls PrestreamTextures() for all the actor's meshcomponents.
@@ -4741,6 +5654,7 @@ UBOOL AActor::WillOverlap(FVector PosA,FVector VelA,FVector PosB,FVector VelB,FL
 	return FALSE;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Returns the Environment Volume at TestLocation which has the highest LocationPriority number */
 AEnvironmentVolume* AWorldInfo::FindEnvironmentVolume(FVector TestLocation)
 {
@@ -4755,7 +5669,9 @@ AEnvironmentVolume* AWorldInfo::FindEnvironmentVolume(FVector TestLocation)
 
 	return NULL;
 }
+#endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void ATargetPoint::IncrementSpawnRef()
 {
 #if WITH_EDITORONLY_DATA
@@ -4779,6 +5695,7 @@ void ATargetPoint::DecrementSpawnRef()
 		SpriteComp->SetSprite(((ATargetPoint*)(ATargetPoint::StaticClass()->GetDefaultObject()))->SpriteComp->Sprite);
 	}
 }
+#endif
 
 UBOOL AActor::ShouldBeHiddenBySHOW_NavigationNodes()
 {
@@ -4790,12 +5707,14 @@ UBOOL AActor::ShouldBeHiddenBySHOW_NavigationNodes()
  */
 void AActor::OnRemoveFromWorld()
 {
+#if !UE3_RETAIL_TD
 	// if this is actor implements the path object interface, notify the interface it's being unloaded
 	IInterface_NavMeshPathObstacle* POInt = InterfaceCast<IInterface_NavMeshPathObstacle>(this);
 	if(POInt != NULL)
 	{
 		POInt->CleanupOnRemoval();
 	}
+#endif
 	// Shut down physics for all the Actors in the level.
 	TermRBPhys(NULL);
 	bScriptInitialized = FALSE;

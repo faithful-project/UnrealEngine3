@@ -6,10 +6,10 @@
 #include "EnginePrivate.h"
 #include "EngineDecalClasses.h"
 #include "UnNet.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "UnStatChart.h"
 #include "UnPath.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EnginePhysicsClasses.h"
 #include "EngineAnimClasses.h"
 #include "EngineAIClasses.h"
@@ -18,8 +18,15 @@
 #include "PerfMem.h"
 #include "NetworkProfiler.h"
 #include "PrecomputedLightVolume.h"
+#include "UnOctreeQueries.h"
+#include "UnPhysicalMaterial.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnActorClothPhysics.h"
+#include "SaveGameSummary.h"
+#include "ShaderManager.h"
+#endif
 
-#if WITH_NOVODEX
+#if WITH_APEX
 #include "UnNovodexSupport.h"
 #endif
 
@@ -31,7 +38,332 @@
 	UWorld implementation.
 -----------------------------------------------------------------------------*/
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(UWorld) == 0x254 && alignof(UWorld) == 4);
+#endif
+
 IMPLEMENT_CLASS(UWorld);
+DECLARE_CYCLE_STAT(TEXT("Spawn Actor Time"),STAT_SpawnActorTime,STATGROUP_Game);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnWorldSpawn.inl"
+#endif
+
+UBOOL UWorld::BSPPointCheck( FCheckResult &Result, AActor *Owner, const FVector& Location, const FVector& Extent )
+{
+	UBOOL bBlocked = FALSE;
+
+	for( INT LevelIndex=0; LevelIndex<Levels.Num(); LevelIndex++ )
+	{
+		ULevel* const Level = Levels(LevelIndex);
+		bBlocked = !Level->Model->PointCheck( Result, Owner, NULL, Location, Extent );		
+		// if the check hit the level,
+		if (bBlocked)
+		{
+			// update in the check result
+			Result.Level = Level;
+			Result.LevelIndex = LevelIndex;
+			// and sotp furthing searching
+			break;
+		}
+	}
+
+	return !bBlocked;
+}
+
+FCheckResult* UWorld::MultiPointCheck( FMemStack& Mem, const FVector& Location, const FVector& Extent, DWORD TraceFlags )
+{
+	check(Hash);
+	FCheckResult* Result=NULL;
+
+	if(this->bShowPointChecks)
+	{
+		// Draw box showing extent of point check.
+		DrawWireBox(LineBatcher,FBox(Location-Extent, Location+Extent), FColor(0, 128, 255), SDPG_World);
+	}
+
+	// Check with level.
+	if( TraceFlags & TRACE_Level )
+	{
+		FCheckResult TestHit(1.f);
+		if( BSPPointCheck( TestHit, NULL, Location, Extent )==0 )
+		{
+			// Hit.
+			TestHit.GetNext() = Result;
+			Result            = new(Mem)FCheckResult(TestHit);
+			Result->Actor     = GetWorldInfo();
+			if( TraceFlags & TRACE_StopAtAnyHit )
+			{
+				return Result;
+			}
+		}
+	}
+
+	// Check with actors.
+	FCheckResult* ActorCheckResult = Hash->ActorPointCheck( Mem, Location, Extent, TraceFlags );
+	if (Result != NULL)
+	{
+		// Link the actor hit in after the world
+		Result->Next = ActorCheckResult;
+	}
+	else
+	{
+		Result = ActorCheckResult;
+	}
+
+	return Result;
+}
+
+/*-----------------------------------------------------------------------------
+	Encroachment.
+-----------------------------------------------------------------------------*/
+
+//
+// Check whether Actor is encroaching other actors after a move, and return
+// 0 to ok the move, or 1 to abort it.  If OKed, move is actually completed if Actor->IsEncroacher()
+//
+//
+UBOOL UWorld::CheckEncroachment
+(
+	AActor*			Actor,
+	FVector			TestLocation,
+	FRotator		TestRotation,
+	UBOOL			bTouchNotify
+)
+{
+	check(Actor);
+
+	// If this actor doesn't need encroachment checking, allow the move.
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (!Actor->bCollideActors)
+#else
+	if (!Actor->bCollideActors && !Actor->IsEncroacher())
+#endif
+	{
+		return FALSE;
+	}
+
+	// set up matrices for calculating movement caused by mover rotation
+	FMatrix WorldToLocal, TestLocalToWorld;
+	FVector StartLocation = Actor->Location;
+	FRotator StartRotation = Actor->Rotation;
+	if ( Actor->IsEncroacher() )
+	{
+		// get old transform
+		WorldToLocal = Actor->WorldToLocal();
+
+		// move the actor
+		if ( (Actor->Location != TestLocation) || (Actor->Rotation != TestRotation) )
+		{
+			Actor->Location = TestLocation;
+			Actor->Rotation = TestRotation;
+			Actor->ForceUpdateComponents(GWorld->InTick);
+		}
+		TestLocalToWorld = Actor->LocalToWorld();
+	}
+
+	FLOAT ColRadius, ColHeight;
+	Actor->GetBoundingCylinder(ColRadius, ColHeight);
+	const UBOOL bIsZeroExtent = (ColRadius == 0.f) && (ColHeight == 0.f);
+
+	// Query the mover about what he wants to do with the actors he is encroaching.
+	FMemMark Mark(GMainThreadMemStack);
+	FCheckResult* FirstHit = Hash ? Hash->ActorEncroachmentCheck(GMainThreadMemStack, Actor, TestLocation, TestRotation, TRACE_AllColliding & (~TRACE_LevelGeometry)) : NULL;
+	for( FCheckResult* Test = FirstHit; Test!=NULL; Test=Test->GetNext() )
+	{
+		if
+		(	Test->Actor!=Actor
+		&&	!Test->Actor->bWorldGeometry
+		&&  !Test->Actor->IsBasedOn(Actor)
+		&& (Test->Component == NULL || (bIsZeroExtent ? Test->Component->BlockZeroExtent : Test->Component->BlockNonZeroExtent))
+		&&	Actor->IsBlockedBy( Test->Actor, Test->Component ) )
+		{
+			UBOOL bStillEncroaching = TRUE;
+			// Actors can be pushed by movers or karma stuff.
+			if (Actor->IsEncroacher() && !Test->Actor->IsEncroacher() && Test->Actor->bPushedByEncroachers)
+			{
+				// check if mover can safely push encroached actor
+				// Move test actor away from mover
+				FVector MoveDir = TestLocation - StartLocation;
+				//FVector OldLoc = Test->Actor->Location;
+				//FVector Dest = Test->Actor->Location + MoveDir;
+				if ( TestRotation != StartRotation )
+				{
+					FVector TestLocalLoc = WorldToLocal.TransformFVector(Test->Actor->Location);
+					// multiply X 1.5 to account for max bounding box center to colliding edge dist change
+					MoveDir += 1.5f * (TestLocalToWorld.TransformFVector(TestLocalLoc) - Test->Actor->Location);
+				}
+				// temporarily turn off blocking for encroacher, so it won't affect the movement
+				const UBOOL bRealBlockActors = Actor->bBlockActors;
+				Actor->bBlockActors = FALSE;
+				Test->Actor->moveSmooth(MoveDir);
+
+				// see if mover still encroaches test actor
+				FCheckResult TestHit(1.f);
+				bStillEncroaching = Test->Actor->IsOverlapping(Actor, &TestHit);
+				if ( bStillEncroaching && Test->Actor->GetAPawn() )
+				{
+					// try moving away
+					FCheckResult Hit(1.f);
+					Actor->ActorLineCheck(Hit, Actor->Location, Test->Actor->Location, FVector(0.f), TRACE_AllColliding);
+					if ( Hit.Time < 1.f )
+					{
+						FVector PushOut = (Hit.Normal + FVector(0.f,0.f,0.1f)) * Test->Actor->GetAPawn()->CylinderComponent->CollisionRadius;
+						Test->Actor->moveSmooth(PushOut);
+						MoveDir += PushOut;
+						bStillEncroaching = Test->Actor->IsOverlapping(Actor, &TestHit);
+					}
+				}
+				Actor->bBlockActors = bRealBlockActors;
+				if ( !bStillEncroaching ) //push test actor back toward brush
+				{
+					MoveActor( Test->Actor, -1.f * MoveDir, Test->Actor->Rotation, 0, TestHit );
+				}
+				Test->Actor->PushedBy(Actor);
+			}
+			if ( bStillEncroaching && Actor->eventEncroachingOn(Test->Actor) )
+			{
+				Mark.Pop();
+
+				// move the encroacher back
+				Actor->Location = StartLocation;
+				Actor->Rotation = StartRotation;
+
+				const UBOOL bTransformOnly = TRUE;
+				Actor->ForceUpdateComponents(GWorld->InTick, bTransformOnly);
+				return TRUE;
+			}
+			else
+			{
+				Actor->eventRanInto(Test->Actor);
+			}
+		}
+	}
+
+	// If bTouchNotify, send Touch and UnTouch notifies.
+	if( bTouchNotify )
+	{
+		// UnTouch notifications.
+		Actor->UnTouchActors();
+	}
+
+	// Notify the encroached actors but not the level.
+	for( FCheckResult* Test = FirstHit; Test; Test=Test->GetNext() )
+		if
+		(	Test->Actor!=Actor
+		&&	!Test->Actor->bWorldGeometry
+		&&  !Test->Actor->IsBasedOn(Actor)
+		&&	Test->Actor!=GetWorldInfo()
+		&& (Test->Component == NULL || (bIsZeroExtent ? Test->Component->BlockZeroExtent : Test->Component->BlockNonZeroExtent)) )
+		{
+			if( Actor->IsBlockedBy(Test->Actor,Test->Component) )
+			{
+				Test->Actor->eventEncroachedBy(Actor);
+			}
+			else if (bTouchNotify)
+			{
+				// Make sure Test->Location is not Zero, if that's the case, use TestLocation
+				const FVector	HitLocation = Test->Location.IsZero() ? TestLocation : Test->Location;
+
+				// Make sure we have a valid Normal
+				FVector NormalDir = Test->Normal.IsZero() ? (TestLocation - Actor->Location) : Test->Normal;
+				if( !NormalDir.IsZero() )
+				{
+					NormalDir.Normalize();
+				}
+				else
+				{
+					NormalDir = TestLocation - Test->Actor->Location;
+					NormalDir.Normalize();
+				}
+#if UE3_RETAIL_NATIVE_LOOKUP
+				Actor->BeginTouch(Test->Actor, Test->Component, HitLocation, NormalDir);
+#else
+				Actor->BeginTouch( Test->Actor, Test->Component, HitLocation, NormalDir, Test->SourceComponent );
+#endif
+			}
+		}
+
+	Mark.Pop();
+
+	// Ok the move.
+	return FALSE;
+}
+
+#include "UnWorldPlacement.inl"
+#include "UnWorldTrace.inl"
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UWorld::FarMoveActor(AActor* Actor, const FVector& DestLocation, UBOOL bTest,
+	UBOOL bNoCheck, UBOOL bAttachedMove)
+{
+	check(Actor);
+	if ((Actor->IsStatic() || !Actor->bMovable) && HasBegunPlay())
+	{
+		return FALSE;
+	}
+	if (bTest && Actor->Location == DestLocation)
+	{
+		return TRUE;
+	}
+
+	const FVector PreviousLocation = Actor->Location;
+	FVector NewLocation = DestLocation;
+	UBOOL bAccepted = TRUE;
+	if (!bNoCheck)
+	{
+		if (Actor->bCollideWorld || (Actor->bCollideWhenPlacing && GetNetMode() != NM_Client))
+		{
+			bAccepted = FindSpot(Actor->GetCylinderExtent(), NewLocation, Actor->bCollideComplex);
+		}
+		if (bAccepted && !bTest)
+		{
+			bAccepted = !CheckEncroachment(Actor, NewLocation, Actor->Rotation, FALSE);
+		}
+	}
+
+	if (PreviousLocation != Actor->Location && !bTest && !Actor->IsEncroacher())
+	{
+		return bAccepted;
+	}
+
+	if (bAccepted)
+	{
+		if (!bTest)
+		{
+			Actor->bJustTeleported = TRUE;
+			if (!bAttachedMove)
+			{
+				Actor->SetBase(NULL);
+			}
+			for (INT Index = 0; Index < Actor->Attached.Num(); ++Index)
+			{
+				if (AActor* Attached = Actor->Attached(Index))
+				{
+					FarMoveActor(Attached, (Attached->Location + NewLocation) - Actor->Location,
+						FALSE, bNoCheck, TRUE);
+				}
+			}
+		}
+		Actor->Location = NewLocation;
+	}
+
+	if (!bTest)
+	{
+		Actor->ForceUpdateComponents(GWorld->InTick, TRUE);
+		if (Actor->bCollideActors)
+		{
+			UE3::RetailEngine::UntouchNonOverlappingActors(*Actor);
+			Actor->FindTouchingActors();
+		}
+	}
+	if (bAccepted)
+	{
+		Actor->SetZone(bTest, FALSE);
+	}
+	return bAccepted;
+}
+#endif
 
 /** Global world pointer */
 UWorld* GWorld = NULL;
@@ -45,7 +377,9 @@ extern FParticleDataManager	GParticleDataManager;
  */
 UWorld::UWorld( const FURL& InURL )
 :	URL(InURL)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 ,	bAllowDecalAttach(TRUE)
+#endif
 {
 	SetFlags( RF_Transactional );
 }
@@ -59,17 +393,27 @@ void UWorld::StaticConstructor()
 {
 	UClass* TheClass = GetClass();
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, PersistentLevel ) );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, PersistentFaceFXAnimSet ) );
+#endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, SaveGameSummary ) );
+#else
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, SaveGameSummary_DEPRECATED ) );
+#endif
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, Levels ) );
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, CurrentLevel ) );
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, CurrentLevelPendingVisibility ) );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, CurrentLevelGridVolume ) );
+#endif
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, NetDriver ) );
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, DemoRecDriver ) );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, PeerNetDriver ) );
 #if WITH_STEAMWORKS_SOCKETS
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, RedirectNetDriver ) );
+#endif
 #endif
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, NewlySpawned ) );
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UWorld, LineBatcher ) );
@@ -77,7 +421,9 @@ void UWorld::StaticConstructor()
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, ExtraReferencedObjects ) );
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, BodyInstancePool ) );
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, ConstraintInstancePool ) );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	TheClass->EmitObjectArrayReference( STRUCT_OFFSET( UWorld, AnimTreePool ) );
+#endif
 }
 
 /**
@@ -90,16 +436,22 @@ void UWorld::Serialize( FArchive& Ar )
 	Super::Serialize( Ar );
 
 	Ar << PersistentLevel;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (Ar.Ver() >= VER_WORLD_PERSISTENT_FACEFXANIMSET)
 	{
 		Ar << PersistentFaceFXAnimSet;
 	}
+#endif
 
 	Ar << EditorViews[0];
 	Ar << EditorViews[1];
 	Ar << EditorViews[2];
 	Ar << EditorViews[3];
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Ar << SaveGameSummary;
+#else
 	Ar << SaveGameSummary_DEPRECATED;
+#endif
 
 	if (Ar.Ver() < VER_REMOVED_DECAL_MANAGER_FROM_UWORLD)
 	{
@@ -111,14 +463,18 @@ void UWorld::Serialize( FArchive& Ar )
 	{
 		Ar << Levels;
 		Ar << CurrentLevel;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		Ar << CurrentLevelGridVolume;
+#endif
 		Ar << URL;
 
 		Ar << NetDriver;
 		Ar << DemoRecDriver;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		Ar << PeerNetDriver;
 #if WITH_STEAMWORKS_SOCKETS
 		Ar << RedirectNetDriver;
+#endif
 #endif
 
 		Ar << LineBatcher;
@@ -126,7 +482,9 @@ void UWorld::Serialize( FArchive& Ar )
 
 		Ar << BodyInstancePool;
 		Ar << ConstraintInstancePool;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		Ar << AnimTreePool;
+#endif
 	}
 
 	Ar << ExtraReferencedObjects;
@@ -156,20 +514,24 @@ void UWorld::FinishDestroy()
 		delete NavigationOctree;
 		NavigationOctree = NULL;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// sweep sweep that away
 		if ( GWorld == this )
 		{
 			FNavMeshWorld::DestroyNavMeshWorld();
 		}
 
+#endif
 		// Release scene.
 		Scene->Release();
 		Scene = NULL;
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	else
 	{
 		check(Hash==NULL);
 	}
+#endif
 
 	// Clear GWorld pointer if it's pointing to this object.
 	if( GWorld == this )
@@ -189,6 +551,7 @@ void UWorld::PostLoad()
 	Super::PostLoad();
 	CurrentLevel = PersistentLevel;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Make sure that the persistent level isn't in this world's list of streaming levels.  This should
 	// never really happen, but was needed in at least one observed case of corrupt map data.
 	if( PersistentLevel != NULL )
@@ -213,6 +576,7 @@ void UWorld::PostLoad()
 			}
 		}
 	}
+#endif
 }
 
 /**
@@ -230,7 +594,11 @@ UBOOL UWorld::PreSaveRoot(const TCHAR* Filename, TArray<FString>& AdditionalPack
 	UClass* GameClass = StaticLoadClass(AGameInfo::StaticClass(), NULL, TEXT("game-ini:Engine.GameInfo.DefaultGame"), NULL, LOAD_None, NULL);
 	if (GameClass != NULL)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		GameClass->GetDefaultObject<AGameInfo>()->AddSupportedGameTypes(PersistentLevel->GetWorldInfo(), Filename);
+#else
 		GameClass->GetDefaultObject<AGameInfo>()->AddSupportedGameTypes(GetWorldInfo(), Filename, AdditionalPackagesToCook);
+#endif
 	}
 
 	// add any streaming sublevels to the list of extra packages to cook
@@ -249,6 +617,7 @@ UBOOL UWorld::PreSaveRoot(const TCHAR* Filename, TArray<FString>& AdditionalPack
 		}
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// construct the list of objects referenced by Actors that will be destroyed on the client because they have bStatic and bNoDelete == FALSE
 	WorldInfo->ClientDestroyedActorContent.Reset();
 	for (INT i = 0; i < PersistentLevel->Actors.Num(); i++)
@@ -303,6 +672,7 @@ UBOOL UWorld::PreSaveRoot(const TCHAR* Filename, TArray<FString>& AdditionalPack
 			}
 		}
 	}
+#endif
 
 	// Update components and keep track off whether we need to clean them up afterwards.
 	UBOOL bCleanupIsRequired = PersistentLevel->bAreComponentsCurrentlyAttached == FALSE;
@@ -339,9 +709,11 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 
 	UBOOL bWasSuccessful = false;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Pre save world event
 	DWORD Params = bAutosaving|bPIESaving<<4;	// Pack
 	GCallbackEvent->Send( CALLBACK_PreSaveWorld, Params);
+#endif
 
 	// pause propagation
 	GObjectPropagator->Pause();
@@ -356,6 +728,7 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 	}
 	else
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if( GIsEditor && !bPIESaving )
 		{
 			FString MapFileName = FFilename( Filename ).GetCleanFilename();
@@ -364,13 +737,16 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 			GWarn->PushStatus();
 			GWarn->StatusUpdatef( -1, -1, *FString( LocalizedSavingMap + TEXT( " " ) + LocalizeUnrealEd( TEXT( "SavingMapStatus_CachingPhysStaticMeshes" ) ) ) );
 		}
+#endif
 
 		PersistentLevel->BuildPhysStaticMeshCache();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if( GIsEditor && !bPIESaving )
 		{
 			GWarn->PopStatus();
 		}
+#endif
 	}
 
 	// Shrink model and clean up deleted actors.
@@ -389,6 +765,7 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 
 	if( bForceGarbageCollection )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if( GIsEditor && !bPIESaving )
 		{
 			FString MapFileName = FFilename( Filename ).GetCleanFilename();
@@ -397,14 +774,17 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 			GWarn->PushStatus();
 			GWarn->StatusUpdatef( -1, -1, *FString( LocalizedSavingMap + TEXT( " " ) + LocalizeUnrealEd( TEXT( "SavingMapStatus_CollectingGarbage" ) ) ) );
 		}
+#endif
 
 		// NULL empty or "invalid" entries (e.g. bDeleteMe) in actors array.
 		UObject::CollectGarbage( GARBAGE_COLLECTION_KEEPFLAGS );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if( GIsEditor && !bPIESaving )
 		{
 			GWarn->PopStatus();
 		}
+#endif
 	}
 
 	// Compact and sort actors array to remove empty entries.
@@ -419,16 +799,24 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 	// but rather only the loaded one will be.
 	UPackage*	WorldPackage			= GetOutermost();
 	DWORD		OriginalPIEFlagValue	= WorldPackage->PackageFlags & PKG_PlayInEditor;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (appStrstr(*Filename, PLAYWORLD_PACKAGE_PREFIX) != NULL)
+#else
 	// PIE prefix detected, mark package.
 	if( FFilename( Filename ).GetBaseFilename().StartsWith( PLAYWORLD_PACKAGE_PREFIX ) )
+#endif
 	{
 		WorldPackage->PackageFlags |= PKG_PlayInEditor;
 	}
 
 	// Save package.
 	const UBOOL bWarnOfLongFilename = !(bAutosaving | bPIESaving);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const DWORD SaveFlags = SAVE_None;
+#else
 	DWORD SaveFlags = bAutosaving ? SAVE_FromAutosave : SAVE_None;
 	SaveFlags |= bPIESaving ? SAVE_KeepDirty : SAVE_None;
+#endif
 	bWasSuccessful = SavePackage(WorldPackage, this, 0, *Filename, GWarn, NULL, FALSE, bWarnOfLongFilename, SaveFlags);
 	if (!bWasSuccessful)
 	{
@@ -451,8 +839,10 @@ UBOOL UWorld::SaveWorld( const FString& Filename, UBOOL bForceGarbageCollection,
 	// resume propagation
 	GObjectPropagator->Unpause();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Post save world event
 	GCallbackEvent->Send( CALLBACK_PostSaveWorld, Params);
+#endif
 
 	return bWasSuccessful;
 }
@@ -472,22 +862,34 @@ void UWorld::Init()
 	// Allocate the world's hash, navigation octree and scene.
 	Hash				= new FPrimitiveOctree();
 	NavigationOctree	= new FNavigationOctree();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	NavMeshWorld		= NULL; // lazy new'd later on if the level has pylons
+#endif
 	Scene				= AllocateScene( this, FALSE, TRUE );
 
 	URL					= PersistentLevel->URL;
 	CurrentLevel		= PersistentLevel;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	bDoDelayedUpdateCullDistanceVolumes = FALSE;
+#endif
 
 	// See whether we're missing the default brush. It was possible in earlier builds to accidentally delete the default
 	// brush of sublevels so we simply spawn a new one if we encounter it missing.
 	ABrush* DefaultBrush = PersistentLevel->Actors.Num()<2 ? NULL : Cast<ABrush>(PersistentLevel->Actors(1));
 	if(GIsEditor)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (!DefaultBrush || !DefaultBrush->IsBrush() || !DefaultBrush->IsStatic() ||
+			DefaultBrush->IsVolumeBrush() || DefaultBrush->CsgOper != CSG_Active ||
+			!DefaultBrush->BrushComponent || !DefaultBrush->Brush)
+#else
 		if (!DefaultBrush || !DefaultBrush->IsStaticBrush() || !DefaultBrush->CsgOper==CSG_Active || !DefaultBrush->BrushComponent || !DefaultBrush->Brush)
+#endif
 		{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			debugf( TEXT("Encountered missing default brush - spawning new one") );
+#endif
 
 			// Spawn the default brush.
 			DefaultBrush = SpawnBrush();
@@ -508,6 +910,7 @@ void UWorld::Init()
 			// Re-sort actor list as we just shuffled things around.
 			PersistentLevel->SortActorList();
 		}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		else
 		{
 			// Ensure that the Brush and BrushComponent both point to the same model
@@ -535,11 +938,14 @@ void UWorld::Init()
 				}
 			}
 		}
+#endif
 	}
 
 	Levels.Empty(1);
 	Levels.AddItem( PersistentLevel );
+#if !UE3_RETAIL_TD
 	GStreamingManager->AddLevel( PersistentLevel );
+#endif
 
 	AWorldInfo* WorldInfo = GetWorldInfo();
 	for( INT ActorIndex=0; ActorIndex<PersistentLevel->Actors.Num(); ActorIndex++ )
@@ -559,15 +965,18 @@ void UWorld::Init()
 		WorldInfo->LoadSecondaryLevels();
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// update it's bIsMenuLevel
 	WorldInfo->bIsMenuLevel = (FFilename(GetMapName()).GetBaseFilename() == FFilename(FURL::DefaultLocalMap).GetBaseFilename());
 
 	// Find the PersistentFaceFXAnimSet and set it
 	FindAndSetPersistentFaceFXAnimSet();
 
+#endif
 	// We're initialized now.
 	bIsWorldInitialized = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Default to always allow decal attachment on the world
 	bAllowDecalAttach = TRUE;
 
@@ -614,12 +1023,18 @@ void UWorld::Init()
 			}
 		}
 	}
+#endif
 }
 
 /**
  * Static function that creates a new UWorld and replaces GWorld with it.
  */
 void UWorld::CreateNew()
+{
+	CreateNewInPackage(NULL);
+}
+
+void UWorld::CreateNewInPackage(UPackage* Package)
 {
 	// Clean up existing world and remove it from root set so it can be garbage collected.
 	if( GWorld )
@@ -632,7 +1047,7 @@ void UWorld::CreateNew()
 	}
 
 	// Create a new package unless we're a commandlet in which case we keep the dummy world in the transient package.
-	UPackage*	WorldPackage		= GIsUCC ? UObject::GetTransientPackage() : CreatePackage( NULL, NULL );
+	UPackage*	WorldPackage		= Package ? Package : (GIsUCC ? UObject::GetTransientPackage() : CreatePackage(NULL, NULL));
 
 	// Mark the package as containing a world.  This has to happen here rather than at serialization time,
 	// so that e.g. the referenced assets browser will work correctly.
@@ -671,67 +1086,6 @@ void UWorld::CreateNew()
 }
 
 /**
- * Removes the passed in actor from the actor lists. Please note that the code actually doesn't physically remove the
- * index but rather clears it so other indices are still valid and the actors array size doesn't change.
- *
- * @param	Actor					Actor to remove.
- * @param	bShouldModifyLevel		If TRUE, Modify() the level before removing the actor if in the editor.
- * @return							Number of actors array entries cleared.
- */
-void UWorld::RemoveActor(AActor* Actor, UBOOL bShouldModifyLevel)
-{
-	UBOOL	bSuccessfulRemoval	= FALSE;
-	ULevel* CheckLevel			= Actor->GetLevel();
-	
-	if (HasBegunPlay())
-	{
-		// If we're in game, then only search dynamic actors.
-		for (INT ActorIdx = CheckLevel->iFirstDynamicActor; ActorIdx < CheckLevel->Actors.Num(); ActorIdx++)
-		{
-			if (CheckLevel->Actors(ActorIdx) == Actor)
-			{
-				CheckLevel->Actors(ActorIdx)	= NULL;
-				bSuccessfulRemoval				= TRUE;
-				break;
-			}
-		}
-	}
-	else
-	{
-		// Otherwise search the entire list.
-		for (INT ActorIdx = 0; ActorIdx < CheckLevel->Actors.Num(); ActorIdx++)
-		{
-			if (CheckLevel->Actors(ActorIdx) == Actor)
-			{
-				if ( bShouldModifyLevel && GUndo )
-				{
-					ModifyLevel( CheckLevel );
-				}
-				CheckLevel->Actors.ModifyItem(ActorIdx);
-				CheckLevel->Actors(ActorIdx)	= NULL;
-				bSuccessfulRemoval				= TRUE;
-				break;
-			}
-		}
-	}
-
-	// remove from tickable list if necessary
-	if (Actor->WantsTick() || CheckLevel->PendingUntickableActors.RemoveItem(Actor) > 0)
-	{
-		for (INT ActorIdx = 0; ActorIdx < CheckLevel->TickableActors.Num(); ActorIdx++)
-		{
-			if (CheckLevel->TickableActors(ActorIdx) == Actor)
-			{
-				CheckLevel->TickableActors(ActorIdx) = NULL;
-				break;
-			}
-		}
-	}
-
-	check(bSuccessfulRemoval);
-}
-
-/**
  * Returns whether the passed in actor is part of any of the loaded levels actors array.
  *
  * @param	Actor	Actor to check whether it is contained by any level
@@ -764,7 +1118,9 @@ UBOOL UWorld::EditorDestroyLevel( ULevel* ToDestroy )
 	check(ToDestroy);
 	check(ToDestroy != PersistentLevel);
 
+#if !UE3_RETAIL_TD
 	GStreamingManager->RemoveLevel( ToDestroy );
+#endif
 	Levels.RemoveItem(ToDestroy);
 	ToDestroy->ClearComponents();
 
@@ -852,7 +1208,9 @@ void UWorld::UpdateComponents(UBOOL bCurrentLevelOnly)
 		LineBatcher = ConstructObject<ULineBatchComponent>(ULineBatchComponent::StaticClass());
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if( LineBatcher->BatchedLines.Num() > 0 ) 
+#endif
 	{	
 		LineBatcher->ConditionalDetach();
 		LineBatcher->ConditionalAttach(Scene,NULL,FMatrix::Identity);
@@ -863,37 +1221,34 @@ void UWorld::UpdateComponents(UBOOL bCurrentLevelOnly)
 		PersistentLineBatcher = ConstructObject<ULineBatchComponent>(ULineBatchComponent::StaticClass());
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if( PersistentLineBatcher->BatchedLines.Num() > 0 ) 
+#endif
 	{
 		PersistentLineBatcher->ConditionalDetach();
 		PersistentLineBatcher->ConditionalAttach(Scene,NULL,FMatrix::Identity);
 	}
 
-	if ( bCurrentLevelOnly )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	{
-		check( CurrentLevel );
+		TGuardValue<UBOOL> GuardAllowDecals(bAllowDecalAttach, FALSE);
+#endif
+		if (bCurrentLevelOnly)
 		{
-			// defer reattachment of decals until all level components have updated
-			TGuardValue<UBOOL> GuardAllowDecals(bAllowDecalAttach, FALSE);
-
+			check(CurrentLevel);
 			CurrentLevel->UpdateComponents();
 		}
-		TComponentReattachContext<UDecalComponent> PropagateDecalComponentChanges;
-	}
-	else
-	{
+		else
 		{
-			// defer reattachment of decals until all level components have updated
-			TGuardValue<UBOOL> GuardAllowDecals(bAllowDecalAttach, FALSE);
-
-			for( INT LevelIndex=0; LevelIndex<Levels.Num(); LevelIndex++ )
+			for (INT LevelIndex = 0; LevelIndex < Levels.Num(); ++LevelIndex)
 			{
-				ULevel* Level = Levels(LevelIndex);
-				Level->UpdateComponents();
+				Levels(LevelIndex)->UpdateComponents();
 			}
 		}
-		TComponentReattachContext<UDecalComponent> PropagateDecalComponentChanges;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	}
+	TComponentReattachContext<UDecalComponent> PropagateDecalComponentChanges;
+#endif
 }
 
 /**
@@ -1038,7 +1393,11 @@ void DebugPrintCrossLevelRefInfo( UWorld* World )
  */
 void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (Level->HasPathNodes())
+#else
 	if (Level->HasPathNodes() || Level->CrossLevelActors.Num() > 0)
+#endif
 	{
 		// tell controllers to clear any cross level path refs they have
 		for (AController *Controller = GetFirstController(); Controller != NULL; Controller = Controller->NextController)
@@ -1049,7 +1408,9 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 			}
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		FNavMeshWorld::ClearRefsToLevel(Level);
+#endif
 
 		// grab a list of all actor ref's
 		TArray<FActorReference*> ActorRefs;
@@ -1057,11 +1418,13 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 		{
 			ULevel *ChkLevel = Levels(LevelIdx);
 		
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			//intra level refs need no fixing up
 			if( ChkLevel == Level && bIsRemovingLevel )
 			{
 				continue;
 			}
+#endif
 			for (INT Idx = 0; Idx < ChkLevel->CrossLevelActors.Num(); Idx++)
 			{
 				AActor *Actor = ChkLevel->CrossLevelActors(Idx);
@@ -1074,7 +1437,9 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 			}
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		FNavMeshWorld::GetActorReferences(ActorRefs,bIsRemovingLevel);
+#endif
 
 		//debugf(TEXT("%i total cross level actors after getactorreferences!"),ActorRefs.Num());
 #if 0
@@ -1100,16 +1465,41 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 				Nav->RemoveFromNavigationOctree();
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// loop through all levels and clear out cover refs to the level we are removing
 			for(INT LevelIdx=0;LevelIdx<GWorld->Levels.Num();++LevelIdx)
 			{
 				ULevel* CurLevel = GWorld->Levels(LevelIdx);
 				CurLevel->FixupCrossLevelCoverReferences( TRUE, NULL, Level );
 			}
+#endif
 
 		}
 		else
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			for (ANavigationPoint* Nav = GetFirstNavigationPoint(); Nav && ActorRefs.Num() != 0; Nav = Nav->nextNavigationPoint)
+			{
+				if (!Nav->NavGuid.IsValid())
+				{
+					continue;
+				}
+
+				for (INT Index = 0; Index < ActorRefs.Num(); )
+				{
+					FActorReference* Ref = ActorRefs(Index);
+					if (Ref->Guid == Nav->NavGuid)
+					{
+						Ref->Actor = Nav;
+						ActorRefs.Remove(Index);
+					}
+					else
+					{
+						++Index;
+					}
+				}
+			}
+#else
 			if( ActorRefs.Num() > 0 || Level->CrossLevelCoverGuidRefs.Num() > 0 )
 			{
 #if !FINAL_RELEASE
@@ -1137,12 +1527,14 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 					}
 
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					// loop through all levels and clear out cover refs to the level we are removing
 					for(INT LevelIdx=0;LevelIdx<GWorld->Levels.Num();++LevelIdx)
 					{
 						ULevel* CurLevel = GWorld->Levels(LevelIdx);
 						CurLevel->FixupCrossLevelCoverReferences( FALSE, &GuidHash, Level );
 					}
+#endif
 					
 
 					for (INT Idx = ActorRefs.Num()-1; Idx >=0; Idx--)
@@ -1171,9 +1563,10 @@ void UWorld::FixupCrossLevelRefs( UBOOL bIsRemovingLevel, ULevel* Level )
 #endif
 			}
 			FNavMeshWorld::PostCrossLevelRefsFixup(Level);
+#endif
 		}
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 		if (GIsGame && !bIsRemovingLevel)
 		{
 			// check to see if show paths/cover is enabled
@@ -1282,6 +1675,13 @@ DECLARE_CYCLE_STAT(TEXT("UpdateLevelStreaming Time"),STAT_UpdateLevelStreamingTi
  *
  * @return TRUE if time limit has been exceeded, FALSE otherwise
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+static UBOOL IsTimeLimitExceeded(const TCHAR*, DOUBLE StartTime, ULevel*)
+{
+	constexpr DOUBLE AssociationBudgetMs = 5.0;
+	return !GIsEditor && (appSeconds() - StartTime) * 1000.0 > AssociationBudgetMs;
+}
+#else
 static UBOOL IsTimeLimitExceeded( const TCHAR* CurrentTask, DOUBLE StartTime, ULevel* Level )
 {
 	UBOOL bIsTimeLimitExceed = FALSE;
@@ -1307,6 +1707,7 @@ static UBOOL IsTimeLimitExceeded( const TCHAR* CurrentTask, DOUBLE StartTime, UL
 	}
 	return bIsTimeLimitExceed;
 }
+#endif
 
 extern UBOOL GPrecacheNextFrame;
 
@@ -1363,7 +1764,11 @@ private:
  * @param StreamingLevel	Level streaming object whose level we should add
  * @param RelativeOffset	Relative offset to move actors
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UWorld::AddToWorld(ULevelStreaming* StreamingLevel, const FVector& RelativeOffset)
+#else
 void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
+#endif
 {
 	SCOPE_CYCLE_COUNTER(STAT_AddToWorldTime);
 	check(StreamingLevel);
@@ -1413,16 +1818,21 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 		Levels.AddUniqueItem( Level );
 
 		// Don't bother moving if there isn't anything to do.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		FVector RelativeOffset		= StreamingLevel->Offset - StreamingLevel->OldOffset;
 		StreamingLevel->OldOffset	= StreamingLevel->Offset;
+#endif
 		UBOOL			bMoveActors	= RelativeOffset.Size() > KINDA_SMALL_NUMBER;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Don't bother transforming if there isn't anything to do!
 		UBOOL		bTransformActors =  !StreamingLevel->LevelTransform.Equals(Level->AppliedLevelTransform);
 		Level->AppliedLevelTransform = StreamingLevel->LevelTransform;
+#endif
 
 		AWorldInfo*	WorldInfo	= GetWorldInfo();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// update texture streaming data to account for the move
 		if (bMoveActors)
 		{
@@ -1446,6 +1856,7 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 				}
 			}
 		}
+#endif
 
 		// Iterate over all actors in the level and move them if necessary, associate them with the right world info, set the
 		// proper zone and clear their Kismet events.
@@ -1454,6 +1865,15 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 			AActor* Actor = Level->Actors(ActorIndex);
 			if( Actor )
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				if (bMoveActors)
+				{
+					Actor->Location += RelativeOffset;
+					Actor->PostEditMove(TRUE);
+				}
+				Actor->WorldInfo = WorldInfo;
+				Actor->SetZone(FALSE, TRUE);
+#else
 				// Associate with persistent world info actor and update zoning.
 				Actor->WorldInfo = WorldInfo;
 
@@ -1477,6 +1897,7 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 				{
 					Actor->PhysicsVolume = WorldInfo->GetDefaultPhysicsVolume();
 				}
+#endif
 
 				// Clear any events for Kismet as well
 				if( GIsGame )
@@ -1563,11 +1984,15 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 		{
 			SCOPE_TIME_TO_VAR(&BeginPlayTime);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			AWorldInfo* Info = GetWorldInfo();
 			Info->bStartup = 1;
+#endif
 			Level->RouteBeginPlay();
 			Level->bAlreadyRoutedActorBeginPlay = TRUE;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			Info->bStartup = 0;
+#endif
 
 			bExecuteNextStep = !IsTimeLimitExceeded( TEXT("routing BeginPlay on actors"), StartTime, Level );
 		}
@@ -1587,15 +2012,48 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 		{
 			SCOPE_TIME_TO_VAR(&SequenceBeginPlayTime);
 
-			// find the parent persistent level to add this as the parent 
 			USequence* RootSequence = PersistentLevel->GetGameSequence();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			if (RootSequence == NULL)
 			{
 				GWorld->SetGameSequence(ConstructObject<USequence>(USequence::StaticClass(), GWorld->CurrentLevel, TEXT("Main_Sequence"), RF_Transactional), PersistentLevel);
 				RootSequence = PersistentLevel->GetGameSequence();
 			}
+#endif
 			if( RootSequence )
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const FName PackageName = Level->GetOutermost()->GetFName();
+				const TArray<ULevelStreaming*>& WorldLevels = GetWorldInfo()->StreamingLevels;
+				UBOOL bFoundParent = FALSE;
+				for (INT Index = 0; !bFoundParent && Index < WorldLevels.Num(); ++Index)
+				{
+					ULevel* ParentLevel = WorldLevels(Index)->LoadedLevel;
+					if (!ParentLevel || ParentLevel == Level)
+					{
+						continue;
+					}
+
+					AWorldInfo* ParentWorldInfo = static_cast<AWorldInfo*>(ParentLevel->Actors(0));
+					if (!ParentWorldInfo)
+					{
+						continue;
+					}
+
+					const TArray<ULevelStreaming*>& Children = ParentWorldInfo->StreamingLevels;
+					for (INT ChildIndex = 0; !bFoundParent && ChildIndex < Children.Num(); ++ChildIndex)
+					{
+						if (Children(ChildIndex)->PackageName == PackageName)
+						{
+							if (USequence* ParentSequence = ParentLevel->GetGameSequence())
+							{
+								RootSequence = ParentSequence;
+								bFoundParent = TRUE;
+							}
+						}
+					}
+				}
+#else
 				// at runtime, we could have multiple FakePersistentLevels and one of them could be the
 				// parent sequence for this loaded object.
 				// Instead of this level hierarchy:
@@ -1649,10 +2107,13 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 					}
 				}
 				check(RootSequence != NULL);
+#endif
 				for( INT SequenceIndex=0; SequenceIndex<Level->GameSequences.Num(); SequenceIndex++ )
 				{
 					USequence* Sequence = Level->GameSequences(SequenceIndex);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					checkf(Sequence != RootSequence, TEXT("Sublevel is streaming in its parent"));
+#endif
 					if( Sequence )
 					{
 						// Add the game sequences to the persistent level's root sequence.
@@ -1670,12 +2131,14 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 			}
 			Level->bAlreadyRoutedSequenceBeginPlay = TRUE;
 
+#if !UE3_RETAIL_TD
 			// update the auto-complete list for the console
 			UConsole* ViewportConsole = (GEngine->GameViewport != NULL) ? GEngine->GameViewport->ViewportConsole : NULL;
 			if (ViewportConsole != NULL)
 			{
 				ViewportConsole->BuildRuntimeAutoCompleteList();
 			}
+#endif
 
 			bExecuteNextStep = !IsTimeLimitExceeded( TEXT("routing BeginPlay on sequences"), StartTime, Level );
 		}
@@ -1748,13 +2211,17 @@ void UWorld::AddToWorld( ULevelStreaming* StreamingLevel )
 		// GEMINI_TODO: A nicer precaching scheme.
 		GPrecacheNextFrame = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if (Level->PrecomputedLightVolume)
 		{
 			Level->PrecomputedLightVolume->AddToWorld(this);
 		}
+#endif
 
+#if !UE3_RETAIL_TD
 		// Notify the texture streaming system now that everything is set up.
 		GStreamingManager->AddLevel( Level );
+#endif
 	}
 
 	StreamingLevel->bIsVisible = !Level->bHasVisibilityRequestPending;
@@ -1781,8 +2248,10 @@ void UWorld::RemoveFromWorld( ULevelStreaming* StreamingLevel )
 
 	if( CurrentLevelPendingVisibility == NULL )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// Keep track of timing.
 		DOUBLE StartTime = appSeconds();	
+#endif
 
 		if( GIsGame )
 		{
@@ -1813,6 +2282,10 @@ void UWorld::RemoveFromWorld( ULevelStreaming* StreamingLevel )
 				AActor* Actor = Level->Actors(ActorIdx);
 				if (Actor != NULL)
 				{
+#if UE3_RETAIL_NATIVE_LOOKUP
+					Actor->TermRBPhys(NULL);
+					Actor->bScriptInitialized = FALSE;
+#else
 					Actor->OnRemoveFromWorld();
 					// notify both net drivers about the actor destruction
 					for (INT NetDriverIndex = 0; NetDriverIndex < 2; NetDriverIndex++)
@@ -1837,6 +2310,7 @@ void UWorld::RemoveFromWorld( ULevelStreaming* StreamingLevel )
 							}
 						}
 					}
+#endif
 				}
 			}
 
@@ -1847,16 +2321,20 @@ void UWorld::RemoveFromWorld( ULevelStreaming* StreamingLevel )
 				{
 					RemovePawn(Pawn);
 				}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				else
 				{
 					// otherwise force floor check in case the floor was streamed out from under it
 					Pawn->bForceFloorCheck = TRUE;
 				}
+#endif
 			}
 		}
 
 		// Remove from the world's level array and destroy actor components.
+#if !UE3_RETAIL_TD
 		GStreamingManager->RemoveLevel( Level );
+#endif
 		Levels.RemoveItem(Level );
 		Level->ClearComponents();
 
@@ -1870,631 +2348,18 @@ void UWorld::RemoveFromWorld( ULevelStreaming* StreamingLevel )
 		}
 
 		StreamingLevel->bIsVisible = FALSE;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		debugfSuppressed( NAME_DevStreaming, TEXT("UWorld::RemoveFromWorld for %s took %5.2f ms"), *Level->GetOutermost()->GetName(), (appSeconds()-StartTime) * 1000.0 );
-	}
-}
-
-
-/**
- * Helper structure encapsulating functionality used to defer marking actors and their components as pending
- * kill till right before garbage collection by registering a callback.
- */
-struct FLevelStreamingGCHelper
-{
-	/**
-	 * Request level associated with level streaming object to be unloaded.
-	 *
-	 * @param LevelStreaming	Level streaming object whose level should be unloaded
-	 */
-	static void RequestUnload( ULevelStreaming* LevelStreaming )
-	{
-		check( LevelStreaming->LoadedLevel );
-		check( LevelStreamingObjects.FindItemIndex( LevelStreaming ) == INDEX_NONE );
-		LevelStreamingObjects.AddItem( LevelStreaming );
-		LevelStreaming->bHasUnloadRequestPending = TRUE;
-	}
-
-	/**
-	 * Cancel any pending unload requests for passed in LevelStreaming object.
-	 */
-	static void CancelUnloadRequest( ULevelStreaming* LevelStreaming )
-	{
-		verify( LevelStreamingObjects.RemoveItem( LevelStreaming ) <= 1 );
-		LevelStreaming->bHasUnloadRequestPending = FALSE;
-	}
-
-	/** 
-	 * Prepares levels that are marked for unload for the GC call by marking their actors and components as
-	 * pending kill.
-	 */
-	static void PrepareStreamedOutLevelsForGC()
-	{
-		// This can never ever be called during tick; same goes for GC in general.
-		check( !GWorld || !GWorld->InTick );
-
-		// Iterate over all streaming level objects that want their levels unloaded.
-		for( INT LevelStreamingIndex=0; LevelStreamingIndex<LevelStreamingObjects.Num(); LevelStreamingIndex++ )
-		{
-			ULevelStreaming*	LevelStreaming	= LevelStreamingObjects(LevelStreamingIndex);
-			ULevel*				Level			= LevelStreaming->LoadedLevel;
-			check(Level);
-
-			if( !GIsEditor || (Level->GetOutermost()->PackageFlags & PKG_PlayInEditor) )
-			{
-				debugfSuppressed( NAME_DevStreaming, TEXT("PrepareStreamedOutLevelsForGC called on '%s'"), *Level->GetOutermost()->GetName() );
-
-				// Make sure that this package has been unloaded after GC pass.
-				LevelPackageNames.AddItem( Level->GetOutermost()->GetFName() );
-
-				// Mark level as pending kill so references to it get deleted.
-				Level->MarkPendingKill();
-
-				// Mark all model components as pending kill so GC deletes references to them.
-				for( INT ModelComponentIndex=0; ModelComponentIndex<Level->ModelComponents.Num(); ModelComponentIndex++ )
-				{
-					UModelComponent* ModelComponent = Level->ModelComponents(ModelComponentIndex);
-					if( ModelComponent )
-					{
-						ModelComponent->MarkPendingKill();
-					}
-				}
-
-				// Mark all actors and their components as pending kill so GC will delete references to them.
-				for( INT ActorIndex=0; ActorIndex<Level->Actors.Num(); ActorIndex++ )
-				{
-					AActor* Actor = Level->Actors(ActorIndex);
-					if (Actor != NULL)
-					{
-						Actor->MarkComponentsAsPendingKill( FALSE );
-						Actor->MarkPendingKill();
-					}
-				}
-
-				for (INT SeqIdx = 0; SeqIdx < Level->GameSequences.Num(); SeqIdx++)
-				{
-					USequence* Sequence = Level->GameSequences(SeqIdx);
-					if( Sequence != NULL )
-					{
-						Sequence->MarkSequencePendingKill();
-					}
-				}
-
-				// Remove reference so GC can delete it.
-				LevelStreaming->LoadedLevel					= NULL;
-				// We're no longer having an unload request pending.
-				LevelStreaming->bHasUnloadRequestPending	= FALSE;
-			}
-		}
-		LevelStreamingObjects.Empty();
-	}
-
-	/**
-	 * Verify that the level packages are no longer around.
-	 */
-	static void VerifyLevelsGotRemovedByGC()
-	{
-		if( !GIsEditor )
-		{
-#if DO_GUARD_SLOW
-			INT FailCount = 0;
-			// Iterate over all objects and find out whether they reside in a GC'ed level package.
-			for( FObjectIterator It; It; ++It )
-			{
-				UObject* Object = *It;
-				// Check whether object's outermost is in the list.
-				if( LevelPackageNames.FindItemIndex( Object->GetOutermost()->GetFName() ) != INDEX_NONE
-				// But disregard package object itself.
-				&&	!Object->IsA(UPackage::StaticClass()) )
-				{
-					debugf(TEXT("%s didn't get garbage collected! Trying to find culprit, though this might crash. Try increasing stack size if it does."), *Object->GetFullName());
-					UObject::StaticExec(*FString::Printf(TEXT("OBJ REFS CLASS=%s NAME=%s"),*Object->GetClass()->GetName(), *Object->GetPathName()));
-					TMap<UObject*,UProperty*>	Route		= FArchiveTraceRoute::FindShortestRootPath( Object, TRUE, GARBAGE_COLLECTION_KEEPFLAGS );
-					FString						ErrorString	= FArchiveTraceRoute::PrintRootPath( Route, Object );
-					// Print out error message. We don't assert here as there might be multiple culprits.
-					warnf( TEXT("%s didn't get garbage collected!") LINE_TERMINATOR TEXT("%s"), *Object->GetFullName(), *ErrorString );
-					FailCount++;
-				}
-			}
-			if( FailCount > 0 )
-			{
-				appErrorf(TEXT("Streamed out levels were not completely garbage collected! Please see previous log entries."));
-			}
 #endif
-			LevelPackageNames.Empty();
-		}
-	}
-
-	/**
-	 * @return	The number of levels pending a purge by the garbage collector
-	 */
-	static INT GetNumLevelsPendingPurge()
-	{
-		return LevelStreamingObjects.Num();
-	}
-
-private:
-	/** Static array of level streaming objects that want their levels to be unloaded */
-	static TArray<ULevelStreaming*> LevelStreamingObjects;
-	/** Static array of level packages that have been marked by PrepareStreamedOutLevelsForGC */
-	static TArray<FName> LevelPackageNames;
-};
-/** Static array of level streaming objects that want their levels to be unloaded */
-TArray<ULevelStreaming*> FLevelStreamingGCHelper::LevelStreamingObjects;
-/** Static array of level packages that have been marked by PrepareStreamedOutLevelsForGC */
-TArray<FName> FLevelStreamingGCHelper::LevelPackageNames;
-
-IMPLEMENT_PRE_GARBAGE_COLLECTION_CALLBACK( DUMMY_PrepareStreamedOutLevelsForGC, FLevelStreamingGCHelper::PrepareStreamedOutLevelsForGC, GCCB_PRE_PrepareLevelsForGC );
-IMPLEMENT_POST_GARBAGE_COLLECTION_CALLBACK( DUMMY_VerifyLevelsGotRemovedByGC, FLevelStreamingGCHelper::VerifyLevelsGotRemovedByGC, GCCB_POST_VerifyLevelsGotRemovedByGC );
-
-/**
- * Callback function used in UpdateLevelStreaming to pass to LoadPackageAsync. Sets LoadedLevel to map found in LinkerRoot.
- * @param	LevelPackage	level package that finished async loading
- * @param	Unused
- */
-static void AsyncLevelLoadCompletionCallback( UObject* LevelPackage, void* /*Unused*/ )
-{
-	if( !GWorld )
-	{
-		// This happens if we change levels while there are outstanding load requests.
-	}
-	else if( LevelPackage )
-	{
-		// Try to find a UWorld object in the level package.
-		UWorld* World = (UWorld*) UObject::StaticFindObjectFast( UWorld::StaticClass(), LevelPackage, NAME_TheWorld );
-		ULevel* Level = World ? World->PersistentLevel : NULL;	
-		if( Level )
-		{
-			// Iterate over level streaming objects to find the ones that have a package name matching the name of the LinkerRoot.
-			AWorldInfo*	WorldInfo = GWorld->GetWorldInfo();
-			for( INT LevelIndex=0; LevelIndex<WorldInfo->StreamingLevels.Num(); LevelIndex++ )
-			{
-				ULevelStreaming* StreamingLevel	= WorldInfo->StreamingLevels(LevelIndex);
-				if( StreamingLevel && StreamingLevel->PackageName == LevelPackage->GetFName() )
-				{
-					// Propagate loaded level so garbage collection doesn't delete it in case async loading was flushed by GC.
-					StreamingLevel->LoadedLevel = Level;
-					
-					// Cancel any pending unload requests.
-					FLevelStreamingGCHelper::CancelUnloadRequest( StreamingLevel );
-				}
-			}
-		}
-		else
-		{
-			debugf( NAME_Warning, TEXT("Couldn't find ULevel object in package '%s'"), *LevelPackage->GetName() );
-		}
-	}
-	else
-	{
-		debugf( NAME_Warning, TEXT("NULL LevelPackage as argument to AsyncLevelCompletionCallback") );
-	}
-}
- 
-
-/**
- * Updates the world based on the current view location of the player and sets level LODs accordingly.
- *
- * @param ViewFamily	Optional collection of views to take into account
- */
-void UWorld::UpdateLevelStreaming( FSceneViewFamily* ViewFamily )
-{
-	SCOPE_CYCLE_COUNTER(STAT_UpdateLevelStreamingTime);
-	// do nothing if level streaming is frozen
-	if (bIsLevelStreamingFrozen)
-	{
-		return;
-	}
-
-	AWorldInfo*	WorldInfo						= GetWorldInfo();
-	UBOOL		bLevelsHaveBeenUnloaded			= FALSE;
-	// whether one or more levels has a pending load request
-	UBOOL		bLevelsHaveLoadRequestPending	= FALSE;
-
-	// Iterate over level collection to find out whether we need to load/ unload any levels.
-	for( INT LevelIndex=0; LevelIndex<WorldInfo->StreamingLevels.Num(); LevelIndex++ )
-	{
-		ULevelStreaming* StreamingLevel	= WorldInfo->StreamingLevels(LevelIndex);
-		if( !StreamingLevel )
-		{
-			// This can happen when manually adding a new level to the array via the property editing code.
-			continue;
-		}
-		
-		// Don't bother loading sub-levels in PIE for levels that aren't visible in editor
-		if( GIsPlayInEditorWorld && GEngine->OnlyLoadEditorVisibleLevelsInPIE() )
-		{
-			// create a new streaming level helper object
-			UBOOL bShouldAlwaysBeLoaded = FALSE;	// Cast< ULevelStreamingAlwaysLoaded >( StreamingLevel ) != NULL;
-			if( !bShouldAlwaysBeLoaded && !StreamingLevel->bShouldBeVisibleInEditor )
-			{
-				continue;
-			}
-		}
-
-		// Work performed to make a level visible is spread across several frames and we can't unload/ hide a level that is currently pending
-		// to be made visible, so we fulfill those requests first.
-		UBOOL bHasVisibilityRequestPending	= StreamingLevel->LoadedLevel && StreamingLevel->LoadedLevel->bHasVisibilityRequestPending;
-		
-		// Figure out whether level should be loaded, visible and block on load if it should be loaded but currently isn't.
-		UBOOL bShouldBeLoaded				= bHasVisibilityRequestPending || (!GEngine->bUseBackgroundLevelStreaming && !StreamingLevel->bIsRequestingUnloadAndRemoval);
-		UBOOL bShouldBeVisible				= bHasVisibilityRequestPending;
-		UBOOL bShouldBlockOnLoad			= StreamingLevel->bShouldBlockOnLoad;
-
-		// Don't update if the code requested this level object to be unloaded and removed.
-		if( !StreamingLevel->bIsRequestingUnloadAndRemoval )
-		{
-			// Take all views into account if any were passed in.
-			if( ViewFamily )
-			{
-				// Iterate over all views in collection.
-				for( INT ViewIndex=0; ViewIndex<ViewFamily->Views.Num(); ViewIndex++ )
-				{
-					const FSceneView* View		= ViewFamily->Views(ViewIndex);
-					const FVector& ViewLocation	= View->ViewOrigin;
-					bShouldBeLoaded	= bShouldBeLoaded  || ( StreamingLevel && (!GIsGame || StreamingLevel->ShouldBeLoaded(ViewLocation)) );
-					bShouldBeVisible= bShouldBeVisible || ( bShouldBeLoaded && StreamingLevel && StreamingLevel->ShouldBeVisible(ViewLocation) );
-				}
-			}
-			// Or default to view location of 0,0,0
-			else
-			{
-				FVector ViewLocation(0,0,0);
-				bShouldBeLoaded		= bShouldBeLoaded  || ( StreamingLevel && (!GIsGame || StreamingLevel->ShouldBeLoaded(ViewLocation)) );
-				bShouldBeVisible	= bShouldBeVisible || ( bShouldBeLoaded && StreamingLevel && StreamingLevel->ShouldBeVisible(ViewLocation) );
-			}
-		}
-
-		// Figure out whether there are any levels we haven't collected garbage yet.
-		UBOOL bAreLevelsPendingPurge	=	FLevelStreamingGCHelper::GetNumLevelsPendingPurge() > 0;
-		// We want to give the garbage collector a chance to remove levels before we stream in more. We can't do this in the
-		// case of a blocking load as it means those requests should be fulfilled right away. By waiting on GC before kicking
-		// off new levels we potentially delay streaming in maps, but AllowLevelLoadRequests already looks and checks whether
-		// async loading in general is active. E.g. normal package streaming would delay loading in this case. This is done
-		// on purpose as well so the GC code has a chance to execute between consecutive loads of maps.
-		//
-		// NOTE: AllowLevelLoadRequests not an invariant as streaming might affect the result, do NOT pulled out of the loop.
-		UBOOL bAllowLevelLoadRequests	=	(AllowLevelLoadRequests() && !bAreLevelsPendingPurge) || bShouldBlockOnLoad;
-
-		// Request a 'soft' GC if there are levels pending purge and there are levels to be loaded. In the case of a blocking
-		// load this is going to guarantee GC firing first thing afterwards and otherwise it is going to sneak in right before
-		// kicking off the async load.
-		if( bAreLevelsPendingPurge && bShouldBeLoaded && !StreamingLevel->LoadedLevel )
-		{
-			GWorld->GetWorldInfo()->ForceGarbageCollection( FALSE );
-		}
-
-		// See whether level is already loaded
-		if(	bShouldBeLoaded 
-		&&	!StreamingLevel->LoadedLevel )
-		{
-			if( !StreamingLevel->bHasLoadRequestPending )
-			{
-				// Try to find the [to be] loaded package.
-				UPackage* LevelPackage = (UPackage*) UObject::StaticFindObjectFast( UPackage::StaticClass(), NULL, StreamingLevel->PackageName );
-				
-				// Package is already or still loaded.
-				UBOOL bNeedToLoad = TRUE;
-				if( LevelPackage )
-				{
-					// Find world object and use its PersistentLevel pointer.
-					UWorld* World = (UWorld*) UObject::StaticFindObjectFast( UWorld::StaticClass(), LevelPackage, NAME_TheWorld );
-					if (World != NULL)
-					{
-#if !FINAL_RELEASE
-						if (World->PersistentLevel == NULL)
-						{
-							debugf(TEXT("World exists but PersistentLevel doesn't for %s, most likely caused by reference to world of unloaded level and GC setting reference to NULL while keeping world object"), *World->GetOutermost()->GetName());
-							// print out some debug information...
-							UObject::StaticExec(*FString::Printf(TEXT("OBJ REFS CLASS=WORLD NAME=%s.TheWorld"), *World->GetOutermost()->GetName()));
-							TMap<UObject*,UProperty*> Route = FArchiveTraceRoute::FindShortestRootPath( World, TRUE, GARBAGE_COLLECTION_KEEPFLAGS );
-							FString ErrorString = FArchiveTraceRoute::PrintRootPath( Route, World );
-							debugf(TEXT("%s"), *ErrorString);
-							// before asserting
-							checkMsg(World->PersistentLevel,TEXT("Most likely caused by reference to world of unloaded level and GC setting reference to NULL while keeping world object"));
-						}
-#endif
-						StreamingLevel->LoadedLevel	= World->PersistentLevel;
-						bNeedToLoad = FALSE;
-					}
-				}
-
-				if( GUseFastPIE )
-				{
-					// copy streaming level on demand
-					if( GIsPlayInEditorWorld && bNeedToLoad )
-					{
-						const FString PrefixedLevelName = StreamingLevel->PackageName.ToString();
-						const FString NonPrefixedLevelName = PrefixedLevelName.Right(PrefixedLevelName.Len() - appStrlen(PLAYWORLD_PACKAGE_PREFIX));
-
-						// Find the original (non-PIE) level package
-						UPackage* LevelPackage = Cast<UPackage>(UObject::StaticFindObjectFast( UPackage::StaticClass(), NULL, FName(*NonPrefixedLevelName) ));
-						if( LevelPackage )
-						{
-							// Find world object and use its PersistentLevel pointer.
-							UWorld* World = Cast<UWorld>(UObject::StaticFindObjectFast(UWorld::StaticClass(), LevelPackage, NAME_TheWorld));
-							if( World )
-							{
-								UPackage* PlayWorldLevelPackage = CastChecked<UPackage>(CreatePackage(NULL,*PrefixedLevelName));
-								PlayWorldLevelPackage->PackageFlags |= PKG_PlayInEditor;
-								UWorld* PIELevelWorld = CastChecked<UWorld>(StaticDuplicateObject(World,World,PlayWorldLevelPackage,TEXT("TheWorld")));
-								if( PIELevelWorld )
-								{
-									PIELevelWorld->ClearFlags(RF_Standalone);
-									StreamingLevel->LoadedLevel = PIELevelWorld->PersistentLevel;
-									bNeedToLoad = FALSE;
-
-									debugf(TEXT("PIE: Copying PIE streaming level from %s to %s"),
-										*World->GetPathName(),
-										*PIELevelWorld->GetPathName());
-								}
-							}						
-						}
-					}
-				}
-
-				// Async load package if world object couldn't be found and we are allowed to request a load.
-				if( bNeedToLoad && bAllowLevelLoadRequests  )
-				{
-					MALLOC_PROFILER( FMallocProfiler::SnapshotMemoryLevelStreamStart( StreamingLevel->PackageName.ToString() ); )
-
-					if( GUseSeekFreeLoading )
-					{
-						// Only load localized package if it exists as async package loading doesn't handle errors gracefully.
-						FString LocalizedPackageName = StreamingLevel->PackageName.ToString() + LOCALIZED_SEEKFREE_SUFFIX;
-						FString LocalizedFileName;
-						if( GPackageFileCache->FindPackageFile( *LocalizedPackageName, NULL, LocalizedFileName ) )
-						{
-							// Load localized part of level first in case it exists. We don't need to worry about GC or completion 
-							// callback as we always kick off another async IO for the level below.
-							UObject::LoadPackageAsync( *LocalizedPackageName, NULL, NULL );
-						}
-					}
-						
-					// Kick off async load request.
-					UObject::LoadPackageAsync( *StreamingLevel->PackageName.ToString(), AsyncLevelLoadCompletionCallback, NULL );
-					
-					// streamingServer: server loads everything?
-					// Editor immediately blocks on load and we also block if background level streaming is disabled.
-					if( GIsEditor || !GEngine->bUseBackgroundLevelStreaming )
-					{
-						// Finish all async loading.
-						UObject::FlushAsyncLoading( NAME_None );
-
-						// Completion callback should have associated level by now.
-						if( StreamingLevel->LoadedLevel == NULL )
-						{
-							debugfSuppressed( NAME_DevStreaming, TEXT("Failed to load %s"), *StreamingLevel->PackageName.ToString() );
-						}
-					}
-
-					// Load request is still pending if level isn't set.
-					StreamingLevel->bHasLoadRequestPending = (StreamingLevel->LoadedLevel == NULL) ? TRUE : FALSE;
-				}
-			}
-
-			// We need to tell the game to bring up a loading screen and flush async loading during this or the next tick.
-			if( StreamingLevel->bHasLoadRequestPending && bShouldBlockOnLoad && !GIsEditor )
-			{
-				GWorld->GetWorldInfo()->bRequestedBlockOnAsyncLoading = TRUE;
-				debugfSuppressed( NAME_DevStreaming, TEXT("Requested blocking on load for level %s"), *StreamingLevel->PackageName.ToString() );
-			}
-		}
-
-		// See whether we have a loaded level.
-		if( StreamingLevel->LoadedLevel )
-		{
-			// Cache pointer for convenience. This cannot happen before this point as e.g. flushing async loaders
-			// or such will modify StreamingLevel->LoadedLevel.
-			ULevel* Level = StreamingLevel->LoadedLevel;
-
-			// We have a level so there is no load request pending.
-			StreamingLevel->bHasLoadRequestPending = FALSE;
-
-			// Associate level if it should be visible and hasn't been in the past.
-			if( bShouldBeVisible && !StreamingLevel->bIsVisible )
-			{
-#if ENABLE_ADDTOWORLD_TRACE
-				DOUBLE Start = appSeconds();
-				appStartCPUTrace( FName(TEXT("ADDTOWORLD")), FALSE, TRUE, 40, NULL );
-#endif
-
-				// Make level visible.  Updates bIsVisible if level is finished being made visible.
-				AddToWorld( StreamingLevel );
-
-#if ENABLE_ADDTOWORLD_TRACE
-				debugf(TEXT("AddToWorld took: %f ms"), (appSeconds() - Start)*1000);
-				appStopCPUTrace( FName(TEXT("ADDTOWORLD")) );
-#endif
-
-#if USE_MALLOC_PROFILER
-				if( StreamingLevel->bIsVisible )
-				{
-					FMallocProfiler::SnapshotMemoryLevelStreamEnd( StreamingLevel->PackageName.ToString() );
-				}
-#endif
-			}
-			// Level was visible before but no longer should be.
-			else if( !bShouldBeVisible && StreamingLevel->bIsVisible )
-			{
-				// Hide this level/ remove from world. Updates bIsVisible.
-				RemoveFromWorld( StreamingLevel );
-			}
-
-			// Make sure level is referenced if it should be loaded or is currently visible.
-			if( bShouldBeLoaded || StreamingLevel->bIsVisible )
-			{
-				// Cancel any pending requests to unload this level.
-				FLevelStreamingGCHelper::CancelUnloadRequest( StreamingLevel );
-			}
-			else if( !StreamingLevel->bHasUnloadRequestPending )
-			{
-				// Request unloading this level.
-				FLevelStreamingGCHelper::RequestUnload( StreamingLevel );
-				bLevelsHaveBeenUnloaded	= TRUE;
-			}
-		}
-		// Editor is always blocking on load and if we don't have a level now it is because it couldn't be found. Ditto if background
-		// level streaming is disabled.
-		else if( GIsEditor || !GEngine->bUseBackgroundLevelStreaming )
-		{
-			StreamingLevel->bHasLoadRequestPending = FALSE;
-		}
-
-		// If requested, remove this level from iterated over array once it is unloaded.
-		if( StreamingLevel->bIsRequestingUnloadAndRemoval 
-		&&	!bShouldBeLoaded 
-		&&	!StreamingLevel->bIsVisible )
-		{
-			// The -- is required as we're forward iterating over the StreamingLevels array.
-			WorldInfo->StreamingLevels.Remove( LevelIndex-- );
-		}
-
-		bLevelsHaveLoadRequestPending = (bLevelsHaveLoadRequestPending || StreamingLevel->bHasLoadRequestPending);
-	}
-
-	// Force initial loading to be "bShouldBlockOnLoad".
-	if (bLevelsHaveLoadRequestPending && (!HasBegunPlay() || (GEngine->IsA(UGameEngine::StaticClass()) ? ((UGameEngine*)GEngine)->bWorldWasLoadedThisTick : GetTimeSeconds() < 1.f)))
-	{
-		// Block till all async requests are finished.
-		UObject::FlushAsyncLoading( NAME_None );
-	}
-
-	if( bLevelsHaveBeenUnloaded && !GIsEditor )
-	{
-		//@todo seamless: we need to request GC to unload
 	}
 }
 
-/**
- * Flushes level streaming in blocking fashion and returns when all levels are loaded/ visible/ hidden
- * so further calls to UpdateLevelStreaming won't do any work unless state changes. Basically blocks
- * on all async operation like updating components.
- *
- * @param ViewFamily	Optional collection of views to take into account
- * @param bOnlyFlushVisibility		Whether to only flush level visibility operations (optional)
- * @param ExcludeType				Exclude packages of this type from flushing
- */
-void UWorld::FlushLevelStreaming( FSceneViewFamily* ViewFamily, UBOOL bOnlyFlushVisibility, FName ExcludeType)
-{
-	// Can't happen from within Tick as we are adding/ removing actors to the world.
-	check( !InTick );
 
-	AWorldInfo* WorldInfo = GetWorldInfo();
-
-	// Allow queuing multiple load requests if we're performing a full flush and disallow if we're just
-	// flushing level visibility.
-	INT OldAllowLevelLoadOverride = AllowLevelLoadOverride;
-	AllowLevelLoadOverride = bOnlyFlushVisibility ? 0 : 1;
-
-	// Update internals with current loaded/ visibility flags.
-	GWorld->UpdateLevelStreaming();
-
-	// Only flush async loading if we're performing a full flush.
-	if( !bOnlyFlushVisibility )
-	{
-		// Make sure all outstanding loads are taken care of, other than ones associated with the excluded type
-		UObject::FlushAsyncLoading(ExcludeType);
-	}
-
-	// Kick off making levels visible if loading finished by flushing.
-	GWorld->UpdateLevelStreaming();
-
-	// Making levels visible is spread across several frames so we simply loop till it is done.
-	UBOOL bLevelsPendingVisibility = TRUE;
-	while( bLevelsPendingVisibility )
-	{
-		bLevelsPendingVisibility = IsVisibilityRequestPending();
-
-		// Tick level streaming to make levels visible.
-		if( bLevelsPendingVisibility )
-		{
-			// Only flush async loading if we're performing a full flush.
-			if( !bOnlyFlushVisibility )
-			{
-				// Make sure all outstanding loads are taken care of...
-				UObject::FlushAsyncLoading(NAME_None);
-			}
-	
-			// Update level streaming.
-			GWorld->UpdateLevelStreaming( ViewFamily );
-		}
-	}
-	check( CurrentLevelPendingVisibility == NULL );
-
-	// Update level streaming one last time to make sure all RemoveFromWorld requests made it.
-	GWorld->UpdateLevelStreaming( ViewFamily );
-
-	// We already blocked on async loading.
-	if( !bOnlyFlushVisibility )
-	{
-		GWorld->GetWorldInfo()->bRequestedBlockOnAsyncLoading = FALSE;
-	}
-
-	AllowLevelLoadOverride = OldAllowLevelLoadOverride;
-}
-
-/** @return whether there is at least one level with a pending visibility request */
-UBOOL UWorld::IsVisibilityRequestPending()
-{
-	// Iterate over all levels to find out whether they have a request pending.
-	AWorldInfo* WorldInfo = GetWorldInfo();
-	for (INT LevelIndex = 0; LevelIndex < WorldInfo->StreamingLevels.Num(); LevelIndex++)
-	{
-		ULevelStreaming* LevelStreaming = WorldInfo->StreamingLevels(LevelIndex);
-		
-		// See whether there's a level with a pending request.
-		if (LevelStreaming != NULL && LevelStreaming->LoadedLevel != NULL && LevelStreaming->LoadedLevel->bHasVisibilityRequestPending)
-		{	
-			// Bingo. We can early out at this point as we only care whether there is at least
-			// one level in this phase.
-			return TRUE;
-		}
-	}
-
-	return FALSE;
-}
-
-/**
- * Returns whether the level streaming code is allowed to issue load requests.
- *
- * @return TRUE if level load requests are allowed, FALSE otherwise.
- */
-UBOOL UWorld::AllowLevelLoadRequests()
-{
-	UBOOL bAllowLevelLoadRequests = FALSE;
-	// Hold off requesting new loads if there is an active async load request.
-	if( !GIsEditor )
-	{
-		// Let code choose.
-		if( AllowLevelLoadOverride == 0 )
-		{
-			// There are pending queued requests and gameplay has already started so hold off queueing.
-			if( UObject::IsAsyncLoading() && GetTimeSeconds() > 1.f )
-			{
-				bAllowLevelLoadRequests = FALSE;
-			}
-			// No load requests or initial load so it's save to queue.
-			else
-			{
-				bAllowLevelLoadRequests = TRUE;
-			}
-		}
-		// Use override, < 0 == don't allow, > 0 == allow
-		else
-		{
-			bAllowLevelLoadRequests = AllowLevelLoadOverride > 0 ? TRUE : FALSE;
-		}
-	}
-	// Always allow load request in the Editor.
-	else
-	{
-		bAllowLevelLoadRequests = TRUE;
-	}
-	return bAllowLevelLoadRequests;
-}
+#include "UnWorldLevelStreaming.inl"
 
 UBOOL UWorld::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (ParseCommand(&Cmd,TEXT("PEER")))
 	{
 		if (PeerNetDriver != NULL)
@@ -2507,7 +2372,9 @@ UBOOL UWorld::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return TRUE;
 	}
-	else if( NetDriver && NetDriver->Exec( Cmd, Ar ) )
+	else
+#endif
+	if( NetDriver && NetDriver->Exec( Cmd, Ar ) )
 	{
 		return 1;
 	}
@@ -2665,6 +2532,14 @@ UBOOL UWorld::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return 1;
 	}
+#if UE3_RETAIL_NATIVE_LOOKUP
+	else if (ParseCommand(&Cmd, TEXT("defershaders")))
+	{
+		Ar.Logf(TEXT("deferring shaders: %d"), ToggleStreamedLevelShaderDeferral());
+		return TRUE;
+	}
+#endif
+#if !UE3_RETAIL_TD
 	else if ( ParseCommand( &Cmd, TEXT("HIDELOGDETAILEDSTATS") ) )
 	{
 		extern UBOOL GLogDetailedDumpStats;
@@ -2697,6 +2572,8 @@ UBOOL UWorld::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		GLogDetailedComponentUpdateStats = !GLogDetailedComponentUpdateStats;
 		return 1;
 	}
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else if (ParseCommand(&Cmd, TEXT("LOGACTORCOUNTS")))
 	{
 		Ar.Logf(TEXT("Num Actors: %i"), FActorIteratorBase::GetActorCount());
@@ -2710,6 +2587,7 @@ UBOOL UWorld::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 
 		return 1;
 	}
+#endif
 	else if( Hash->Exec(Cmd,Ar) )
 	{
 		return 1;
@@ -2737,7 +2615,6 @@ void UWorld::SetGameInfo(const FURL& InURL)
 		// Init the game info.
 		FString Options(TEXT(""));
 		TCHAR GameParam[256]=TEXT("");
-		FString	Error=TEXT("");
 		for( INT i=0; i<InURL.Op.Num(); i++ )
 		{
 			Options += TEXT("?");
@@ -2748,12 +2625,20 @@ void UWorld::SetGameInfo(const FURL& InURL)
 		UGameEngine* GameEngine = Cast<UGameEngine>(GEngine);
 
 		// Get the GameInfo class. Start by using the default game type.  It may be overridden by settings below
-		UClass* GameClass=Info->DefaultGameType;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		UClass* GameClass = NULL;
+#else
+		UClass* GameClass = Info->DefaultGameType;
+#endif
 
 		// If there is a GameType parameter allow it to override the default game type
 		if ( GameParam[0] )
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			const FString GameClassName(GameParam);
+#else
 			FString const GameClassName = AGameInfo::StaticGetRemappedGameClassName(FString(GameParam));
+#endif
 
 			// if the gamename was specified, we can use it to fully load the pergame PreLoadClass packages
 			if (GameEngine)
@@ -2764,6 +2649,14 @@ void UWorld::SetGameInfo(const FURL& InURL)
 			GameClass = StaticLoadClass( AGameInfo::StaticClass(), NULL, *GameClassName, NULL, LOAD_None, NULL);
 		}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (!GameClass && FFilename(InURL.Map).GetBaseFilename() == FFilename(FURL::DefaultLocalMap).GetBaseFilename())
+		{
+			GameClass = StaticLoadClass(AGameInfo::StaticClass(), NULL,
+				TEXT("game-ini:Engine.GameInfo.DefaultBootGame"), NULL, LOAD_None, NULL);
+		}
+#endif
+
 		if ( !GameClass )
 		{
 			GameClass = StaticLoadClass( AGameInfo::StaticClass(), NULL, (GEngine->Client != NULL && !InURL.HasOption(TEXT("Listen"))) ? TEXT("game-ini:Engine.GameInfo.DefaultGame") : TEXT("game-ini:Engine.GameInfo.DefaultServerGame"), NULL, LOAD_None, NULL);
@@ -2773,7 +2666,7 @@ void UWorld::SetGameInfo(const FURL& InURL)
 		{
 			GameClass = AGameInfo::StaticClass();
 		}
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_NATIVE_LOOKUP
 		else if ( Info->IsPlayInEditor() && Info->GameTypeForPIE )
 		{
 			GameClass = Info->GameTypeForPIE;
@@ -2781,9 +2674,12 @@ void UWorld::SetGameInfo(const FURL& InURL)
 #endif // WITH_EDITORONLY_DATA
 		else
 		{
-			// Remove any directory path from the map for the purpose of setting the game type
-			FFilename MapName = InURL.Map;
-			GameClass = Cast<AGameInfo>(GameClass->GetDefaultActor())->eventSetGameType(MapName.GetBaseFilename(), Options, *InURL.Portal);
+			AGameInfo* const GameDefaults = Cast<AGameInfo>(GameClass->GetDefaultActor());
+#if UE3_RETAIL_NATIVE_LOOKUP
+			GameClass = GameDefaults->eventSetGameType(InURL.Map, Options, InURL.Portal);
+#else
+			GameClass = GameDefaults->eventSetGameType(FFilename(InURL.Map).GetBaseFilename(), Options, InURL.Portal);
+#endif
 		}
 
 		// no matter how the game was specified, we can use it to load the PostLoadClass packages
@@ -2793,10 +2689,13 @@ void UWorld::SetGameInfo(const FURL& InURL)
 			GameEngine->LoadPackagesFully(FULLYLOAD_Game_PostLoadClass, TEXT("LoadForAllGameTypes"));
 		}
 
-		// Spawn the GameInfo.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		debugf( NAME_Log, TEXT("Game class is '%s'"), *GameClass->GetName() );
+#endif
 		Info->Game = (AGameInfo*)SpawnActor( GameClass );
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		check(Info->Game!=NULL);
+#endif
 	}
 }
 
@@ -2866,6 +2765,7 @@ void UWorld::BeginPlay(const FURL& InURL, UBOOL bResetTime)
 	// Init level gameplay info.
 	if( !HasBegunPlay() )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// allow any post-ship patching
 		if (GGamePatchHelper != NULL)
 		{
@@ -2880,6 +2780,7 @@ void UWorld::BeginPlay(const FURL& InURL, UBOOL bResetTime)
 
 		// Lock the level.
 		debugf( NAME_Log, TEXT("Bringing %s up for play (%i) at %s"), *GetFullName(), appRound(GEngine->GetMaxTickRate(0,FALSE)), *appSystemTimeString() );
+#endif
 		GetWorldInfo()->GetDefaultPhysicsVolume()->bNoDelete = true;
 
 		// Initialize all actors and start execution.
@@ -2917,18 +2818,34 @@ void UWorld::BeginPlay(const FURL& InURL, UBOOL bResetTime)
 		Level->SortActorList();
 	}
 
+#if !UE3_RETAIL_TD
 	// update the auto-complete list for the console
 	UConsole* ViewportConsole = (GEngine->GameViewport != NULL) ? GEngine->GameViewport->ViewportConsole : NULL;
 	if (ViewportConsole != NULL)
 	{
 		ViewportConsole->BuildRuntimeAutoCompleteList();
 	}
+#endif
 
 	debugf(TEXT("Bringing up level for play took: %f"), appSeconds() - StartTime );
 
 	AGameInfo* GameInfo = GetGameInfo();
 	if ( GameInfo != NULL )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (GameInfo->bCheckingForMemLeaks)
+		{
+			const FString& Transition = GameInfo->bUsingAutomatedTestingMapList &&
+				GameInfo->AutomatedTestingTransitionMap.Len() > 0
+				? GameInfo->AutomatedTestingTransitionMap : FURL::DefaultTransitionMap;
+			if (GetFullName().InStr(Transition) != INDEX_NONE)
+				Info->DoMemoryTracking();
+		}
+		if (GameInfo->bUsingAutomatedTestingMapList)
+		{
+			GameInfo->ProcessEvent(GameInfo->FindFunctionChecked(ENGINE_StartAutomatedMapTestTimer), NULL);
+		}
+#else
 		// Check URL for synthetic bandwidth restriction
 		const TCHAR* Value = InURL.GetOption(TEXT("BandwidthLimit="), NULL);
 		if (Value != NULL)
@@ -2952,6 +2869,7 @@ void UWorld::BeginPlay(const FURL& InURL, UBOOL bResetTime)
 				}
 			}
 		}
+#endif
 	}
 }
 
@@ -2962,6 +2880,9 @@ void UWorld::BeginPlay(const FURL& InURL, UBOOL bResetTime)
  **/
 void AWorldInfo::DoMemoryTracking()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	GEngine->Exec(TEXT("MemLeakCheck"));
+#else
 #if ENABLE_MEM_TAGGING
 		debugf(TEXT("**** MemTagUpdate ****"));
 		GEngine->Exec(TEXT("MEMTAG_UPDATE"));
@@ -2970,8 +2891,10 @@ void AWorldInfo::DoMemoryTracking()
 		// we always want to dump out the data
 		debugf(TEXT("**** MemLeakCheck ****"));
 		GEngine->Exec( TEXT("MemLeakCheck") );
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  *	This function will add a debug message to the onscreen message list.
  *	It will be displayed for FrameCount frames.
@@ -3050,6 +2973,7 @@ UBOOL AWorldInfo::OnScreenDebugMessageExists(QWORD Key)
 
 	return FALSE;
 }
+#endif
 
 /**
  * Cleans up components, streaming data and assorted other intermediate data.
@@ -3057,7 +2981,9 @@ UBOOL AWorldInfo::OnScreenDebugMessageExists(QWORD Key)
  */
 void UWorld::CleanupWorld(UBOOL bSessionEnded)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	check(CurrentLevelPendingVisibility == NULL);
+#endif
 
 	if (bSessionEnded)
 	{
@@ -3078,6 +3004,7 @@ void UWorld::CleanupWorld(UBOOL bSessionEnded)
 	// Tell actors to remove their components from the scene.
 	ClearComponents();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Pass on notification to the OnlineSubsystem
 	UOnlineSubsystem* OnlineSub = UGameEngine::GetOnlineSubsystem();
 
@@ -3085,6 +3012,7 @@ void UWorld::CleanupWorld(UBOOL bSessionEnded)
 	{
 		OnlineSub->NotifyCleanupWorld(bSessionEnded);
 	}
+#endif
 
 	// Remove all objects from octree.
 	if( NavigationOctree )
@@ -3108,10 +3036,12 @@ void UWorld::CleanupWorld(UBOOL bSessionEnded)
 		}
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if(NavMeshWorld != NULL)
 	{
 		NavMeshWorld->ClearAllNavMeshRefs();
 	}
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -3195,14 +3125,22 @@ void UWorld::AddLevelNavList( ULevel *Level, UBOOL bDebugNavList )
 {
 	if (Level != NULL && Level->NavListStart != NULL && Level->NavListEnd != NULL)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (GIsGame)
+#else
 		// don't add if we're in the editor
 		//if (GIsGame) // MT-> DO add if we're in editor :D
+#endif
 		{
 			// for each nav in the level nav list
 			for (ANavigationPoint *Nav = Level->NavListStart; Nav != NULL; Nav = Nav->nextNavigationPoint)
 			{
 				// add the nav to the octree
+#if UE3_RETAIL_NATIVE_LOOKUP
+				Nav->ANavigationPoint::AddToNavigationOctree();
+#else
 				Nav->AddToNavigationOctree();
+#endif
 			}
 		}
 		AWorldInfo *Info = GetWorldInfo();
@@ -3217,12 +3155,14 @@ void UWorld::AddLevelNavList( ULevel *Level, UBOOL bDebugNavList )
 			Info->CoverList = Level->CoverListStart; 
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// and... the pylon list!
 		if(Level->PylonListStart != NULL && Level->PylonListEnd != NULL)
 		{
 			Level->PylonListEnd->NextPylon = Info->PylonList;
 			Info->PylonList = Level->PylonListStart;
 		}
+#endif
 
 		//debug
 		CHECKNAVLIST(bDebugNavList , FString::Printf(TEXT("AddLevelNavList %s"), *Level->GetFullName()));
@@ -3300,6 +3240,7 @@ void UWorld::RemoveLevelNavList( ULevel *Level, UBOOL bDebugNavList )
 		}
 
 		
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Yay, and the pylon list
 		if (Level->PylonListStart != NULL && Level->PylonListEnd!= NULL)
 		{
@@ -3331,6 +3272,8 @@ void UWorld::RemoveLevelNavList( ULevel *Level, UBOOL bDebugNavList )
 				Level->PylonListEnd->NextPylon = NULL;
 			}
 		}
+#endif
+
 	}
 
 }
@@ -3342,9 +3285,40 @@ void UWorld::ResetNavList()
 	// tada!
 	GetWorldInfo()->NavigationPointList = NULL;
 	GetWorldInfo()->CoverList = NULL;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	GetWorldInfo()->PylonList = NULL;
+#endif
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+AActor* UWorld::FindActorByGuid(const FGuid& Guid)
+{
+	for (INT LevelIndex = 0; LevelIndex < Levels.Num(); ++LevelIndex)
+	{
+		for (ANavigationPoint* Nav = Levels(LevelIndex)->NavListStart; Nav != NULL; Nav = Nav->nextNavigationPoint)
+		{
+			if (Nav->NavGuid == Guid)
+			{
+				return Nav;
+			}
+		}
+	}
+
+	// Editor paths may not have been built yet.
+	if (GIsEditor)
+	{
+		for (FActorIterator It; It; ++It)
+		{
+			ANavigationPoint* Nav = Cast<ANavigationPoint>(*It);
+			if (Nav != NULL && Nav->NavGuid == Guid)
+			{
+				return Nav;
+			}
+		}
+	}
+	return NULL;
+}
+#else
 AActor* UWorld::FindActorByGuid(FGuid &Guid, UClass* InClass)
 {
 	AActor *Result = NULL;
@@ -3386,6 +3360,7 @@ AActor* UWorld::FindActorByGuid(FGuid &Guid, UClass* InClass)
 	}
 	return Result;
 }
+#endif
 
 /**
  * Inserts the passed in controller at the front of the linked list of controllers.
@@ -3425,7 +3400,9 @@ void UWorld::RemoveController( AController* Controller )
 			Next = Next->NextController;
 		}
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Controller->NextController = NULL;
+#endif
 }
 
 /**
@@ -3503,6 +3480,21 @@ UBOOL UWorld::HasBegunPlayAndNotAssociatingLevel() const
 	return HasBegunPlay() && !GIsAssociatingLevel;
 }
 
+UBOOL UWorld::IsPaused()
+{
+	AWorldInfo* Info = GetWorldInfo();
+#if UE3_RETAIL_TD
+	return (Info->Pauser != NULL && GetTimeSeconds() >= Info->PauseDelay)
+		|| Info->bRequestedBlockOnAsyncLoading
+		|| (GEngine->IsA(UGameEngine::StaticClass()) && ((UGameEngine*)GEngine)->bShouldCommitPendingMapChange);
+#else
+	return ( (Info->Pauser != NULL && Info->TimeSeconds >= Info->PauseDelay) ||
+				(Info->bRequestedBlockOnAsyncLoading && Info->NetMode == NM_Client) ||
+				(GEngine->IsA(UGameEngine::StaticClass()) && ((UGameEngine*)GEngine)->bShouldCommitPendingMapChange) ||
+				(GIsPlayInEditorWorld && Info->bDebugPauseExecution && !Info->bDebugStepExecution) );
+#endif
+}
+
 /**
  * Returns time in seconds since world was brought up for play, IS stopped when game pauses, IS dilated/clamped
  *
@@ -3565,6 +3557,29 @@ APhysicsVolume* UWorld::GetDefaultPhysicsVolume() const
 APhysicsVolume* UWorld::GetPhysicsVolume(FVector Loc, AActor *A, UBOOL bUseTouch) const
 {
 	return GetWorldInfo()->GetPhysicsVolume(Loc,A,bUseTouch);
+}
+
+/**
+ * Activates LevelStartup and/or LevelBeginning events in the sequences in the world
+ *
+ * @param bShouldActivateLevelStartupEvents If TRUE, will activate all LevelStartup events
+ * @param bShouldActivateLevelBeginningEvents If TRUE, will activate all LevelBeginning events
+ * @param bShouldActivateLevelLoadedEvents If TRUE, will activate all LevelLoadedAndVisible events
+ */
+void AWorldInfo::NotifyMatchStarted(UBOOL bShouldActivateLevelStartupEvents, UBOOL bShouldActivateLevelBeginningEvents, UBOOL bShouldActivateLevelLoadedEvents)
+{
+	for (INT LevelIdx = 0; LevelIdx < GWorld->Levels.Num(); LevelIdx++)
+	{
+		ULevel* const Level = GWorld->Levels(LevelIdx);
+		for (INT SeqIdx = 0; SeqIdx < Level->GameSequences.Num(); SeqIdx++)
+		{
+			USequence* Seq = Level->GameSequences(SeqIdx);
+			if(Seq)
+			{
+				Seq->NotifyMatchStarted(bShouldActivateLevelStartupEvents, bShouldActivateLevelBeginningEvents, bShouldActivateLevelLoadedEvents);
+			}
+		}
+	}
 }
 
 /**
@@ -3876,8 +3891,13 @@ EAcceptConnection UWorld::NotifyAcceptingPeerConnection()
  */
 void UWorld::NotifyAcceptedPeerConnection( class UNetConnection* Connection )
 {
+#if UE3_RETAIL_TD
+	debugf(NAME_NetComeGo, TEXT("UWorld: New peer connection %s %s %s"),
+		*GetName(), appTimestamp(), *Connection->LowLevelGetRemoteAddress());
+#else
 	debugf( NAME_NetComeGo, TEXT("UWorld: New peer connection %s 0x%016I64X %s %s"), 
 		*GetName(), Connection->PlayerId.Uid, appTimestamp(), *Connection->LowLevelGetRemoteAddress() );
+#endif
 }
 
 /**
@@ -3887,6 +3907,7 @@ void UWorld::NotifyAcceptedPeerConnection( class UNetConnection* Connection )
  * @param MessageType type of the message bunch
  * @param Bunch bunch containing the data for the message type read from the connection
  */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void UWorld::NotifyPeerControlMessage(UNetConnection* Connection, BYTE MessageType, class FInBunch& Bunch)
 {
 	check(Connection != NULL && Connection->Driver->bIsPeer);
@@ -4136,13 +4157,18 @@ void UWorld::NotifyPeerControlMessage(UNetConnection* Connection, BYTE MessageTy
 			debugf(NAME_DevNet, TEXT("UWorld --- Unknown/unexpected peer control message type=%d"),MessageType);
 	};
 }
+#endif
 
 /**
  * Welcomes a player to the server, after passing PreLogin
  *
  * @param Connection	The connection to welcome
  */
+#if UE3_RETAIL_TD
+void UWorld::WelcomePlayer(UNetConnection* Connection, const TCHAR* ExtraOptions)
+#else
 void UWorld::WelcomePlayer(UNetConnection* Connection)
+#endif
 {
 	check(CurrentLevel);
 	Connection->PackageMap->Copy( Connection->Driver->MasterMap );
@@ -4150,12 +4176,20 @@ void UWorld::WelcomePlayer(UNetConnection* Connection)
 
 	FString LevelName = CurrentLevel->GetOutermost()->GetName();
 	Connection->ClientWorldPackageName = GetOutermost()->GetFName();
+#if UE3_RETAIL_TD
+	UControlChannel* Control = Connection->GetControlChannel();
+	if (*ExtraOptions)
+		Control->SendControlText(FString::Printf(TEXT("WELCOME LEVEL=%s %s"), *LevelName, ExtraOptions));
+	else
+		Control->SendControlText(FString::Printf(TEXT("WELCOME LEVEL=%s"), *LevelName));
+#else
 	FString GameName;
 	if (GetWorldInfo()->Game != NULL)
 	{
 		GameName = GetWorldInfo()->Game->GetClass()->GetPathName();
 	}
 	FNetControlMessage<NMT_Welcome>::Send(Connection, LevelName, GameName);
+#endif
 	Connection->FlushNet();
 	// don't count initial join data for netspeed throttling
 	// as it's unnecessary, since connection won't be fully open until it all gets received, and this prevents later gameplay data from being delayed to "catch up"
@@ -4177,7 +4211,11 @@ void UWorld::WelcomeSplitPlayer(UChildConnection* Connection)
 	debugf(NAME_DevNet, TEXT("JOINSPLIT: Join request: URL=%s"), *URL.String());
 
 	FString Error;
-	APlayerController* PC = SpawnPlayActor(Connection, ROLE_AutonomousProxy, URL, Connection->PlayerId, Error,
+	APlayerController* PC = SpawnPlayActor(Connection, ROLE_AutonomousProxy, URL,
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Connection->PlayerId,
+#endif
+		Error,
 						BYTE(Connection->Parent->Children.Num()));
 
 	if (PC == NULL)
@@ -4189,8 +4227,13 @@ void UWorld::WelcomeSplitPlayer(UChildConnection* Connection)
 		Connection->Parent->Children.RemoveItem(Connection);
 
 		// if any splitscreen viewport fails to join, all viewports on that client also fail
-		FNetControlMessage<NMT_Failure>::Send(Connection->Parent, Error);
+		Connection->Parent->SendControlFailure(Error);
+#if UE3_RETAIL_TD
+		Connection->Parent->FlushNet();
+		Connection->Parent->State = USOCK_Closed;
+#else
 		Connection->Parent->FlushNet(TRUE);
+#endif
 		//@todo sz - can't close the connection here since it will leave the failure message 
 		// in the send buffer and just close the socket. 
 		//Connection->Parent->Close();
@@ -4209,9 +4252,11 @@ void UWorld::WelcomeSplitPlayer(UChildConnection* Connection)
  * if not, handles downloading the package, skipping it, or disconnecting, depending on the requirements of the package
  * @param Info the info on the package the client should have
  */
-UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info)
+UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info, UNetConnection* VerificationConnection)
 {
-	check(!GWorld->IsServer());
+	if (VerificationConnection == NULL)
+		VerificationConnection = NetDriver->ServerConnection;
+	check(VerificationConnection == VerificationConnection->Driver->ServerConnection);
 
 	if (GUseSeekFreeLoading)
 	{
@@ -4300,7 +4345,7 @@ UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info)
 				GEngine->SetClientTravel(TEXT("?failed"), TRAVEL_Absolute);
 			}
 #endif
-			NetDriver->ServerConnection->Close();
+			VerificationConnection->Close();
 		}
 		else if (Info.Parent->GetGuid() != Info.Guid)
 		{
@@ -4320,14 +4365,14 @@ UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info)
 				GEngine->SetClientTravel(TEXT("?failed"), TRAVEL_Absolute);
 			}
 #endif
-			NetDriver->ServerConnection->Close();
+			VerificationConnection->Close();
 		}
 		else
 		{
 			Info.LocalGeneration = Info.Parent->GetGenerationNetObjectCount().Num();
 			// tell the server what we have
 			FGuid Guid = Info.Parent->GetGuid();
-			FNetControlMessage<NMT_Have>::Send(NetDriver->ServerConnection, Guid, Info.LocalGeneration);
+			VerificationConnection->SendPackageGeneration(Guid, Info.LocalGeneration);
 		}
 	}
 	else
@@ -4379,14 +4424,14 @@ UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info)
 					GEngine->SetClientTravel(TEXT("?failed"), TRAVEL_Absolute);
 				}
 #endif
-				NetDriver->ServerConnection->Close();
+				VerificationConnection->Close();
 			}
 			else
 			{
 				Info.LocalGeneration = Info.Parent->GetGenerationNetObjectCount().Num();
 				// tell the server what we have
 				FGuid Guid = Info.Parent->GetGuid();
-				FNetControlMessage<NMT_Have>::Send(NetDriver->ServerConnection, Guid, Info.LocalGeneration);
+				VerificationConnection->SendPackageGeneration(Guid, Info.LocalGeneration);
 			}
 		}
 		else
@@ -4409,14 +4454,14 @@ UBOOL UWorld::VerifyPackageInfo(FPackageInfo& Info)
 				GEngine->SetClientTravel(TEXT("?failed"), TRAVEL_Absolute);
 			}
 #endif
-			NetDriver->ServerConnection->Close();
+			VerificationConnection->Close();
 		}
 	}
 
 	// on success, update the entry in the package map
-	if (NetDriver->ServerConnection->State != USOCK_Closed)
+	if (VerificationConnection->State != USOCK_Closed)
 	{
-		NetDriver->ServerConnection->PackageMap->AddPackageInfo(Info);
+		VerificationConnection->PackageMap->AddPackageInfo(Info);
 	}
 
 	return TRUE;
@@ -4445,6 +4490,241 @@ UBOOL UWorld::DestroySwappedPC(UNetConnection* Connection)
 //
 // Received text on the control channel.
 //
+#if UE3_RETAIL_TD
+void UWorld::NotifyReceivedText(UNetConnection* Connection, const TCHAR* Text)
+{
+	if (ParseCommand(&Text, TEXT("USERFLAG")))
+	{
+		Connection->UserFlags = appAtoi(Text);
+		return;
+	}
+
+	if (DemoRecDriver && Connection == DemoRecDriver->ServerConnection)
+	{
+		if (ParseCommand(&Text, TEXT("USES")))
+		{
+			FPackageInfo Info(NULL);
+			Connection->ParsePackageInfo(Text, Info);
+			Connection->PackageMap->AddPackageInfo(Info);
+			UBOOL bVerified = VerifyPackageInfo(Info, Connection);
+			for (INT Retry = 0; !bVerified && IsAsyncLoading() && Retry < 2; ++Retry)
+			{
+				FlushAsyncLoading();
+				bVerified = VerifyPackageInfo(Info, Connection);
+			}
+			if (!bVerified || (Info.LocalGeneration > 0 && Info.LocalGeneration < Info.RemoteGeneration))
+			{
+				Connection->Close();
+			}
+		}
+		else if (ParseCommand(&Text, TEXT("UNLOAD")))
+		{
+			FGuid Guid;
+			if (Parse(Text, TEXT("GUID="), Guid))
+				Connection->PackageMap->RemovePackageByGuid(Guid);
+		}
+		return;
+	}
+
+	if (NetDriver->ServerConnection)
+	{
+		check(Connection == NetDriver->ServerConnection);
+		if (ParseCommand(&Text, TEXT("FAILURE")))
+		{
+			if (Connection->Actor)
+			{
+				FString Message = LocalizePropertyPath(Text);
+				const FString Title = LocalizeError(TEXT("ConnectionFailed"), TEXT("Engine"));
+				if (Message.Len() == 0)
+					Message = Title;
+				NotifyProgress(PMT_ConnectionFailure, Title, Message);
+			}
+			GEngine->SetClientTravel(TEXT("?failed"), TRAVEL_Absolute);
+		}
+		else if (ParseCommand(&Text, TEXT("USES")))
+		{
+			FPackageInfo Info(NULL);
+			Connection->ParsePackageInfo(Text, Info);
+			Connection->PackageMap->AddPackageInfo(Info);
+			if (Connection->PendingPackageInfos.Num() || !VerifyPackageInfo(Info))
+				Connection->PendingPackageInfos.AddItem(Info);
+		}
+		else if (ParseCommand(&Text, TEXT("UNLOAD")))
+		{
+			FGuid Guid;
+			if (!Parse(Text, TEXT("GUID="), Guid))
+				return;
+			for (INT Index = 0; Index < Connection->PendingPackageInfos.Num(); ++Index)
+			{
+				if (Connection->PendingPackageInfos(Index).Guid == Guid)
+				{
+					Connection->PendingPackageInfos.Remove(Index);
+					Connection->Serialize(*FString::Printf(TEXT("ABORT GUID=%s"), *Guid.String()), NAME_None);
+					break;
+				}
+			}
+			Connection->PackageMap->RemovePackageByGuid(Guid);
+		}
+		return;
+	}
+
+	if (ParseCommand(&Text, TEXT("HELLO")))
+	{
+		INT RemoteMinVer = 0, RemoteVer = 0;
+		Parse(Text, TEXT("MINVER="), RemoteMinVer);
+		Parse(Text, TEXT("VER="), RemoteVer);
+		if (RemoteVer < GEngineMinNetVersion || RemoteMinVer > GEngineVersion)
+		{
+			Connection->Serialize(*FString::Printf(TEXT("UPGRADE MINVER=%i VER=%i"),
+				GEngineMinNetVersion, GEngineVersion), NAME_None);
+			Connection->FlushNet();
+			Connection->Close();
+		}
+		else
+		{
+			Connection->NegotiatedVer = Min(RemoteVer, GEngineVersion);
+			Connection->Challenge = FString::Printf(TEXT("%08X"), appCycles());
+			Connection->Serialize(*FString::Printf(TEXT("CHALLENGE VER=%i CHALLENGE=%s"),
+				Connection->NegotiatedVer, *Connection->Challenge), NAME_None);
+			Connection->FlushNet();
+		}
+	}
+	else if (ParseCommand(&Text, TEXT("DEBUG")))
+	{
+		if (ParseCommand(&Text, TEXT("FULLSERVER")))
+		{
+			Connection->Serialize(TEXT("FAILURE Engine.GameMessage.MaxedOutMessage"), NAME_None);
+			Connection->Close();
+		}
+	}
+	else if (ParseCommand(&Text, TEXT("CHALLENGE")))
+	{
+		Connection->Serialize(TEXT("FAILURE CHALLENGE"), NAME_None);
+		Connection->Close();
+	}
+	else if (ParseCommand(&Text, TEXT("NETSPEED")))
+	{
+		Connection->CurrentNetSpeed = Clamp(appAtoi(Text), 1800, NetDriver->MaxClientRate);
+	}
+	else if (ParseCommand(&Text, TEXT("HAVE")))
+	{
+		FGuid Guid;
+		if (!Parse(Text, TEXT("GUID="), Guid))
+			return;
+		for (INT Index = 0; Index < Connection->PackageMap->List.Num(); ++Index)
+		{
+			FPackageInfo& Info = Connection->PackageMap->List(Index);
+			if (Info.Guid == Guid)
+			{
+				Parse(Text, TEXT("GEN="), Info.RemoteGeneration);
+				Connection->PackageMap->Compute();
+				if (Connection->PendingRemovePackageGUIDs.RemoveItem(Guid))
+					Connection->PackageMap->RemovePackageByGuid(Guid);
+				return;
+			}
+		}
+		Connection->Serialize(TEXT("FAILURE"), NAME_None);
+		Connection->Close();
+	}
+	else if (ParseCommand(&Text, TEXT("ABORT")))
+	{
+		FGuid Guid;
+		if (Parse(Text, TEXT("GUID="), Guid) && Connection->PendingRemovePackageGUIDs.RemoveItem(Guid))
+			Connection->PackageMap->RemovePackageByGuid(Guid);
+	}
+	else if (ParseCommand(&Text, TEXT("SKIP")))
+	{
+		FGuid Guid;
+		if (Parse(Text, TEXT("GUID="), Guid))
+		{
+			for (INT Index = 0; Index < Connection->PackageMap->List.Num(); ++Index)
+			{
+				if (Connection->PackageMap->List(Index).Guid == Guid)
+				{
+					Connection->PackageMap->List.Remove(Index);
+					break;
+				}
+			}
+		}
+	}
+	else if (ParseCommand(&Text, TEXT("LOGIN")))
+	{
+		if (Connection->Challenge.Len() == 0 || !Parse(Text, TEXT("RESPONSE="), Connection->ClientResponse))
+		{
+			Connection->Serialize(TEXT("FAILURE CHALLENGE"), NAME_None);
+			Connection->Close();
+			return;
+		}
+
+		TCHAR RequestURL[1024] = {};
+		Parse(Text, TEXT("URL="), RequestURL, ARRAY_COUNT(RequestURL));
+		Connection->RequestURL = RequestURL;
+		const TCHAR* Options = RequestURL;
+		while (*Options && *Options != TCHAR('?'))
+			++Options;
+
+		FString Error;
+		GetGameInfo()->eventPreLogin(Options, Connection->LowLevelGetRemoteAddress(), Error);
+		if (Error.Len())
+		{
+			Connection->Serialize(*FString::Printf(TEXT("FAILURE %s"), *Error), NAME_None);
+			Connection->Close();
+		}
+		else
+		{
+			WelcomePlayer(Connection);
+		}
+	}
+	else if (ParseCommand(&Text, TEXT("JOIN")) && Connection->bWelcomed && !Connection->Actor)
+	{
+		Connection->PackageMap->Compute();
+		FString Error;
+		Connection->Actor = SpawnPlayActor(Connection, ROLE_AutonomousProxy,
+			FURL(NULL, *Connection->RequestURL, TRAVEL_Absolute), Error);
+		if (!Connection->Actor)
+		{
+			Connection->Serialize(*FString::Printf(TEXT("FAILURE %s"), *Error), NAME_None);
+			Connection->FlushNet();
+			Connection->State = USOCK_Closed;
+			return;
+		}
+
+		FString LevelName;
+		if (GSeamlessTravelHandler.IsInTransition())
+			LevelName = GSeamlessTravelHandler.GetDestinationMapName();
+		else if (!Connection->Actor->HasClientLoadedCurrentWorld())
+			LevelName = GetOutermost()->GetName();
+		if (LevelName.Len())
+			Connection->Actor->eventClientTravel(LevelName, TRAVEL_Relative, TRUE);
+	}
+	else if (ParseCommand(&Text, TEXT("JOINSPLIT")) && Connection->bWelcomed && Connection->Actor)
+	{
+		if (!Connection->GetUChildConnection())
+		{
+			UChildConnection* Child = NetDriver->CreateChild(Connection);
+			Child->RequestURL = Connection->RequestURL;
+			WelcomeSplitPlayer(Child);
+		}
+	}
+	else if (ParseCommand(&Text, TEXT("PCSWAP")))
+	{
+		INT ChildIndex = INDEX_NONE;
+		if (Parse(Text, TEXT("CHILD="), ChildIndex))
+		{
+			UNetConnection* SwapConnection = Connection;
+			if (ChildIndex >= 0)
+			{
+				if (!Connection->Children.IsValidIndex(ChildIndex))
+					return;
+				SwapConnection = Connection->Children(ChildIndex);
+			}
+			DestroySwappedPC(SwapConnection);
+		}
+	}
+}
+#endif
+
+#if !UE3_RETAIL_TD
 void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, class FInBunch& Bunch)
 {
 	if (DemoRecDriver != NULL && DemoRecDriver->ServerConnection != NULL)
@@ -4537,6 +4817,7 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 					EntryURL = TEXT("?closed");
 				}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				// Try to initiate host migration
 				AWorldInfo* WorldInfo = GetWorldInfo();
 				const UBOOL bHostMigrationStarted = WorldInfo != NULL && WorldInfo->BeginHostMigration();
@@ -4546,6 +4827,9 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 					// pass the value of Text to Browse somehow
 					GEngine->SetClientTravel(*EntryURL, TRAVEL_Absolute);					
 				}
+#else
+				GEngine->SetClientTravel(*EntryURL, TRAVEL_Absolute);
+#endif
 				break;
 			}
 			case NMT_Uses:
@@ -4597,6 +4881,7 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 
 				break;
 			}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			case NMT_PeerConnect:
 			{
 				// Client was just told about a new client peer by the server.
@@ -4641,6 +4926,7 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 				break;
 			}			
 
+#endif
 			case NMT_ClientAuthRequest:
 			{
 				QWORD ServerUID;
@@ -4989,7 +5275,11 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 					// Spawn the player-actor for this network player.
 					FString Error;
 					debugf(NAME_DevNet, TEXT("Join request: %s"), *Connection->RequestURL);
-					Connection->Actor = SpawnPlayActor(Connection, ROLE_AutonomousProxy, FURL(NULL, *Connection->RequestURL, TRAVEL_Absolute), Connection->PlayerId, Error);
+					Connection->Actor = SpawnPlayActor(Connection, ROLE_AutonomousProxy, FURL(NULL, *Connection->RequestURL, TRAVEL_Absolute),
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+						Connection->PlayerId,
+#endif
+						Error);
 					if (Connection->Actor == NULL)
 					{
 						// Failed to connect.
@@ -5156,6 +5446,8 @@ void UWorld::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, 
 //
 // Called when a file receive is about to begin.
 //
+#endif
+
 void UWorld::NotifyReceivedFile( UNetConnection* Connection, INT PackageIndex, const TCHAR* Error, UBOOL Skipped )
 {
 	appErrorf( TEXT("Level received unexpected file") );
@@ -5303,6 +5595,7 @@ void UWorld::BuildServerMasterMap(void)
 	UPackage::NetObjectNotifies.AddItem(NetDriver);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  *	Sets the persistent FaceFXAnimSet to the given one...
  *
@@ -5423,6 +5716,7 @@ void UWorld::MountPersistentFaceFXAnimSetOnActor(AActor* InActor)
 }
 
 
+#endif
 /** asynchronously loads the given levels in preparation for a streaming map transition.
  * @param LevelNames the names of the level packages to load. LevelNames[0] will be the new persistent (primary) level
  */
@@ -5470,7 +5764,11 @@ void AWorldInfo::CancelPendingMapChange()
  * if a map change is being prepared but isn't ready yet, the transition code will block until it is
  * wait until IsMapChangeReady() returns true if this is undesired behavior
  */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void AWorldInfo::CommitMapChange(UBOOL bShouldSkipLevelStartupEvent, UBOOL bShouldSkipLevelBeginningEvent)
+#else
 void AWorldInfo::CommitMapChange()
+#endif
 {
 	// Only the game can do async map changes.
 	UGameEngine* GameEngine = Cast<UGameEngine>(GEngine);
@@ -5478,12 +5776,18 @@ void AWorldInfo::CommitMapChange()
 	{
 		if( IsPreparingMapChange() )
 		{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			GameEngine->bShouldSkipLevelStartupEventOnMapCommit = bShouldSkipLevelStartupEvent != FALSE;
+			GameEngine->bShouldSkipLevelBeginningEventOnMapCommit = bShouldSkipLevelBeginningEvent != FALSE;
+#endif
 			GameEngine->bShouldCommitPendingMapChange = TRUE;
 		}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		else
 		{
 			debugf(TEXT("AWorldInfo::CommitMapChange being called without a pending map change!"));
 		}
+#endif
 	}
 }
 
@@ -5491,8 +5795,10 @@ void AWorldInfo::CommitMapChange()
 	Seamless world traveling
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 extern void LoadGametypeContent(UEngine* GameEngine, const FURL& URL);
 extern void FreeGametypeContent(UEngine* InGameEngine);
+#endif
 
 FSeamlessTravelHandler GSeamlessTravelHandler;
 
@@ -5630,12 +5936,14 @@ void FSeamlessTravelHandler::StartLoadingDestination()
 	{
 		if (GUseSeekFreeLoading)
 		{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// load gametype specific resources
 			if (GEngine->bCookSeparateSharedMPGameContent)
 			{
 				debugf(NAME_Log, TEXT("LoadMap: %s: issuing load request for shared gametype resources"), *PendingTravelURL.String());
 				LoadGametypeContent(GEngine, PendingTravelURL);
 			}
+#endif
 
 			// Only load localized package if it exists as async package loading doesn't handle errors gracefully.
 			FString LocalizedPackageName = PendingTravelURL.Map + LOCALIZED_SEEKFREE_SUFFIX;
@@ -5761,8 +6069,10 @@ void FSeamlessTravelHandler::Tick()
 				UAnimSet::ClearAllAnimSetLinkupCaches();
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// Unmount the PersistentFaceFXAnimSet from all pawns
 			GWorld->SetPersistentFaceFXAnimSet(NULL);
+#endif
 
 			// Make sure there are no pending visibility requests.
 			GWorld->FlushLevelStreaming( NULL, TRUE );
@@ -5850,10 +6160,12 @@ void FSeamlessTravelHandler::Tick()
 					}
 					// add to new world's actor list and remove from old
 					NewWorld->PersistentLevel->Actors.AddItem(TheActor);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if (TheActor->WantsTick())
 					{
 						NewWorld->PersistentLevel->TickableActors.AddItem(TheActor);
 					}
+#endif
 				}
 				else
 				{
@@ -5898,6 +6210,7 @@ void FSeamlessTravelHandler::Tick()
 			{
 				NewWorld->GetNetDriver()->Notify = NewWorld;
 			}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// copy peer net driver to new world as well
 			NewWorld->PeerNetDriver = GWorld->PeerNetDriver;
 			if (NewWorld->PeerNetDriver)
@@ -5905,6 +6218,7 @@ void FSeamlessTravelHandler::Tick()
 				NewWorld->PeerNetDriver->Notify = NewWorld;
 			}
 
+#endif
 #if WITH_STEAMWORKS_SOCKETS
 			// Copy redirect net driver to new world
 			NewWorld->RedirectNetDriver = GWorld->RedirectNetDriver;
@@ -5917,8 +6231,10 @@ void FSeamlessTravelHandler::Tick()
 
 			NewWorldInfo->NetMode = GWorld->GetNetMode();
 			NewWorldInfo->Game = OldWorldInfo->Game;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// Copy the standby cheat status
 			UBOOL bHasStandbyCheatTriggered = (OldWorldInfo->Game) ? OldWorldInfo->Game->bHasStandbyCheatTriggered : FALSE;
+#endif
 			if (!bSwitchedToDefaultMap)
 			{
 				NewWorldInfo->GRI = OldWorldInfo->GRI;
@@ -5977,11 +6293,13 @@ void FSeamlessTravelHandler::Tick()
 			if (bSwitchedToDefaultMap && GWorld->GetNetMode() != NM_Client)
 			{
 				GWorld->SetGameInfo(PendingTravelURL);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				// Copy cheat flags if the game info is present
 				if (NewWorldInfo->Game != NULL)
 				{
 					NewWorldInfo->Game->bHasStandbyCheatTriggered = bHasStandbyCheatTriggered;
 				}
+#endif
 			}
 
 			if (GameEngine != NULL)
@@ -6010,10 +6328,12 @@ void FSeamlessTravelHandler::Tick()
 			{
 				if (It->Actor != NULL)
 				{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if(It->Actor->NavigationHandle!=NULL)
 					{
 						FNavMeshWorld::RegisterActiveHandle(It->Actor->NavigationHandle);
 					}
+#endif
 					It->Actor->eventNotifyLoadedWorld(GWorld->GetOutermost()->GetFName(), bSwitchedToDefaultMap);
 					It->Actor->eventServerNotifyLoadedWorld(GWorld->GetOutermost()->GetFName());
 				}
@@ -6194,6 +6514,7 @@ void AWorldInfo::SetMapInfo(UMapInfo* NewMapInfo)
 	CurrentWorldInfo->MyMapInfo = NewMapInfo;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Sets the volume scale for music only (excludes sound effects). For Mobile, these are
  * mp3 files, for PC/Console these are any AudioComponents where "bIsMusic" is true.
@@ -6364,6 +6685,7 @@ void AWorldInfo::execIsMenuLevel( FFrame& Stack, RESULT_DECL )
 
 	*(UBOOL*)Result = GWorld? GWorld->GetWorldInfo()->IsMenuLevel() : FALSE;
 }
+#endif
 
 /** @return Allows non-actor derived classes to get access to the world info easily */
 AWorldInfo* AWorldInfo::GetWorldInfo(void)
@@ -6371,6 +6693,7 @@ AWorldInfo* AWorldInfo::GetWorldInfo(void)
 	return GWorld ? GWorld->GetWorldInfo() : NULL;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * Try to start the process of host migration. This is called when server disconnect is detected.
  * If host migration can't be started then fall back to the normal disconnect process.
@@ -6423,6 +6746,8 @@ UBOOL AWorldInfo::BeginHostMigration()
 	return bResult;
 }
 
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** 
  * Update the current host migration progress
  * 
@@ -6448,13 +6773,16 @@ void AWorldInfo::ToggleHostMigration(UBOOL bEnabled)
 
 	PeerHostMigration.bHostMigrationEnabled = bEnabled;
 }
+#endif
 
 /*-----------------------------------------------------------------------------
 	ULevelStreaming* implementation.
 -----------------------------------------------------------------------------*/
 
 IMPLEMENT_CLASS(ULevelStreaming);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 IMPLEMENT_CLASS(ULevelStreamingAlwaysLoaded);
+#endif
 IMPLEMENT_CLASS(ULevelStreamingKismet);
 IMPLEMENT_CLASS(ULevelStreamingDistance);
 IMPLEMENT_CLASS(ULevelStreamingPersistent);
@@ -6495,6 +6823,7 @@ UBOOL ULevelStreaming::ShouldBeVisible( const FVector& ViewLocation )
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Get a bounding box around the streaming volumes associated with this LevelStreaming object */
 FBox ULevelStreaming::GetStreamingVolumeBounds()
 {
@@ -6530,6 +6859,7 @@ FBox ULevelStreaming::GetStreamingVolumeBounds()
 
 	return Bounds;
 }
+#endif
 
 void ULevelStreaming::PostEditChangeChainProperty(FPropertyChangedChainEvent& PropertyChangedEvent)
 {
@@ -6544,6 +6874,7 @@ void ULevelStreaming::PostEditChangeChainProperty(FPropertyChangedChainEvent& Pr
 				GWorld->UpdateLevelStreaming();
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			else if( PropertyName == TEXT( "DrawColor" ) )
 			{
 				// Make sure the level's DrawColor change is applied immediately by reattaching the
@@ -6564,6 +6895,7 @@ void ULevelStreaming::PostEditChangeChainProperty(FPropertyChangedChainEvent& Pr
 					}
 				}
 			}
+#endif
 		}
 	}
 
@@ -6616,6 +6948,7 @@ UBOOL ULevelStreamingDistance::ShouldBeLoaded( const FVector& ViewLocation )
 
 
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * Returns whether this level should be present in memory which in turn tells the 
  * streaming code to stream it in. Please note that a change in value from FALSE 
@@ -6626,6 +6959,7 @@ UBOOL ULevelStreamingDistance::ShouldBeLoaded( const FVector& ViewLocation )
  * @param ViewLocation	Location of the viewer
  * @return TRUE if level should be loaded/ streamed in, FALSE otherwise
  */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UBOOL ULevelStreamingAlwaysLoaded::ShouldBeLoaded( const FVector& ViewLocation )
 {
 	if( GWorld != NULL )
@@ -6639,7 +6973,11 @@ UBOOL ULevelStreamingAlwaysLoaded::ShouldBeLoaded( const FVector& ViewLocation )
 
 	return TRUE;
 }
+#endif
 
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void UWorld::DumpCoverStats()
 {
 	AWorldInfo* Info = GetWorldInfo();
@@ -6755,7 +7093,9 @@ void UWorld::DumpCoverStats()
 	warnf(TEXT("+++	Total Inside LEVELS Bytes: %d"), TotalLevelBYTES );
 	warnf(TEXT("TOTAL BYTES: %d"),TotalBytes);
 }
+#endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 UBOOL AWorldInfo::RegisterAttractor(AWorldAttractor* Attractor)
 {
 	if(!Attractor->HasAnyFlags(RF_ClassDefaultObject))
@@ -6796,3 +7136,4 @@ AWorldAttractorIter AWorldInfo::GetAttractorIter()
 {
 	return AWorldAttractorIter(WorldAttractors);
 }
+#endif

@@ -154,7 +154,7 @@ public:
 	/**
 	 * Called during map error checking .  Derived class implementations should call up to their parents.
 	 */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 	virtual void CheckForErrors();
 #endif
 
@@ -271,7 +271,9 @@ enum ELightShadowMode
 	LightShadow_Normal=0,
 	/** Shadows rendered as a fullscreen pass by modulating entire scene by a shadow factor. */
 	LightShadow_Modulate,
+#if !UE3_RETAIL_TD
 	/** Deprecated */
+#endif
 	LightShadow_ModulateBetter
 };
 
@@ -341,15 +343,19 @@ struct FLightingChannelContainer
 			BITFIELD Cinematic_4:1;
 			BITFIELD Cinematic_5:1;
 			BITFIELD Cinematic_6:1;
+#if !UE3_RETAIL_TD
 			BITFIELD Cinematic_7:1;
 			BITFIELD Cinematic_8:1;
 			BITFIELD Cinematic_9:1;
 			BITFIELD Cinematic_10:1;
+#endif
 			BITFIELD Gameplay_1:1;
 			BITFIELD Gameplay_2:1;
 			BITFIELD Gameplay_3:1;
 			BITFIELD Gameplay_4:1;
+#if !UE3_RETAIL_TD
 			BITFIELD Crowd:1;
+#endif
 		};
 		DWORD Bitfield;
 	};
@@ -476,6 +482,45 @@ public:
 	FColor					LightColor;
 	class ULightFunction*	Function;
 	
+#if UE3_RETAIL_TD
+	BITFIELD bEnabled : 1;
+	BITFIELD CastShadows : 1;
+	BITFIELD CastStaticShadows : 1;
+	BITFIELD CastDynamicShadows : 1;
+	BITFIELD bCastCompositeShadow : 1;
+	BITFIELD RequireDynamicShadows : 1;
+	BITFIELD bForceDynamicLight : 1;
+	BITFIELD UseDirectLightMap : 1;
+	BITFIELD bHasLightEverBeenBuiltIntoLightMap : 1;
+	BITFIELD bOnlyAffectSameAndSpecifiedLevels : 1;
+	BITFIELD bCanAffectDynamicPrimitivesOutsideDynamicChannel : 1;
+
+	class ULightEnvironmentComponent* LightEnvironment;
+	TArrayNoInit<FName> OtherLevelsToAffect;
+	FLightingChannelContainer LightingChannels;
+	BITFIELD bUseVolumes : 1;
+	TArrayNoInit<class ABrush*> InclusionVolumes;
+	TArrayNoInit<class ABrush*> ExclusionVolumes;
+	TArray<FConvexVolume> InclusionConvexVolumes;
+	TArray<FConvexVolume> ExclusionConvexVolumes;
+	BYTE LightAffectsClassification;
+	BYTE LightShadowMode;
+	FLinearColor ModShadowColor;
+	FLOAT ModShadowFadeoutTime;
+	FLOAT ModShadowFadeoutExponent;
+
+private:
+	INT LightListIndex;
+
+public:
+	BYTE ShadowProjectionTechnique;
+	BYTE ShadowFilterQuality;
+	INT MinShadowResolution;
+	INT MaxShadowResolution;
+
+	UBOOL AffectsLevel(const UPackage* PrimitivePackage) const;
+	void UpdateLightVolumes();
+#else
 	BITFIELD bEnabled : 1;
 
 	/** True if the light can be blocked by shadow casting primitives. */
@@ -626,6 +671,7 @@ public:
 
 	/** Scales the contribution of the reflection specular highlight. */
 	FLOAT ReflectionSpecularBrightness;
+#endif
 
 	/**
 	 * Creates a proxy to represent the light to the scene manager in the rendering thread.
@@ -738,7 +784,9 @@ public:
 	DECLARE_FUNCTION(execGetOrigin);
 	DECLARE_FUNCTION(execGetDirection);
 	DECLARE_FUNCTION(execUpdateColorAndBrightness);
+#if !UE3_RETAIL_TD
 	DECLARE_FUNCTION(execUpdateLightShaftParameters);
+#endif
 
 	// UObject interface
 	virtual void Serialize(FArchive& Ar);
@@ -1019,7 +1067,11 @@ struct FAudioComponentSavedState
 	FLOAT									CurrentPitch;
 	FLOAT									CurrentHighFrequencyGain;
 	UBOOL									CurrentUseSpatialization;
+#if UE3_RETAIL_TD
+	UBOOL CurrentUseSeamlessLooping;
+#else
 	UBOOL									CurrentNotifyOnLoop;
+#endif
 
 	void Set( UAudioComponent* AudioComponent );
 	void Restore( UAudioComponent* AudioComponent );
@@ -1085,6 +1137,83 @@ class UAudioComponent : public UActorComponent
 {
 	DECLARE_CLASS_NOEXPORT(UAudioComponent,UActorComponent,0,Engine);
 
+#if UE3_RETAIL_TD
+	class USoundCue* SoundCue;
+	USoundNode* CueFirstNode;
+	TArray<FAudioComponentParam> InstanceParameters;
+
+	BITFIELD bUseOwnerLocation:1;
+	BITFIELD bAutoPlay:1;
+	BITFIELD bAutoDestroy:1;
+	BITFIELD bStopWhenOwnerDestroyed:1;
+	BITFIELD bShouldRemainActiveIfDropped:1;
+	BITFIELD bWasOccluded:1;
+	BITFIELD bSuppressSubtitles:1;
+	BITFIELD bWasPlaying:1;
+	BITFIELD bApplyEffects:1;
+	BITFIELD bAlwaysPlay:1;
+	BITFIELD bUberAlwaysPlay:1;
+	BITFIELD bAllowSpatialization:1;
+	BITFIELD bIsUISound:1;
+	BITFIELD bIsMusic:1;
+	BITFIELD bNoReverb:1;
+	BITFIELD bFinished:1;
+	BITFIELD bIgnoreForFlushing:1;
+	BITFIELD bJustStarted:1;
+	SCRIPT_ALIGN;
+
+	TArray<FWaveInstance*> WaveInstances;
+	TArray<BYTE> SoundNodeData;
+	TMap<USoundNode*,UINT> SoundNodeOffsetMap;
+	TMultiMap<USoundNode*,FWaveInstance*> SoundNodeResetWaveMap;
+	const struct FListener* Listener;
+	FLOAT PlaybackTime;
+	class APortalVolume* PortalVolume;
+	FVector Location;
+	FVector ComponentLocation;
+	FVector LocationOffset;
+	BITFIELD bDebugOffset:1;
+	SCRIPT_ALIGN;
+
+	FLOAT SubtitlePriority;
+	FLOAT FadeInStartTime;
+	FLOAT FadeInStopTime;
+	FLOAT FadeInTargetVolume;
+	FLOAT FadeOutStartTime;
+	FLOAT FadeOutStopTime;
+	FLOAT FadeOutTargetVolume;
+	FLOAT AdjustVolumeStartTime;
+	FLOAT AdjustVolumeStopTime;
+	FLOAT AdjustVolumeTargetVolume;
+	FLOAT CurrAdjustVolumeTargetVolume;
+
+	USoundNode* CurrentNotifyBufferFinishedHook;
+	FVector CurrentLocation;
+	FLOAT CurrentVolume;
+	FLOAT CurrentPitch;
+	FLOAT CurrentHighFrequencyGain;
+	UBOOL CurrentUseSpatialization;
+	UBOOL CurrentUseSeamlessLooping;
+	FLOAT CurrentVolumeMultiplier;
+	FLOAT CurrentPitchMultiplier;
+	FLOAT CurrentVoiceCenterChannelVolume;
+	FLOAT CurrentVoiceRadioVolume;
+	FLOAT VolumeMultiplier;
+	FLOAT PitchMultiplier;
+	FLOAT CurrentHighFrequencyGainMultiplier;
+	FLOAT LowPassMultiplier;
+	FLOAT AdjustLowPassStartTime;
+	FLOAT AdjustLowPassStopTime;
+	FLOAT AdjustLowPassTargetLevel;
+	FLOAT CurrAdjustLowPassLevel;
+	FLOAT OcclusionVolumeDuckLevel;
+	FLOAT OcclusionFilterDuckLevel;
+	FLOAT OcclusionFadeTime;
+	FLOAT OcclusionCheckInterval;
+	FLOAT LastOcclusionCheckTime;
+	class UDrawSoundRadiusComponent* PreviewSoundRadius;
+	FScriptDelegate __OnAudioFinished__Delegate;
+#else
 	// Variables.
 	class USoundCue*						SoundCue;
 	USoundNode*								CueFirstNode;
@@ -1225,6 +1354,7 @@ class UAudioComponent : public UActorComponent
 
 	FScriptDelegate __OnAudioFinished__Delegate;
 	FScriptDelegate __OnQueueSubtitles__Delegate;
+#endif
 
 	// UObject interface.
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
@@ -1266,6 +1396,9 @@ class UAudioComponent : public UActorComponent
 	void SetSoundCue( USoundCue* NewSoundCue );
 	virtual void Play( void );
 	virtual void Stop( void );
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void ApplySoundGroup(const struct FSoundGroupProperties& Properties);
+#endif
 	virtual void UpdateWaveInstances( UAudioDevice* AudioDevice, TArray<FWaveInstance*> &WaveInstances, const TArray<struct FListener>& InListeners, FLOAT DeltaTime );
 	
 	/** 
@@ -1284,11 +1417,13 @@ class UAudioComponent : public UActorComponent
 	/** Returns TRUE if this component is currently playing a SoundCue. */
 	UBOOL IsPlaying( void );
 
+#if !UE3_RETAIL_TD
 	/** @return TRUE if this component is currently fading in. */
 	UBOOL IsFadingIn();
 
 	/** @return TRUE if this component is currently fading out. */
 	UBOOL IsFadingOut();
+#endif
 
 	/**
  	 * This is called in place of "play".  So you will say AudioComponent->FadeIn().
@@ -1329,6 +1464,9 @@ class UAudioComponent : public UActorComponent
  	 * This will allow one to adjust the volume of an AudioComponent on the fly
 	 **/
 	void AdjustVolume( FLOAT AdjustVolumeDuration, FLOAT AdjustVolumeLevel );
+#if UE3_RETAIL_TD
+	void AdjustLowPassFiltering(FLOAT Duration, FLOAT Level);
+#endif
 
 	/** if OcclusionCheckInterval > 0.0, checks if the sound has become (un)occluded during playback
 	 * and calls eventOcclusionChanged() if so
@@ -1342,7 +1480,9 @@ class UAudioComponent : public UActorComponent
 	 * Apply the interior settings to the ambient sound as appropriate
 	 * TrueSpeakerPosition is needed for Spline actors, because the InteriorVolume should not use the Virtual Speaker Position, for regular sounds it is just CurrentLocation 
 	 */
+	#if !UE3_RETAIL_TD
 	void HandleInteriorVolumes( UAudioDevice* AudioDevice, class AWorldInfo* WorldInfo, UBOOL AlwaysRecalculate, const FVector& TrueSpeakerPosition );
+#endif
 
 	void SetFloatParameter(FName InName, FLOAT InFloat);
 	void SetWaveParameter(FName InName, USoundNodeWave* InWave);
@@ -1360,16 +1500,23 @@ class UAudioComponent : public UActorComponent
 	void ResetToDefaults();
 
 	DECLARE_FUNCTION(execPlay);
-    DECLARE_FUNCTION(execPause);
+#if !UE3_RETAIL_TD
+	DECLARE_FUNCTION(execPause);
+#endif
 	DECLARE_FUNCTION(execStop);
 	DECLARE_FUNCTION(execIsPlaying);
+#if !UE3_RETAIL_TD
 	DECLARE_FUNCTION(execIsFadingIn);
 	DECLARE_FUNCTION(execIsFadingOut);
+#endif
 	DECLARE_FUNCTION(execSetFloatParameter);
 	DECLARE_FUNCTION(execSetWaveParameter);
 	DECLARE_FUNCTION(execFadeIn);
 	DECLARE_FUNCTION(execFadeOut);
 	DECLARE_FUNCTION(execAdjustVolume);
+#if UE3_RETAIL_TD
+	DECLARE_FUNCTION(execAdjustLowPassFiltering);
+#endif
 	DECLARE_FUNCTION(execResetToDefaults)
 	{
 		P_FINISH;
@@ -1380,9 +1527,10 @@ class UAudioComponent : public UActorComponent
 	{
 		AudioComponent_eventOnAudioFinished_Parms Parms(EC_EventParm);
 		Parms.AC = AC;
-		ProcessDelegate(NAME_OnAudioFinished, &__OnAudioFinished__Delegate, &Parms);
+		ProcessDelegate(FName(TEXT("OnAudioFinished")), &__OnAudioFinished__Delegate, &Parms);
 	}
 
+#if !UE3_RETAIL_TD
 	void delegateOnQueueSubtitles(TArray<FSubtitleCue> Subtitles, FLOAT CueDuration)
 	{
 		AudioComponent_eventOnQueueSubtitles_Parms Parms(EC_EventParm);
@@ -1390,6 +1538,7 @@ class UAudioComponent : public UActorComponent
 		Parms.CueDuration = CueDuration;
 		ProcessDelegate(FName(TEXT("OnQueueSubtitles")), &__OnQueueSubtitles__Delegate, &Parms);
 	}
+#endif
 
 	void eventOcclusionChanged(UBOOL bNowOccluded)
 	{
@@ -1405,6 +1554,10 @@ protected:
 	FLOAT FadeMultiplierHelper( FLOAT FadeStartTime, FLOAT FadeStopTime, FLOAT FadeTargetValue ) const;
 
 	FLOAT GetAdjustVolumeOnFlyMultiplier();
+#if UE3_RETAIL_TD
+	FLOAT GetAdjustLowPassMultiplier();
+	void ResetFadeSchedules();
+#endif
 };
 
 /**
@@ -1430,6 +1583,7 @@ private:
 	AActor* Owner;
 
 public:
+
 	FComponentReattachContext(UActorComponent* InComponent)
 		: Scene(NULL)
 		, Owner(NULL)
@@ -1483,12 +1637,14 @@ public:
 				Component->Attach();
 			}
 
+#if !UE3_RETAIL_TD
 			// Notify the streaming system. Will only update the component data if it's already tracked.
 			const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(Component);
 			if ( Primitive )
 			{
 				GStreamingManager->NotifyPrimitiveUpdated( Primitive );
 			}
+#endif
 		}
 	}
 };
@@ -1556,6 +1712,7 @@ public:
 	*/
 	FGlobalComponentReattachContext(const TArray<UClass*>& ExcludeComponents);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/**
 	 * Initialization constructor
 	 * Only re-attach those components whose replacement primitive is in a direct child of one of the InParentActors
@@ -1563,6 +1720,8 @@ public:
 	 * @param InParentActors - list of actors called out for reattachment
 	 */
 	 FGlobalComponentReattachContext(const TArray<AActor*>& InParentActors);
+#endif
+
 
 
 	/** Destructor */
@@ -1640,6 +1799,7 @@ private:
 	UBOOL bIsPointSource;
 };
 
+#if !UE3_RETAIL_TD
 /** Represents the scene render data for a URadialBlurComponent */
 class FRadialBlurSceneProxy
 {
@@ -1717,3 +1877,4 @@ public:
 	 */
 	FLOAT CalcBlurScale(const class FSceneView* View) const;
 };
+#endif

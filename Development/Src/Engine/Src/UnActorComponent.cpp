@@ -5,9 +5,14 @@
 
 #include "EnginePrivate.h"
 #include "EngineParticleClasses.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+#endif
 
 #define PERF_LOG_DETAILED_COMPONENT_UPDATE_STATS !FINAL_RELEASE && (LOOKING_FOR_PERF_ISSUES || 0)
 #define PERF_LOG_DETAILED_ACTOR_UPDATE_STATS		!FINAL_RELEASE && (LOOKING_FOR_PERF_ISSUES || 0)
+
+DECLARE_CYCLE_STAT(TEXT("Update Components Time"),STAT_UpdateComponentsTime,STATGROUP_Game);
 
 /** Global boolean to toggle the log of detailed tick stats. */
 /** Needs PERF_LOG_DETAILED_COMPONENT_UPDATE_STATS to be 1 **/
@@ -43,6 +48,47 @@ static FDetailedTickStats GDetailedActorUpdateStats( 20, 10, 1, 8, TEXT("updatin
 #define PERF_ENABLE_FRAME_COMPUPDATE_DUMP LOOKING_FOR_PERF_ISSUES || (0) 
 
 IMPLEMENT_CLASS(UActorComponent);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(UActorComponent) == 0x58);
+static_assert(offsetof(UActorComponent, TickGroup) == 0x54);
+#endif
+
+namespace
+{
+const Native* FindActorComponentNative(const TCHAR* Name)
+{
+	struct FBinding
+	{
+		const TCHAR* Name;
+		Native Callback;
+	};
+
+	static const FBinding Bindings[] =
+	{
+		{TEXT("intUActorComponentexecForceUpdate"), static_cast<Native>(&UActorComponent::execForceUpdate)},
+		{TEXT("intUActorComponentexecSetComponentRBFixed"), static_cast<Native>(&UActorComponent::execSetComponentRBFixed)},
+		{TEXT("intUActorComponentexecSetTickGroup"), static_cast<Native>(&UActorComponent::execSetTickGroup)},
+	};
+	for (INT Index = 0; Index < ARRAY_COUNT(Bindings); ++Index)
+	{
+		if (appStrcmp(Name, Bindings[Index].Name) == 0)
+		{
+			return &Bindings[Index].Callback;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailActorComponentRegistrant(INT& Lookup)
+{
+	UActorComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindActorComponentNative);
+}
+#endif
+
 IMPLEMENT_CLASS(UAudioComponent);
 
 IMPLEMENT_CLASS(UWindDirectionalSourceComponent);
@@ -110,6 +156,7 @@ FGlobalComponentReattachContext::FGlobalComponentReattachContext(const TArray<UC
 	GEngine->IssueDecalUpdateRequest();
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/**
 	 * Initialization constructor
 	 * Only re-attach those components whose replacement primitive is in a direct child of one of the InParentActors
@@ -145,6 +192,8 @@ FGlobalComponentReattachContext::FGlobalComponentReattachContext(const TArray<AA
 
 	GEngine->IssueDecalUpdateRequest();
 }
+#endif
+
 
 
 FGlobalComponentReattachContext::~FGlobalComponentReattachContext()
@@ -193,6 +242,60 @@ FPrimitiveSceneAttachmentContext::~FPrimitiveSceneAttachmentContext()
 }
 
 
+void AActor::InitRBPhys()
+{
+	if(bDeleteMe)
+		return;
+
+#if WITH_NOVODEX
+	if (!GWorld->RBPhysScene)
+		return;
+#endif // WITH_NOVODEX
+
+	// Iterate over all prim components in this actor, creating collision geometry for each one.
+	for(UINT ComponentIndex = 0; ComponentIndex < (UINT)Components.Num(); ComponentIndex++)
+	{
+		UActorComponent* ActorComp = Components(ComponentIndex);
+		if(ActorComp && ActorComp->IsAttached())
+		{
+			// If physics is PHYS_RigidBody, we only create a rigid body for the CollisionComponent.
+			if(Physics == PHYS_RigidBody && ActorComp != CollisionComponent)
+			{
+				continue;
+			}
+
+			// Physics for object are considered 'fixed' unless Physics mode is PHYS_RigidBody
+			UBOOL bFixed = true;
+			if(Physics == PHYS_RigidBody)
+			{
+				bFixed = false;
+			}
+
+			// Initialize any physics for this component.
+			ActorComp->InitComponentRBPhys(bFixed);
+		}
+	}
+}
+
+/**
+ *	Iterate over Actor calling TermComponentRBPhys on each ActorComponent.
+ *	This function is called to shut down any rigid-body information for the actor, when the actor is destroyed or when
+ *	the physics scene is being torn down.
+ *	If Scene is NULL, it will always shut down physics. If an RBPhysScene is passed in, it will only shut down physics it the physics is in that scene.
+ */
+void AActor::TermRBPhys(FRBPhysScene* Scene)
+{
+	// Iterate over all prim components in this actor, creating collision geometry for each one.
+	for(UINT ComponentIndex = 0; ComponentIndex < (UINT)Components.Num(); ComponentIndex++)
+	{
+		UActorComponent* ActorComp = Components(ComponentIndex);
+		if(ActorComp)
+		{
+			ActorComp->TermComponentRBPhys(Scene);
+		}
+	}
+}
+
 void AActor::ClearComponents()
 {
 	for(INT ComponentIndex = 0;ComponentIndex < Components.Num();ComponentIndex++)
@@ -213,6 +316,11 @@ void AActor::ClearComponents()
  */
 void AActor::MarkComponentsAsPendingKill( UBOOL bAllowComponentOverride )
 {
+#if UE3_RETAIL_TD
+	const UBOOL bAlwaysMarkDirty = FALSE;
+#else
+	const UBOOL bAlwaysMarkDirty = TRUE;
+#endif
 	// Iterate over Components array and mark entries as pending kill.
 	for (INT Index = 0; Index < Components.Num(); Index++)
 	{
@@ -222,7 +330,7 @@ void AActor::MarkComponentsAsPendingKill( UBOOL bAllowComponentOverride )
 			// Modify component so undo/ redo works in the editor.
 			if( GIsEditor )
 			{
-				Component->Modify();
+				Component->Modify(bAlwaysMarkDirty);
 			}
 			// Mark as pending kill if forced or component allows it.
 			if( !bAllowComponentOverride || Component->AllowBeingMarkedPendingKill() )
@@ -240,7 +348,7 @@ void AActor::MarkComponentsAsPendingKill( UBOOL bAllowComponentOverride )
 			// Modify component so undo/ redo works in the editor.
 			if( GIsEditor )
 			{
-				Component->Modify();
+				Component->Modify(bAlwaysMarkDirty);
 			}
 			// Mark as pending kill if forced or component allows it.
 			if( !bAllowComponentOverride || Component->AllowBeingMarkedPendingKill() )
@@ -408,6 +516,12 @@ void AActor::UpdateComponentsInternal(UBOOL bCollisionUpdate)
 	// if it's a collision only update
 	if (bCollisionUpdate)
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (CollisionComponent)
+		{
+			CollisionComponent->UpdateComponent(GWorld->Scene, this, ActorToWorld, TRUE);
+		}
+#else
 		// then only bother with components asking for updates, or the collision component
 		for(UINT ComponentIndex = 0;ComponentIndex < (UINT)this->Components.Num();ComponentIndex++)
 		{
@@ -418,6 +532,7 @@ void AActor::UpdateComponentsInternal(UBOOL bCollisionUpdate)
 				primComp->UpdateComponent(GWorld->Scene,this,ActorToWorld,TRUE);
 			}
 		}
+#endif
 	}
 	else
 	{
@@ -466,13 +581,17 @@ void AActor::ConditionalForceUpdateComponents(UBOOL bCollisionUpdate,UBOOL bTran
 
 void AActor::InvalidateLightingCache()
 {
-	// Make a copy of AllComponents as calling InvalidateLightingCache on some components will cause them to reattach, modifying AllComponents
-	TArray<UActorComponent*> TempAllComponents = AllComponents;
-	for(INT ComponentIndex = 0;ComponentIndex < TempAllComponents.Num();ComponentIndex++)
+#if UE3_RETAIL_TD
+	const TArray<UActorComponent*>& ComponentsToInvalidate = AllComponents;
+#else
+	// Reattaching components can change the stock actor's list.
+	const TArray<UActorComponent*> ComponentsToInvalidate = AllComponents;
+#endif
+	for (INT Index = 0; Index < ComponentsToInvalidate.Num(); ++Index)
 	{
-		if(TempAllComponents(ComponentIndex))
+		if (UActorComponent* Component = ComponentsToInvalidate(Index))
 		{
-			TempAllComponents(ComponentIndex)->InvalidateLightingCache();
+			Component->InvalidateLightingCache();
 		}
 	}
 }
@@ -495,7 +614,28 @@ UBOOL AActor::ActorLineCheck(FCheckResult& Result,const FVector& End,const FVect
 // ACTOR COMPONENT
 ///////////////////////////////////////////////////////////////////////////////
 
-#if WITH_EDITOR
+#if UE3_RETAIL_TD
+void UActorComponent::CheckForErrors()
+{
+	if (!Owner)
+	{
+		return;
+	}
+
+	if (GetClass()->ClassFlags & CLASS_Deprecated)
+	{
+		GWarn->MapCheck_Add(MCTYPE_WARNING, Owner, *FString::Printf(
+			TEXT("%s::%s is obsolete and must be removed! (Class is deprecated)"),
+			*GetName(), *Owner->GetName()), TEXT(""));
+	}
+	if (GetClass()->ClassFlags & CLASS_Abstract)
+	{
+		GWarn->MapCheck_Add(MCTYPE_WARNING, Owner, *FString::Printf(
+			TEXT("%s::%s is obsolete and must be removed! (Class is abstract)"),
+			*GetName(), *Owner->GetName()), TEXT(""));
+	}
+}
+#elif WITH_EDITOR
 void UActorComponent::CheckForErrors()
 {
 	if (Owner != NULL && GetClass()->ClassFlags & CLASS_Deprecated)
@@ -686,12 +826,14 @@ void UActorComponent::ConditionalAttach(FSceneInterface* InScene,AActor* InOwner
 		Attach();
 	}
 
+#if !UE3_RETAIL_TD
 	// Notify the streaming system. Will only update the component data if it's already tracked.
 	const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(this);
 	if ( Primitive )
 	{
 		GStreamingManager->NotifyPrimitiveUpdated( Primitive );
 	}
+#endif
 }
 
 /**
@@ -764,7 +906,9 @@ void UActorComponent::ConditionalTick(FLOAT DeltaTime)
  */
 void UActorComponent::SetTickGroup(BYTE NewTickGroup)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	check((NewTickGroup == TG_EffectsUpdateWork) ? this->IsA(UParticleSystemComponent::StaticClass()) : 1);
+#endif
 	TickGroup = NewTickGroup;
 }
 
@@ -936,7 +1080,11 @@ void UActorComponent::UpdateComponent(FSceneInterface* InScene,AActor* InOwner,c
 		else if(bNeedsReattach)
 		{
 			// Reattach the component if it has changed since it was last updated.
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			const UBOOL bWillReattach = FALSE;
+#else
 			const UBOOL bWillReattach = TRUE;
+#endif
 			ConditionalDetach( bWillReattach );
 			ConditionalAttach(InScene,InOwner,InLocalToWorld);
 
@@ -977,9 +1125,14 @@ void UActorComponent::BeginDeferredReattach()
 
 	if (Owner != NULL)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		// Static owners have no normal dynamic component update pass.
+		if (Owner->IsStatic())
+#else
 		// If the component has a static owner, reattach it directly.
 		// If it has a dynamic owner, it will be reattached at the end of the tick.
 		if (!Owner->WantsTick())
+#endif
 		{
 			Owner->ConditionalUpdateComponents(FALSE);
 		}
@@ -997,9 +1150,14 @@ void UActorComponent::BeginDeferredUpdateTransform()
 
 	if (Owner != NULL)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		// Static owners have no normal dynamic component update pass.
+		if (Owner->IsStatic())
+#else
 		// If the component has a static owner, update its transform directly.
 		// If it has a dynamic owner, it will be updated at the end of the tick.
 		if (!Owner->WantsTick())
+#endif
 		{
 			Owner->ConditionalUpdateComponents(FALSE);
 		}

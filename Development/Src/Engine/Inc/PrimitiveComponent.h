@@ -4,6 +4,9 @@
 =============================================================================*/
 
 // Forward declarations.
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+class FShadowVolumeDrawInterface;
+#endif
 class FDecalInteraction;
 class FDecalRenderData;
 class FPrimitiveSceneInfo;
@@ -58,6 +61,12 @@ public:
 		UINT InDepthPriorityGroup,
 		DWORD Flags=0
 		) {}
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void DrawShadowVolume(FShadowVolumeDrawInterface& DrawInterface, const FSceneView& View,
+		const FLightSceneInfo& Light, UINT DPGIndex) {}
+	virtual void DiscardShadowVolume(const FLightSceneInfo& Light) {}
+#endif
 
 	/**
 	 * Adds a decal interaction to the primitive.  This is called in the rendering thread by AddDecalInteraction_GameThread.
@@ -159,6 +168,13 @@ public:
 	 * @param	bDrawTransparentDecals	TRUE if we want to draw transparent decals
 	 * @param	bTranslucentReceiverPass	TRUE during the decal pass for translucent receivers, FALSE for opaque receivers.
 	 */
+#if UE3_RETAIL_TD
+	virtual void DrawLitDecalElements(FPrimitiveDrawInterface* PDI, const FSceneView* View,
+		UINT DPGIndex, UBOOL bKeepLightScissor) {}
+	virtual void DrawDecalElements(FPrimitiveDrawInterface* BasePassPDI, FPrimitiveDrawInterface* TranslucencyPDI,
+		const FSceneView* View, UINT DPGIndex, UBOOL bTranslucentReceiver) {}
+#endif
+
 	virtual void DrawDynamicDecalElements(
 		FPrimitiveDrawInterface* PDI,
 		const FSceneView* View,
@@ -455,8 +471,12 @@ public:
 		DYNAMIC_DECALS,
 		NUM_DECAL_TYPES,
 	};
+#if UE3_RETAIL_TD
+	TArray<FDecalInteraction*> Decals;
+#else
 	/** The decals which interact with the primitive [0 = Static, 1=Dynamic]. */
 	TArray<FDecalInteraction*> Decals[NUM_DECAL_TYPES];
+#endif
 
 	/** The name of the resource used by the component. */
 	FName ResourceName;
@@ -467,10 +487,14 @@ protected:
 	/** @return True if the primitive is casting a shadow. */
 	UBOOL IsShadowCast(const FSceneView* View) const;
 
+#if UE3_RETAIL_TD
+	UBOOL HasRelevantDecals(const FSceneView* View) const;
+#else
 	/** @return True if the primitive has decals with static relevance which should be rendered in the given view. */
 	UBOOL HasRelevantStaticDecals(const FSceneView* View) const;
 	/** @return True if the primitive has decals with dynamic relevance which should be rendered in the given view. */
 	UBOOL HasRelevantDynamicDecals(const FSceneView* View) const;
+#endif
 
 	/** Helper for components that need to initialize view relevance to handle SHOW_Bounds. */
 	void SetRelevanceForShowBounds(EShowFlags ShowFlags, FPrimitiveViewRelevance& ViewRelevance) const;
@@ -484,6 +508,9 @@ protected:
 	BITFIELD bHiddenEditor : 1;
 	BITFIELD bIsNavigationPoint : 1;
 	BITFIELD bOnlyOwnerSee : 1;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	BITFIELD bOwnerNoSeeWithShadow : 1;
+#endif
 	BITFIELD bOwnerNoSee : 1;
 	BITFIELD bMovable : 1;
 	BITFIELD bSelected : 1;
@@ -599,12 +626,115 @@ struct FStreamingTexturePrimitiveInfo
 //	UPrimitiveComponent
 //
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+// Match the script class packing while preserving explicit SIMD alignment.
+#pragma pack(push, 4)
+#endif
+
 class UPrimitiveComponent : public UActorComponent
 {
 	DECLARE_ABSTRACT_CLASS_NOEXPORT(UPrimitiveComponent,UActorComponent,0,Engine);
 public:
 
 	static INT CurrentTag;
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FPrimitiveSceneInfo* SceneInfo;
+	FRenderCommandFence DetachFence;
+	FLOAT LocalToWorldDeterminant;
+	FMatrix LocalToWorld;
+	INT MotionBlurInfoIndex;
+	TArray<FDecalInteraction*> DecalList;
+	INT Tag;
+	UPrimitiveComponent* ShadowParent;
+	UFogVolumeDensityComponent* FogVolumeComponent;
+	FBoxSphereBounds Bounds;
+	ULightEnvironmentComponent* LightEnvironment;
+	FLOAT LDMaxDrawDistance;
+	FLOAT CachedMaxDrawDistance;
+	BYTE DepthPriorityGroup;
+	BYTE ViewOwnerDepthPriorityGroup;
+	BYTE DetailMode;
+	FLOAT MotionBlurInstanceScale;
+
+	BITFIELD bUseViewOwnerDepthPriorityGroup:1;
+	BITFIELD bAllowCullDistanceVolume:1;
+	BITFIELD HiddenGame:1;
+	BITFIELD HiddenEditor:1;
+	BITFIELD bOwnerNoSeeWithShadow:1;
+	BITFIELD bRenderInLiteMirror:1;
+	BITFIELD bForceOcclusionTest:1;
+	BITFIELD bIsTransparentToPlayerAndAI:1;
+	BITFIELD bDenyHandMoves:1;
+	BITFIELD bDenyFootMoves:1;
+	BITFIELD bOwnerNoSee:1;
+	BITFIELD bOnlyOwnerSee:1;
+	BITFIELD bIgnoreOwnerHidden:1;
+	BITFIELD bUseAsOccluder:1;
+	BITFIELD bUseAsOccluderAlways:1;
+	BITFIELD bAllowApproximateOcclusion:1;
+	BITFIELD bForceMipStreaming:1;
+	BITFIELD bAcceptsDecals:1;
+	BITFIELD bAcceptsDecalsDuringGameplay:1;
+	BITFIELD bIsRefreshingDecals:1;
+	BITFIELD bAcceptsFoliage:1;
+
+	INT TranslucencySortPriority;
+
+	BITFIELD CastShadow:1;
+	BITFIELD bForceDirectLightMap:1;
+	BITFIELD bCastDynamicShadow:1;
+	BITFIELD bCastHiddenShadow:1;
+	BITFIELD bAcceptsLights:1;
+	BITFIELD bAcceptsDynamicLights:1;
+
+	FLightingChannelContainer LightingChannels;
+
+	BITFIELD bUsePrecomputedShadows:1;
+	BITFIELD bCullModulatedShadowOnBackfaces:1;
+	BITFIELD CollideActors:1;
+	BITFIELD BlockActors:1;
+	BITFIELD BlockZeroExtent:1;
+	BITFIELD BlockNonZeroExtent:1;
+	BITFIELD BlockRigidBody:1;
+	BITFIELD RigidBodyIgnorePawns:1;
+
+	BYTE RBChannel;
+	FRBCollisionChannelContainer RBCollideWithChannels;
+
+	BITFIELD bDisableAllRigidBody:1;
+	BITFIELD bNotifyRigidBodyCollision:1;
+	BITFIELD bFluidDrain:1;
+	BITFIELD bFluidTwoWay:1;
+	BITFIELD bIgnoreRadialImpulse:1;
+	BITFIELD bIgnoreRadialForce:1;
+	BITFIELD bIgnoreForceField:1;
+	BITFIELD bUseCompartment:1;
+	BITFIELD AlwaysLoadOnClient:1;
+	BITFIELD AlwaysLoadOnServer:1;
+	BITFIELD bIgnoreHiddenActorsMembership:1;
+	BITFIELD bWasSNFiltered:1;
+
+	TArrayNoInit<class FOctreeNode*> OctreeNodes;
+	UPhysicalMaterial* PhysMaterialOverride;
+	class URB_BodyInstance* BodyInstance;
+	BYTE RBDominanceGroup;
+	FMatrix CachedParentToWorld;
+	FVector Translation;
+	FRotator Rotation;
+	FLOAT Scale;
+	FVector Scale3D;
+
+	BITFIELD AbsoluteTranslation:1;
+	BITFIELD AbsoluteRotation:1;
+	BITFIELD AbsoluteScale:1;
+
+	FLOAT LastSubmitTime;
+	FLOAT LastRenderTime;
+	BITFIELD PendingRenderCommandExecution:1;
+	SCRIPT_ALIGN;
+	FLOAT ScriptRigidBodyCollisionThreshold;
+#else
 
 	INT Tag;
 	FBoxSphereBounds Bounds;
@@ -920,6 +1050,7 @@ public:
 	 * this PrimitiveComponent occurs and the relative velocity is greater than or equal to this
 	 */
 	FLOAT ScriptRigidBodyCollisionThreshold;
+#endif
 
 	// Should this Component be in the Octree for collision
 	UBOOL ShouldCollide() const;
@@ -933,10 +1064,14 @@ public:
 	/**
 	 * Returns True if a primitive cannot move or be destroyed during gameplay, and can thus cast and receive static shadowing.
 	 */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UBOOL HasStaticShadowing() const;
+#else
 	FORCEINLINE UBOOL HasStaticShadowing() const
 	{
 		return bUsePrecomputedShadows;
 	}
+#endif
 
 	/**
 	 * Returns whether this primitive should render selection.
@@ -945,7 +1080,11 @@ public:
 	 */
 	virtual UBOOL ShouldRenderSelected() const
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		return IsOwnerSelected();
+#else
 		return IsOwnerSelected() && bSelectable;
+#endif
 	}
 
 	/**
@@ -992,16 +1131,18 @@ public:
 	/**
 	 * Called when this actor component has moved, allowing it to discard statically cached lighting information.
 	 */
-	virtual void InvalidateLightingCache() 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void InvalidateLightingCache()
 	{
 		VisibilityId = INDEX_NONE;
 	}
+#endif
 
 	/**
 	 * Function that gets called from within Map_Check to allow this actor to check itself
 	 * for any potential errors and register them with map check dialog.
 	 */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 	virtual void CheckForErrors();
 #endif
 
@@ -1247,7 +1388,9 @@ public:
 			if( PointCheck(*Hit, OtherBoxCenter, OtherBoxExtent, OtherTraceFlags) == 0 )
 			{
 				Hit->Component = Other;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				Hit->SourceComponent = this;
+#endif
 				return TRUE;
 			}
 		}
@@ -1262,7 +1405,9 @@ public:
 			if( Other->PointCheck(*Hit, MyBoxCenter, MyBoxExtent, MyTraceFlags) == 0 )
 			{
 				Hit->Component = Other;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				Hit->SourceComponent = this;
+#endif
 				return TRUE;
 			}
 		}
@@ -1329,6 +1474,9 @@ public:
 
 	DECLARE_FUNCTION(execSetHidden);
 	DECLARE_FUNCTION(execSetOwnerNoSee);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execSetOwnerNoSeeWithShadow);
+#endif
 	DECLARE_FUNCTION(execSetOnlyOwnerSee);
 	DECLARE_FUNCTION(execSetIgnoreOwnerHidden);
 	DECLARE_FUNCTION(execSetShadowParent);
@@ -1348,7 +1496,9 @@ public:
 	DECLARE_FUNCTION(execSetScale3D);
 	DECLARE_FUNCTION(execSetAbsolute);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	DECLARE_FUNCTION(execGetPosition);
+#endif
 	DECLARE_FUNCTION(execGetRotation);
 
 	DECLARE_FUNCTION(execClosestPointOnComponentToPoint)
@@ -1412,6 +1562,7 @@ protected:
 		return TRUE;
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/**
     * Only valid for cases when the primitive will be reattached
 	* @return	TRUE if the base primitive component should handle reattaching decals when the primitive is attached
@@ -1420,6 +1571,7 @@ protected:
 	{
 		return bAllowDecalAutomaticReAttach;
 	}
+#endif
 
 	/** Internal function that updates physics objects to match the RBChannel/RBCollidesWithChannel info. */
 	virtual void UpdatePhysicsToRBChannels();
@@ -1457,6 +1609,9 @@ public:
 	virtual void PostCrossLevelFixup();
 
 	virtual void SetOwnerNoSee(UBOOL bNewOwnerNoSee);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void SetOwnerNoSeeWithShadow(UBOOL bNewOwnerNoSeeWithShadow);
+#endif
 	virtual void SetOnlyOwnerSee(UBOOL bNewOnlyOwnerSee);
 	virtual void SetIgnoreOwnerHidden(UBOOL bNewIgnoreOwnerHidden);
 
@@ -1611,6 +1766,10 @@ class UBrushComponent : public UPrimitiveComponent
 
 	/** Physics engine shapes created for this BrushComponent. */
 	class NxActorDesc*			BrushPhysDesc;
+#if UE3_GENERIC_EDITOR
+	struct UE3CollisionGeometry* EditorBrushGeometry;
+	FVector EditorBrushGeometryScale;
+#endif
 
 	/** Cached brush convex-mesh data for use with the physics engine. */
 	FKCachedConvexData			CachedPhysBrushData;
@@ -1706,8 +1865,10 @@ class UCylinderComponent : public UPrimitiveComponent
 	/** If TRUE, this cylinder will always draw when SHOW_Collision is on, even if CollideActors is FALSE. */
 	BITFIELD	bDrawNonColliding:1;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** If TRUE, this cylinder will always draw when the actor is selected. */
 	BITFIELD	bAlwaysRenderIfSelected:1;
+#endif
 		
 	// UPrimitiveComponent interface.
 
@@ -1784,12 +1945,18 @@ class UDrawSphereComponent : public UPrimitiveComponent
 	DECLARE_CLASS_NOEXPORT(UDrawSphereComponent,UPrimitiveComponent,0,Engine);
 
 	FColor				SphereColor;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UMaterial*			SphereMaterial;
+#else
 	UMaterialInterface*	SphereMaterial;
+#endif
 	FLOAT				SphereRadius;
 	INT					SphereSides;
 	BITFIELD			bDrawWireSphere:1;
 	BITFIELD			bDrawLitSphere:1;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	BITFIELD			bDrawOnlyIfSelected:1;
+#endif
 
 	// UPrimitiveComponent interface.
 	/**
@@ -1799,12 +1966,14 @@ class UDrawSphereComponent : public UPrimitiveComponent
 	virtual FPrimitiveSceneProxy* CreateSceneProxy();
 	virtual void UpdateBounds();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** 
 	 * Retrieves the materials used in this component 
 	 * 
 	 * @param OutMaterials	The list of used materials.
 	 */
 	virtual void GetUsedMaterials( TArray<UMaterialInterface*>& OutMaterials ) const; 
+#endif
 };
 
 //
@@ -1981,3 +2150,7 @@ class UDrawQuadComponent : public UPrimitiveComponent
 	virtual void Render(const FSceneView* View,class FPrimitiveDrawInterface* PDI);
 	virtual void UpdateBounds();
 };
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#pragma pack(pop)
+#endif

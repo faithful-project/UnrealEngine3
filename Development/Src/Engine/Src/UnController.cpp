@@ -13,10 +13,150 @@
 #include "EngineUserInterfaceClasses.h"
 #include "EngineUIPrivateClasses.h"
 #include "EngineSoundClasses.h"
-#include "EngineAudioDeviceClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "EnginePlatformInterfaceClasses.h"
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(AController) == 0x2cc);
+static_assert(offsetof(AController, Pawn) == 0x1c0);
+static_assert(offsetof(AController, PlayerReplicationInfo) == 0x1c4);
+static_assert(offsetof(AController, PlayerNum) == 0x1c8);
+static_assert(offsetof(AController, NextController) == 0x1cc);
+static_assert(offsetof(AController, MoveTarget) == 0x1e0);
+static_assert(offsetof(AController, Destination) == 0x1e4);
+static_assert(offsetof(AController, Focus) == 0x1fc);
+static_assert(offsetof(AController, AdjustLoc) == 0x210);
+static_assert(offsetof(AController, LaneOffset) == 0x2b4);
+static_assert(sizeof(AAIController) == 0x2e4);
+#endif
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+
+static_assert(sizeof(APlayerController) == 0x528);
+static_assert(offsetof(APlayerController, Player) == 0x2cc);
+static_assert(offsetof(APlayerController, PlayerCamera) == 0x2d0);
+static_assert(offsetof(APlayerController, ViewTarget) == 0x304);
+static_assert(offsetof(APlayerController, RealViewTarget) == 0x308);
+static_assert(offsetof(APlayerController, HearSoundActiveComponents) == 0x4f8);
+static_assert(offsetof(APlayerController, HearSoundPoolComponents) == 0x504);
+
+namespace
+{
+	struct FRetailControllerNative
+	{
+		const TCHAR* Name;
+		Native Function;
+	};
+
+	template <SIZE_T Count>
+	const Native* FindControllerNative(const TCHAR* Name, const FRetailControllerNative (&Entries)[Count])
+	{
+		for (const FRetailControllerNative& Entry : Entries)
+		{
+			if (appStrcmp(Entry.Name, Name) == 0)
+			{
+				return &Entry.Function;
+			}
+		}
+		return NULL;
+	}
+
+	const Native* FindBaseControllerNative(const TCHAR* Name)
+	{
+		static const FRetailControllerNative Entries[] =
+		{
+			{ TEXT("intAControllerexecStopLatentExecution"), static_cast<Native>(&AController::execStopLatentExecution) },
+			{ TEXT("intAControllerexecInLatentExecution"), static_cast<Native>(&AController::execInLatentExecution) },
+			{ TEXT("intAControllerexecEndClimbLadder"), static_cast<Native>(&AController::execEndClimbLadder) },
+			{ TEXT("intAControllerexecWaitForLanding"), static_cast<Native>(&AController::execWaitForLanding) },
+			{ TEXT("intAControllerexecPickWallAdjust"), static_cast<Native>(&AController::execPickWallAdjust) },
+			{ TEXT("intAControllerexecActorReachable"), static_cast<Native>(&AController::execActorReachable) },
+			{ TEXT("intAControllerexecPointReachable"), static_cast<Native>(&AController::execPointReachable) },
+			{ TEXT("intAControllerexecFindPathToIntercept"), static_cast<Native>(&AController::execFindPathToIntercept) },
+			{ TEXT("intAControllerexecFindRandomDest"), static_cast<Native>(&AController::execFindRandomDest) },
+			{ TEXT("intAControllerexecFindPathTowardNearest"), static_cast<Native>(&AController::execFindPathTowardNearest) },
+			{ TEXT("intAControllerexecFindPathToward"), static_cast<Native>(&AController::execFindPathToward) },
+			{ TEXT("intAControllerexecFindPathTo"), static_cast<Native>(&AController::execFindPathTo) },
+			{ TEXT("intAControllerexecFinishRotation"), static_cast<Native>(&AController::execFinishRotation) },
+			{ TEXT("intAControllerexecMoveToward"), static_cast<Native>(&AController::execMoveToward) },
+			{ TEXT("intAControllerexecMoveTo"), static_cast<Native>(&AController::execMoveTo) },
+			{ TEXT("intAControllerexecPickTarget"), static_cast<Native>(&AController::execPickTarget) },
+			{ TEXT("intAControllerexecCanSeeByPoints"), static_cast<Native>(&AController::execCanSeeByPoints) },
+			{ TEXT("intAControllerexecCanSee"), static_cast<Native>(&AController::execCanSee) },
+			{ TEXT("intAControllerexecLineOfSightTo"), static_cast<Native>(&AController::execLineOfSightTo) },
+			{ TEXT("intAControllerexecGetTeamNum"), static_cast<Native>(&AActor::execGetTeamNum) },
+			{ TEXT("intAControllerexecBeyondFogDistance"), static_cast<Native>(&AController::execBeyondFogDistance) },
+			{ TEXT("intAControllerexecRouteCache_RemoveIndex"), static_cast<Native>(&AController::execRouteCache_RemoveIndex) },
+			{ TEXT("intAControllerexecRouteCache_RemoveItem"), static_cast<Native>(&AController::execRouteCache_RemoveItem) },
+			{ TEXT("intAControllerexecRouteCache_InsertItem"), static_cast<Native>(&AController::execRouteCache_InsertItem) },
+			{ TEXT("intAControllerexecRouteCache_AddItem"), static_cast<Native>(&AController::execRouteCache_AddItem) },
+			{ TEXT("intAControllerexecRouteCache_Empty"), static_cast<Native>(&AController::execRouteCache_Empty) },
+			{ TEXT("intAControllerexecIsLocalPlayerController"), static_cast<Native>(&AController::execIsLocalPlayerController) },
+		};
+		return FindControllerNative(Name, Entries);
+	}
+
+	const Native* FindPlayerControllerNative(const TCHAR* Name)
+	{
+		static const FRetailControllerNative Entries[] =
+		{
+			{ TEXT("intAPlayerControllerexecIsShowingSubtitles"), static_cast<Native>(&APlayerController::execIsShowingSubtitles) },
+			{ TEXT("intAPlayerControllerexecSetShowSubtitles"), static_cast<Native>(&APlayerController::execSetShowSubtitles) },
+			{ TEXT("intAPlayerControllerexecGetPlayerControllerFromNetId"), static_cast<Native>(&APlayerController::execGetPlayerControllerFromNetId) },
+			{ TEXT("intAPlayerControllerexecIsPlayerMuted"), static_cast<Native>(&APlayerController::execIsPlayerMuted) },
+			{ TEXT("intAPlayerControllerexecClientFlushLevelStreaming"), static_cast<Native>(&APlayerController::execClientFlushLevelStreaming) },
+			{ TEXT("intAPlayerControllerexecServerUpdateLevelVisibility"), static_cast<Native>(&APlayerController::execServerUpdateLevelVisibility) },
+			{ TEXT("intAPlayerControllerexecClientUpdateLevelStreamingStatus"), static_cast<Native>(&APlayerController::execClientUpdateLevelStreamingStatus) },
+			{ TEXT("intAPlayerControllerexecGetViewTarget"), static_cast<Native>(&APlayerController::execGetViewTarget) },
+			{ TEXT("intAPlayerControllerexecSetViewTarget"), static_cast<Native>(&APlayerController::execSetViewTarget) },
+			{ TEXT("intAPlayerControllerexecIsLocalPlayerController"), static_cast<Native>(&AController::execIsLocalPlayerController) },
+			{ TEXT("intAPlayerControllerexecHasClientLoadedCurrentWorld"), static_cast<Native>(&APlayerController::execHasClientLoadedCurrentWorld) },
+			{ TEXT("intAPlayerControllerexecServerNotifyLoadedWorld"), static_cast<Native>(&APlayerController::execServerNotifyLoadedWorld) },
+			{ TEXT("intAPlayerControllerexecGetPooledAudioComponent"), static_cast<Native>(&APlayerController::execGetPooledAudioComponent) },
+			{ TEXT("intAPlayerControllerexecHearSoundFinished"), static_cast<Native>(&APlayerController::execHearSoundFinished) },
+			{ TEXT("intAPlayerControllerexecIsMouseAvailable"), static_cast<Native>(&APlayerController::execIsMouseAvailable) },
+			{ TEXT("intAPlayerControllerexecIsKeyboardAvailable"), static_cast<Native>(&APlayerController::execIsKeyboardAvailable) },
+			{ TEXT("intAPlayerControllerexecSetUseTiltForwardAndBack"), static_cast<Native>(&APlayerController::execSetUseTiltForwardAndBack) },
+			{ TEXT("intAPlayerControllerexecSetOnlyUseControllerTiltInput"), static_cast<Native>(&APlayerController::execSetOnlyUseControllerTiltInput) },
+			{ TEXT("intAPlayerControllerexecSetControllerTiltActive"), static_cast<Native>(&APlayerController::execSetControllerTiltActive) },
+			{ TEXT("intAPlayerControllerexecSetControllerTiltDesiredIfAvailable"), static_cast<Native>(&APlayerController::execSetControllerTiltDesiredIfAvailable) },
+			{ TEXT("intAPlayerControllerexecIsControllerTiltActive"), static_cast<Native>(&APlayerController::execIsControllerTiltActive) },
+			{ TEXT("intAPlayerControllerexecCleanUpAudioComponents"), static_cast<Native>(&APlayerController::execCleanUpAudioComponents) },
+			{ TEXT("intAPlayerControllerexecFindStairRotation"), static_cast<Native>(&APlayerController::execFindStairRotation) },
+			{ TEXT("intAPlayerControllerexecCheckSpeedHack"), static_cast<Native>(&APlayerController::execCheckSpeedHack) },
+			{ TEXT("intAPlayerControllerexecServerProcessConvolve"), static_cast<Native>(&APlayerController::execServerProcessConvolve) },
+			{ TEXT("intAPlayerControllerexecClientConvolve"), static_cast<Native>(&APlayerController::execClientConvolve) },
+			{ TEXT("intAPlayerControllerexecSetAudioGroupVolume"), static_cast<Native>(&APlayerController::execSetAudioGroupVolume) },
+			{ TEXT("intAPlayerControllerexecSetAllowMatureLanguage"), static_cast<Native>(&APlayerController::execSetAllowMatureLanguage) },
+			{ TEXT("intAPlayerControllerexecPasteFromClipboard"), static_cast<Native>(&APlayerController::execPasteFromClipboard) },
+			{ TEXT("intAPlayerControllerexecCopyToClipboard"), static_cast<Native>(&APlayerController::execCopyToClipboard) },
+			{ TEXT("intAPlayerControllerexecGetDefaultURL"), static_cast<Native>(&APlayerController::execGetDefaultURL) },
+			{ TEXT("intAPlayerControllerexecUpdateURL"), static_cast<Native>(&APlayerController::execUpdateURL) },
+			{ TEXT("intAPlayerControllerexecClientTravel"), static_cast<Native>(&APlayerController::execClientTravel) },
+			{ TEXT("intAPlayerControllerexecConsoleCommand"), static_cast<Native>(&AActor::execConsoleCommand) },
+			{ TEXT("intAPlayerControllerexecGetServerNetworkAddress"), static_cast<Native>(&APlayerController::execGetServerNetworkAddress) },
+			{ TEXT("intAPlayerControllerexecGetPlayerNetworkAddress"), static_cast<Native>(&APlayerController::execGetPlayerNetworkAddress) },
+			{ TEXT("intAPlayerControllerexecSetNetSpeed"), static_cast<Native>(&APlayerController::execSetNetSpeed) },
+		};
+		return FindControllerNative(Name, Entries);
+	}
+}
+
+void InitializeRetailControllerRegistrant(INT& Lookup)
+{
+	AController::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindBaseControllerNative);
+}
+
+void InitializeRetailPlayerControllerRegistrant(INT& Lookup)
+{
+	APlayerController::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindPlayerControllerNative);
+}
+#endif
 
 IMPLEMENT_CLASS(UCheatManager);
 
@@ -169,6 +309,7 @@ void AController::Spawned()
 }
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Called when a Controller is garbage collected. Fixes up WorldInfo's ControllerList appropriately */
 void AController::BeginDestroy()
 {
@@ -196,6 +337,7 @@ void AController::BeginDestroy()
 	NextController = NULL;
 	Super::BeginDestroy();
 }
+#endif
 
 /** returns whether this controller is a local controller.
 * @RETURN true always for non-playercontroller
@@ -327,12 +469,14 @@ void APlayerController::ClientUpdateLevelStreamingStatus(FName PackageName, UBOO
 					LevelStreamingObject = CurrentLevelStreamingObject;
 					if (LevelStreamingObject != NULL)
 					{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 						// If we're unloading any levels, we need to request a one frame delay of garbage collection to make sure it happens after the level is actually unloaded
 						if (LevelStreamingObject->bShouldBeLoaded && !bNewShouldBeLoaded)
 						{
 							GWorld->DelayGarbageCollection();
 						}
 
+#endif
 						LevelStreamingObject->bShouldBeLoaded		= bNewShouldBeLoaded;
 						LevelStreamingObject->bShouldBeVisible		= bNewShouldBeVisible;
 						LevelStreamingObject->bShouldBlockOnLoad	= bNewShouldBlockOnLoad;
@@ -405,6 +549,7 @@ void APlayerController::ServerUpdateLevelVisibility(FName PackageName, UBOOL bIs
 	}
 }
 
+#if !UE3_RETAIL_TD
 void APlayerController::ClientAddTextureStreamingLoc(FVector InLoc, FLOAT Duration, UBOOL bOverrideLocation )
 {
 	if (GStreamingManager != NULL)
@@ -412,7 +557,7 @@ void APlayerController::ClientAddTextureStreamingLoc(FVector InLoc, FLOAT Durati
 		GStreamingManager->AddViewSlaveLocation(InLoc, 1.0f, bOverrideLocation, Duration);
 	}
 }
-
+#endif
 /** Whether or not to allow mature language **/
 void APlayerController::SetAllowMatureLanguage( UBOOL bAllowMatureLanguge )
 {
@@ -1113,22 +1258,38 @@ ANavigationPoint* AController::FindRandomDest()
 
 void AController::SetFocalPoint( FVector FP, UBOOL bOffsetFromBase )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FocalPoint = FP;
+#else
 	FocalPosition.Set( (bOffsetFromBase && Pawn != NULL) ? Pawn->Base : NULL, FP );
+#endif
 }
 
 FVector AController::GetFocalPoint()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return FocalPoint;
+#else
 	return *FocalPosition;
+#endif
 }
 
 void AController::SetDestinationPosition( FVector Dest, UBOOL bOffsetFromBase )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Destination = Dest;
+#else
 	DestinationPosition.Set( (bOffsetFromBase && Pawn != NULL) ? Pawn->Base : NULL, Dest );
+#endif
 }
 
 FVector AController::GetDestinationPosition()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return Destination;
+#else
 	return *DestinationPosition;
+#endif
 }
 
 
@@ -1139,12 +1300,20 @@ void AController::SetAdjustLocation(FVector NewLoc, UBOOL bAdjust, UBOOL bOffset
 void AAIController::SetAdjustLocation(FVector NewLoc, UBOOL bAdjust, UBOOL bOffsetFromBase)
 {
 	bAdjusting = bAdjust;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	AdjustLoc = NewLoc;
+#else
 	AdjustPosition.Set( (bOffsetFromBase && Pawn != NULL) ? Pawn->Base : NULL, NewLoc );
+#endif
 }
 
 FVector AController::GetAdjustLocation()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return AdjustLoc;
+#else
 	return *AdjustPosition;
+#endif
 }
 
 
@@ -1173,13 +1342,20 @@ void AController::execMoveTo(FFrame& Stack, RESULT_DECL)
 {
 	P_GET_VECTOR(dest);
 	P_GET_ACTOR_OPTX(viewfocus, NULL);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_UBOOL_OPTX(bShouldWalk, Pawn != NULL ? Pawn->eventGetIsWalkingFlagSet() : FALSE);
+	P_FINISH;
+	MoveTo(dest, viewfocus, bShouldWalk);
+#else
 	P_GET_FLOAT_OPTX(DesiredOffset,0.f);
 	P_GET_UBOOL_OPTX(bShouldWalk, (Pawn != NULL) ? Pawn->bIsWalking : 0);
 	P_FINISH;
 
 	MoveTo(dest,viewfocus,DesiredOffset,bShouldWalk);
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * execMoveToDirectNonPathPos
  * - should be used when moving directly to a goal location (e.g. not following a path)
@@ -1199,29 +1375,50 @@ void AController::execMoveToDirectNonPathPos(FFrame& Stack, RESULT_DECL)
 
 	MoveTo(dest,viewfocus,DesiredOffset,bShouldWalk);
 }
+#endif
 
 /** 
   * Controller sets pawns acceleration to move toward the specified destination dest.
   * Note that setting bPreciseDestination (Controller property) will result in more exactly reaching the destination position, by fine tuning the pawn velocity in APawn::CalcVelocity().
   */
+#if UE3_RETAIL_NATIVE_LOOKUP
+void AController::MoveTo(const FVector& dest, AActor* viewfocus, UBOOL bShouldWalk)
+#else
 void AController::MoveTo(const FVector& dest, AActor* viewfocus, FLOAT DesiredOffset, UBOOL bShouldWalk)
+#endif
 {
 	if ( !Pawn )
 		return;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if ( bShouldWalk != Pawn->eventGetIsWalkingFlagSet() )
+#else
 	if ( bShouldWalk != Pawn->bIsWalking )
+#endif
 		Pawn->eventSetWalking(bShouldWalk);
 	FVector MoveDir = dest - Pawn->Location;
 
 	MoveTarget = NULL;
 	Pawn->bReducedSpeed = FALSE;
 	Pawn->DesiredSpeed = Pawn->MaxDesiredSpeed;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Pawn->DestinationOffset = 0.f;
+#else
 	Pawn->DestinationOffset = DesiredOffset;
+#endif
 	Pawn->NextPathRadius = 0.f;
 	Focus = viewfocus;
-	Pawn->setMoveTimer(MoveDir); 
+	Pawn->setMoveTimer(MoveDir);
 	GetStateFrame()->LatentAction = AI_PollMoveTo;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Destination = dest;
+	if (!Focus && !bIgnoreMovementFocus)
+	{
+		FocalPoint = Destination;
+	}
+	bAdjusting = FALSE;
+#else
 	UBOOL bBasedDest = FALSE;
 	FCheckResult Hit;
 	if( !GWorld->SingleLineCheck( Hit, Pawn, dest + FVector(0,0,-100), dest, TRACE_World ) )
@@ -1237,12 +1434,19 @@ void AController::MoveTo(const FVector& dest, AActor* viewfocus, FLOAT DesiredOf
 	{
 		SetFocalPoint( GetDestinationPosition(), bBasedDest );
 	}
+#endif
 	CurrentPath = NULL;
 	NextRoutePath = NULL;
 	Pawn->ClearSerpentine();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	bAdvancedTactics = FALSE;
+	AdjustLoc = Destination;
+	Pawn->moveToward(Destination, NULL);
+#else
 	SetAdjustLocation( GetDestinationPosition(), FALSE );
 	bAdvancedTactics = FALSE;
 	Pawn->moveToward(GetDestinationPosition(), NULL);
+#endif
 }
 
 void AController::execPollMoveTo( FFrame& Stack, RESULT_DECL )
@@ -1254,6 +1458,9 @@ void AController::execPollMoveTo( FFrame& Stack, RESULT_DECL )
 	}
 	if ( bAdjusting )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		bAdjusting = !Pawn->moveToward(AdjustLoc, NULL);
+#else
 		bAdjusting = !Pawn->moveToward(GetAdjustLocation(), NULL);
 		if( !bAdjusting )
 		{
@@ -1262,11 +1469,16 @@ void AController::execPollMoveTo( FFrame& Stack, RESULT_DECL )
 				return;
 			}
 		}
+#endif
 	}
 	if (!bAdjusting)
 	{
 		PrePollMove();
-		if( Pawn == NULL || Pawn->moveToward(GetDestinationPosition(), NULL))
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (Pawn == NULL || Pawn->moveToward(Destination, NULL))
+#else
+		if (Pawn == NULL || Pawn->moveToward(GetDestinationPosition(), NULL))
+#endif
 		{
 			PollMoveComplete();
 		}
@@ -1280,10 +1492,12 @@ IMPLEMENT_FUNCTION( AController, AI_PollMoveTo, execPollMoveTo);
 
 void AController::PollMoveComplete()
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if( Pawn != NULL )
 	{
 		Pawn->Acceleration = FVector::ZeroVector;
 	}
+#endif
 	GetStateFrame()->LatentAction = 0;
 }
 
@@ -1347,7 +1561,11 @@ void AController::execMoveToward(FFrame& Stack, RESULT_DECL)
 	P_GET_ACTOR_OPTX(viewfocus, NULL);
 	P_GET_FLOAT_OPTX(DesiredOffset, 0.f);
 	P_GET_UBOOL_OPTX(bStrafe, FALSE);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	P_GET_UBOOL_OPTX(bShouldWalk, Pawn != NULL ? Pawn->eventGetIsWalkingFlagSet() : FALSE);
+#else
 	P_GET_UBOOL_OPTX(bShouldWalk, (Pawn != NULL) ? Pawn->bIsWalking : 0);
+#endif
 	P_FINISH;
 
 	MoveToward(goal,viewfocus,DesiredOffset,bStrafe,bShouldWalk);
@@ -1361,14 +1579,28 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 		return;
 	}
 
-	if( bShouldWalk != Pawn->bIsWalking )
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if ( bShouldWalk != Pawn->eventGetIsWalkingFlagSet() )
+#else
+	if ( bShouldWalk != Pawn->bIsWalking )
+#endif
 	{
 		Pawn->eventSetWalking( bShouldWalk );
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const FVector GoalDelta = goal->Location - Pawn->Location;
+#endif
 	Pawn->bReducedSpeed = false;
 	Pawn->DesiredSpeed = Pawn->MaxDesiredSpeed;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	MoveTarget = goal;
+	if (!bIgnoreMovementFocus)
+	{
+		Focus = viewfocus ? viewfocus : goal;
+	}
+#else
 	MoveTarget = goal;
 	Focus = viewfocus ? viewfocus : goal;
 
@@ -1384,22 +1616,44 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 
 	UBOOL bAllowAdvancedTactics = (MoveTimer > -1.f);
 
+#endif
+
 	if( goal->GetAPawn() )
 	{
-		MoveTimer = MaxMoveTowardPawnTargetTime; //max before re-assess movetoward
+#if UE3_RETAIL_NATIVE_LOOKUP
+		constexpr FLOAT PawnMoveReassessmentSeconds = 1.2f;
+		MoveTimer = PawnMoveReassessmentSeconds;
+#else
+		MoveTimer = MaxMoveTowardPawnTargetTime;
+#endif
 	}
 	else
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		Pawn->setMoveTimer(GoalDelta);
+#else
 		FVector Move = goal->GetDestination( this ) - Pawn->Location;
 		Pawn->setMoveTimer(Move);
+#endif
 	}
 
 	SetDestinationPosition( MoveTarget->GetDestination( this ), (Pawn->Base == MoveTarget->Base) );
 	GetStateFrame()->LatentAction = AI_PollMoveToward;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	bAdjusting = FALSE;
+	AdjustLoc = GetDestinationPosition();
+#else
 	SetAdjustLocation( GetDestinationPosition(), FALSE );
+#endif
 	Pawn->ClearSerpentine();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	bAdvancedTactics = bStrafe && ((PlayerReplicationInfo && PlayerReplicationInfo->bHasFlag) ||
+		bForceStrafe || GWorld->GetNetMode() != NM_Standalone ||
+		GWorld->GetTimeSeconds() - Pawn->LastRenderTime < 5.f || bSoaking);
+#else
 	bAdvancedTactics = bStrafe && bAllowAdvancedTactics && ( bForceStrafe || (GWorld->GetNetMode() != NM_Standalone) || (GWorld->GetTimeSeconds() - Pawn->LastRenderTime < 5.f) || bSoaking );
+#endif
 	bUsingPathLanes = FALSE;
 	LaneOffset = 0.f;
 
@@ -1408,7 +1662,9 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 	// based on the reachspec
 	ANavigationPoint *NavGoal = Cast<ANavigationPoint>(MoveTarget);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	FLOAT NewDestinationOffset = 0.f;
+#endif
 	CurrentPath = NULL;
 	NextRoutePath = NULL;
 	if ( NavGoal )
@@ -1446,7 +1702,11 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 				{
 					// Otherwise, reset destination in case move prep has changed MoveTarget
 					SetDestinationPosition( MoveTarget->GetDestination( this ) );
+#if UE3_RETAIL_NATIVE_LOOKUP
+					AdjustLoc = GetDestinationPosition();
+#else
 					SetAdjustLocation( GetDestinationPosition(), FALSE );
+#endif
 				}
 
 				FVector Dest = GetDestinationPosition();
@@ -1470,11 +1730,17 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 							}
 							if ( !StartFPN->CylinderComponent->LineCheck(Hit,Dest, Start,FVector(0.f,0.f,0.f),0) )
 							{
+#if UE3_RETAIL_NATIVE_LOOKUP
+								bAdjusting = TRUE;
+								AdjustLoc = Hit.Location;
+#else
 								SetAdjustLocation( Hit.Location, TRUE );
+#endif
 							}
 						}
 					}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					// if other AI pawns are using this path, use path lanes
 					if(ShouldUsePathLanes())
 					{
@@ -1536,7 +1802,7 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 							}
 						}
 					}// if ShouldUsePathLanes
-
+#endif
 				}
 			}
 		}
@@ -1553,13 +1819,22 @@ void AController::MoveToward(AActor* goal, AActor* viewfocus, FLOAT DesiredOffse
 			}
 			if( NavGoal != RouteGoal )
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				// Retail advances the stream here but uses only the requested offset.
+				appFrand();
+#else
 				NewDestinationOffset = (0.7f + 0.3f * appFrand()) * 
 											::Max(0.f, Pawn->NextPathRadius - Pawn->CylinderComponent->CollisionRadius);
+#endif
 			}
 		}
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Pawn->DestinationOffset = DesiredOffset;
+#else
 	Pawn->DestinationOffset = (DesiredOffset == 0.f) ? NewDestinationOffset : DesiredOffset;
+#endif
 	Pawn->NextPathRadius = 0.f;
 
 	if( !bPreparingMove )
@@ -1605,24 +1880,19 @@ UReachSpec* AController::GetNextRoutePath( ANavigationPoint *NavGoal )
 FVector AActor::GetDestination(AController* C)
 {
 	FVector Dest = Location;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (C != NULL && C->Pawn != NULL && C->Pawn->bModifyNavPointDest)
 	{
 		Dest += C->Pawn->AdjustDestination(this, Dest);
 	}
+#endif
 	return Dest;
 }
-#if 0
-#define RESET_REASON(REASON) \
-	debugf(TEXT("(GT:%.2f) %s resetting latent action for poll movetoward because %s "),GWorld->GetTimeSeconds(),*GetName(),TEXT(REASON));
-#else
-#define RESET_REASON(REASON)
-#endif
 
 void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 {
 	if( !MoveTarget || !Pawn || ((MoveTimer < 0.f) && (Pawn->Physics != PHYS_Falling)) )
-	{	
-		RESET_REASON("MoveTimer?");
+	{
 		PollMoveComplete();
 		return;
 	}
@@ -1632,6 +1902,9 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 	// check if adjusting around an obstacle
 	if ( bAdjusting )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		bAdjusting = !Pawn->moveToward(AdjustLoc, MoveTarget);
+#else
 		bAdjusting = !Pawn->moveToward(GetAdjustLocation(), MoveTarget);
 		if( !bAdjusting )
 		{
@@ -1640,10 +1913,10 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 				return;
 			}
 		}
+#endif
 	}
 	if ( !MoveTarget || !Pawn )
 	{
-		RESET_REASON("!MoveTarget || !Pawn");
 		PollMoveComplete();
 		return;
 	}
@@ -1651,7 +1924,6 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 	{
 		if ( Pawn->ReachedDestination(Pawn->Location,MoveTarget->Location, MoveTarget) )
 		{
-			RESET_REASON("Reached Destination");
 			PollMoveComplete();
 			return;
 		}
@@ -1664,8 +1936,14 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 	if ( !bAdjusting )
 	{
 		// set destination to current movetarget location
-		FVector StartingDest = MoveTarget->GetDestination(this);
+#if UE3_RETAIL_NATIVE_LOOKUP
+		Destination = MoveTarget->GetDestination(this);
+		const FVector StartingDest = Destination;
+		FVector& Dest = Destination;
+#else
+		const FVector StartingDest = MoveTarget->GetDestination(this);
 		FVector Dest = StartingDest;
+#endif
 		FLOAT MoveTargetRadius, MoveTargetHeight;
 		MoveTarget->GetBoundingCylinder(MoveTargetRadius, MoveTargetHeight);
 
@@ -1706,16 +1984,21 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 		{
 			Dest = Dest - MoveTargetRadius * Pawn->Floor;
 		}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		SetDestinationPosition( Dest );
+#endif
 
 		FLOAT oldDesiredSpeed = Pawn->DesiredSpeed;
 
 		PrePollMove();
 
 		// move to movetarget
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (Pawn->moveToward(Destination, MoveTarget))
+#else
 		if (Pawn->moveToward(GetDestinationPosition(), MoveTarget))
+#endif
 		{
-			RESET_REASON("Pawn->moveToward returned TRUE");
 			PollMoveComplete();
 		}
 		else if ( MoveTarget && Pawn && (Pawn->Physics == PHYS_Walking) )
@@ -1734,7 +2017,6 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 					GWorld->SingleLineCheck(Hit, Pawn, GetDestinationPosition(), Pawn->Location, TRACE_World|TRACE_StopAtAnyHit);
 					if ( (Hit.Time < 1.f) && (Hit.Actor != MoveTarget) )
 					{
-						RESET_REASON("I seem to be stuck above destination position");
 						PollMoveComplete();
 					}
 				}
@@ -1742,7 +2024,6 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 		}
 		if ( !MoveTarget || !Pawn )
 		{
-			RESET_REASON("!MoveTarget || !Pawn (2)");
 			PollMoveComplete();
 			return;
 		}
@@ -1758,7 +2039,11 @@ void AController::execPollMoveToward( FFrame& Stack, RESULT_DECL )
 			Pawn->DesiredSpeed = oldDesiredSpeed; //don't slow down when moving toward a pawn
 			if ( !Pawn->bCanSwim && MoveTarget->PhysicsVolume->bWaterVolume )
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				AController::FailMove();
+#else
 				FailMove();
+#endif
 			}
 		}
 	}
@@ -1869,7 +2154,11 @@ void APlayerController::UpdateViewTarget(AActor* NewViewTarget)
 	if ( OldViewTarget )
 		OldViewTarget->eventEndViewTarget(this);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (!IsLocalPlayerController() && GWorld->GetNetMode() != NM_Client)
+#else
 	if (!bPendingDelete && !IsLocalPlayerController() && WorldInfo->NetMode != NM_Client)
+#endif
 	{
 		// inform remote client via rpc
 		eventClientSetViewTarget(ViewTarget);
@@ -1928,13 +2217,14 @@ AActor* APlayerController::GetViewTarget()
 /** Set the player controller to treat NewTarget as its new view target. */
 void APlayerController::SetViewTarget(class AActor* NewViewTarget, struct FViewTargetTransitionParams TransitionParams)
 {
-	// if we're being controlled by a director track, update it with the new viewtarget 
-	// so it returns to the proper viewtarget when it finishes.
+#if !UE3_RETAIL_TD
+	// If a director track is active, restore this target when it finishes.
 	UInterpTrackInstDirector* const Director = GetControllingDirector();
 	if (Director)
 	{
 		Director->OldViewTarget = NewViewTarget;
 	}
+#endif
 
 	// Player camera overrides player controller implementation
 	if( PlayerCamera )
@@ -1979,6 +2269,7 @@ void APlayerController::SetViewTarget(class AActor* NewViewTarget, struct FViewT
 
 
 
+#if !UE3_RETAIL_TD
 /**
  * Sets the Matinee director track instance that's currently possessing this player controller
  *
@@ -1998,6 +2289,7 @@ UInterpTrackInstDirector* APlayerController::GetControllingDirector()
 {
 	return ControllingDirTrackInst;
 }
+#endif
 
 
 #define DEBUG_LOS 0
@@ -2160,7 +2452,9 @@ DWORD AController::LineOfSightTo(const AActor* Other, INT bUseLOSFlag, const FVe
 		}
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( !bSkipExtraLOSChecks )
+#endif
 	{
 		//try checking sides - look at dist to four side points, and cull furthest and closest
 		FVector Points[4];
@@ -2551,17 +2845,21 @@ void AAIController::AdjustFromWall(FVector HitNormal, AActor* HitActor)
 			}
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
  		if( NavigationHandle != NULL && NavigationHandle->HandleWallAdjust(HitNormal, HitActor) )
  		{
  			FailMove();
  			FailedMoveTarget = MoveTarget;
  			return;
  		}
+#endif
 
 		if ( bAdjusting )
 		{
 			FailMove();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			FailedMoveTarget = MoveTarget;
+#endif
 		}
 		else
 		{
@@ -2569,7 +2867,9 @@ void AAIController::AdjustFromWall(FVector HitNormal, AActor* HitActor)
 			if ( !Pawn->PickWallAdjust(HitNormal, HitActor) )
 			{
 				FailMove();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				FailedMoveTarget = MoveTarget;
+#endif
 			}
 		}
 	}
@@ -2579,7 +2879,9 @@ void APlayerController::PostScriptDestroyed()
 {
 	PlayerInput = NULL;
 	CheatManager = NULL;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	NavigationHandle = NULL;
+#endif
 	Super::PostScriptDestroyed();
 }
 
@@ -2594,7 +2896,9 @@ void AController::PostBeginPlay()
 
 void AController::PostScriptDestroyed()
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::PostScriptDestroyed();
+#endif
 	GWorld->RemoveController( this );
 }
 
@@ -2654,7 +2958,7 @@ USoundCue* APlayerController::CreateTTSSoundCue( const FString& SpokenText, clas
 {
 	//@see USeqAct_Speak::InitSpeakSoundCue
 	USoundCue* SoundCueTTS = NULL;
-#if WITH_TTS
+#if WITH_TTS && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( GEngine && GEngine->Client )
 	{
 		UAudioDevice* AudioDevice = GEngine->Client->GetAudioDevice();
@@ -2716,7 +3020,9 @@ FVector AAIController::DesiredDirection()
 void AAIController::PostScriptDestroyed()
 {
 	Super::PostScriptDestroyed();
+#if !UE3_RETAIL_TD
 	AI_PROFILER_CONTROLLER_DESTROYED( this, NULL, NAME_None );
+#endif
 }
 
 /**
@@ -2926,6 +3232,7 @@ UBOOL APlayerController::IsShowingSubtitles()
 	return GEngine->bSubtitlesEnabled;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * Determine if this player has a peer connection for the given net id
  *
@@ -3057,6 +3364,7 @@ void APlayerController::TellPeerToTravelToSession(struct FUniqueNetId ToPeerNetI
 	}
 }
 
+#endif
 /** allows the game code an opportunity to modify post processing settings
  * @param PPSettings - the post processing settings to apply
  */
@@ -3084,6 +3392,17 @@ UBOOL APlayerController::IsControllerTiltActive() const
 
 	return Retval;
 }
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void APlayerController::SetControllerTiltDesiredIfAvailable(UBOOL bActive)
+{
+	ULocalPlayer* LocalPlayer = Cast<ULocalPlayer>(Player);
+	if (LocalPlayer && LocalPlayer->ViewportClient && LocalPlayer->ViewportClient->Viewport)
+	{
+		LocalPlayer->ViewportClient->Viewport->SetControllerTiltDesiredIfAvailable(LocalPlayer->ControllerId, bActive);
+	}
+}
+#endif
 
 /**
  * sets whether or not the Tilt functionality is turned on
@@ -3150,6 +3469,10 @@ UBOOL APlayerController::IsMouseAvailable() const
 */
 BYTE AController::GetTeamNum()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return PlayerReplicationInfo != NULL && PlayerReplicationInfo->Team != NULL
+		? PlayerReplicationInfo->Team->TeamIndex : MAXBYTE;
+#else
 	if (PlayerReplicationInfo != NULL)
 	{
 		return (PlayerReplicationInfo->Team != NULL) ? PlayerReplicationInfo->Team->TeamIndex : 255;
@@ -3158,6 +3481,7 @@ BYTE AController::GetTeamNum()
 	{
 		return eventScriptGetTeamNum();
 	}
+#endif
 }
 
 BYTE ATeamInfo::GetTeamNum()
@@ -3235,6 +3559,7 @@ void AController::HearNoise(AActor* NoiseMaker, FLOAT Loudness, FName NoiseType)
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** IMPLEMENT Interface_NavigationHandle */
 FVector AController::GetEdgeZAdjust(struct FNavMeshEdgeBase* Edge)
 {
@@ -3301,8 +3626,7 @@ UBOOL AController::CanCoverSlip(ACoverLink* Link, INT SlotIdx)
 {
 	return Pawn && Pawn->bCanCoverSlip;
 }
-
-
+#endif
 
 // AnimControl Matinee Track support
 
@@ -3440,6 +3764,46 @@ void AController::SetAnimWeights( const TArray<struct FAnimSlotInfo>& SlotInfos 
 }
 
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UCheatManager) == 0x3c);
+
+FVector UCheatManager::GetFVectorFromString(const FString& InStr)
+{
+	FVector Value(0.f);
+	Parse(*InStr, TEXT("X="), Value.X);
+	Parse(*InStr, TEXT("Y="), Value.Y);
+	Parse(*InStr, TEXT("Z="), Value.Z);
+	return Value;
+}
+
+FRotator UCheatManager::GetFRotatorFromString(const FString& InStr)
+{
+	FRotator Value(0, 0, 0);
+	Parse(*InStr, TEXT("PITCH="), Value.Pitch);
+	Parse(*InStr, TEXT("YAW="), Value.Yaw);
+	Parse(*InStr, TEXT("ROLL="), Value.Roll);
+	return Value;
+}
+
+namespace
+{
+	const Native* FindCheatManagerNative(const TCHAR* Name)
+	{
+		static const FRetailControllerNative Entries[] =
+		{
+			{ TEXT("intUCheatManagerexecGetFRotatorFromString"), static_cast<Native>(&UCheatManager::execGetFRotatorFromString) },
+			{ TEXT("intUCheatManagerexecGetFVectorFromString"), static_cast<Native>(&UCheatManager::execGetFVectorFromString) }
+		};
+		return FindControllerNative(Name, Entries);
+	}
+}
+
+void InitializeRetailCheatManagerRegistrant(INT& Lookup)
+{
+	UCheatManager::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindCheatManagerNative);
+}
+#else
 void UCheatManager::LogPlaySoundCalls( UBOOL bShoudLog )
 {
 	//warnf( TEXT( "LogPlaySoundCalls called with %d"), bShoudLog );
@@ -3509,6 +3873,11 @@ void UCheatManager::GetAnalyticsUserId()
 {
 	debugf(TEXT("Analytics UserId is:%s"),*UPlatformInterfaceBase::GetAnalyticEventsInterfaceSingleton()->UserId);
 }
+#endif
 
-
-
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassAIController() { return AAIController::StaticClass(); }
+}
+#endif
