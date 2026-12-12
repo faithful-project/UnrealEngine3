@@ -686,7 +686,6 @@ private final function RemoveLocalPlayer(LocalPlayer ExistingPlayer)
 defaultproperties
 {
 	UIControllerClass=class'Engine.UIInteraction'
-	ShowFlags=(A=10091,B=0)
 	TitleSafeZone=(MaxPercentX=0.9,MaxPercentY=0.9,RecommendedPercentX=0.8,RecommendedPercentY=0.8)
 	SplitscreenType=eSST_NOVALUE
 	Default2PSplitType=eSST_2P_HORIZONTAL
