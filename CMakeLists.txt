@@ -1024,7 +1024,7 @@ add_library(RetailFbxExport STATIC
     "${stock_ue3}/UnrealEd/Src/UnFbxStaticMeshExport.cpp"
     "${stock_ue3}/UnrealEd/Src/UnFbxRetailLevelScene.cpp")
 ue3_configure_retail_editor_library(RetailFbxExport)
-target_link_libraries(RetailFbxExport PRIVATE UE3Ufbx UE3UfbxWrite)
+target_link_libraries(RetailFbxExport PRIVATE UE3::Ufbx PUBLIC UE3::UfbxWrite)
 add_library(UE3::RetailFbxExport ALIAS RetailFbxExport)
 
 get_target_property(retail_wx_runtime_dlls UE3::WxWidgets UE3_RUNTIME_DLLS)
