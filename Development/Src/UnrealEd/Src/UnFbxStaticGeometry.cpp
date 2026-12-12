@@ -77,8 +77,7 @@ void GetMeshUVSets(const ufbx_mesh& Mesh, TArray<const ufbx_vertex_vec2*>& UVs, 
 	for (size_t Index = 0; Index < Mesh.uv_sets.count; ++Index)
 	{
 		const ufbx_uv_set& Set = Mesh.uv_sets.data[Index];
-		// UV layers have independent indices even when their display names repeat.
-		Names.AddItem(UTF8_TO_TCHAR(Set.name.data));
+		Names.AddItem(FString(UTF8_TO_TCHAR(Set.name.data)));
 		UVs.AddItem(&Set.vertex_uv);
 	}
 	const INT NamedChannels = 4;
@@ -356,15 +355,20 @@ UBOOL AppendStaticTriangles(const ufbx_node& Node, UBOOL bOverrideTangents, UBOO
 				Triangle.TangentY[OutVert] = FVector(0, 0, 0);
 				Triangle.TangentZ[OutVert] = FVector(0, 0, 0);
 
-				if (bUseBasis)
-				{
-					Triangle.TangentX[OutVert] = ToUnrealVector(ufbx_get_vertex_vec3(&Mesh.vertex_tangent, Corner));
-					Triangle.TangentY[OutVert] = -ToUnrealVector(ufbx_get_vertex_vec3(&Mesh.vertex_bitangent, Corner));
-				}
 				if (bUseBasis || bUseNormals)
 				{
 					const ufbx_vec3 Normal = ufbx_get_vertex_vec3(&Mesh.vertex_normal, Corner);
-					Triangle.TangentZ[OutVert] = ToUnrealVector(TransformNormal(Inverse, Normal));
+					Triangle.TangentZ[OutVert] = ToUnrealVector(TransformNormal(Inverse, Normal)).SafeNormal();
+				}
+				if (bUseBasis)
+				{
+					const FVector& Z = Triangle.TangentZ[OutVert];
+					const FVector T = ToUnrealVector(ufbx_transform_direction(&Transform, ufbx_get_vertex_vec3(&Mesh.vertex_tangent, Corner)));
+					const FVector B = -ToUnrealVector(ufbx_transform_direction(&Transform, ufbx_get_vertex_vec3(&Mesh.vertex_bitangent, Corner)));
+					const FVector X = (T - Z * (T | Z)).SafeNormal();
+					const FVector Y = Z ^ X;
+					Triangle.TangentX[OutVert] = X;
+					Triangle.TangentY[OutVert] = (Y | B) < 0.0f ? -Y : Y;
 				}
 #endif
 				if (ExistingColors != NULL)

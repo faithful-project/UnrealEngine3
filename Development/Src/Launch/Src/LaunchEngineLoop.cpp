@@ -2189,9 +2189,10 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	GUseSeekFreeLoading = FALSE;
 	if (!bHasEditorToken && !ParseParam(CmdLine, TEXT("NOSEEKFREELOADING")))
 	{
-		// Only infer a cooked game when no uncooked mode was requested.
-		FString ContentFolder = appGameDir() + TEXT("Content");
-		GUseSeekFreeLoading = ParseParam(CmdLine, TEXT("SEEKFREELOADING")) || !appDirectoryExists(*ContentFolder);
+		GUseSeekFreeLoading = ParseParam(CmdLine, TEXT("SEEKFREELOADING"));
+#if GAMENAME != UNREALEDITOR
+		GUseSeekFreeLoading = GUseSeekFreeLoading || !appDirectoryExists(*(appGameDir() + TEXT("Content")));
+#endif
 	}
 #endif
 

@@ -981,6 +981,8 @@ bool MGameAssetJournalFile::SendJournalEntries( List<MGameAssetJournalEntry^>^ J
 		// First check to see if the file exists so we can add a header if needed
 		bIsNewJournalFile = !File::Exists( JournalFilePath );
 
+		Directory::CreateDirectory( Path::GetDirectoryName( JournalFilePath ) );
+
 		// Create the stream writer (which actually opens/creates the file on disk.)
 		const bool bShouldAppendIfExists = true;
 		JournalStreamWriter.reset( gcnew StreamWriter( JournalFilePath, bShouldAppendIfExists, gcnew Text::UnicodeEncoding() ) );
@@ -3610,6 +3612,7 @@ bool FGameAssetDatabase::SaveCheckpointFile()
 		}
 		
 		// Create the file
+		Directory::CreateDirectory( Path::GetDirectoryName( CheckpointFileName ) );
 		auto_handle< FileStream > File = File::Create( CheckpointFileName );
 
 		// Create the binary writer
