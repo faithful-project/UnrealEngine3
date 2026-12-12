@@ -1333,7 +1333,6 @@ FString appGameDir();
  * @return config directory
  */
 FString appGameConfigDir();
-FString appGameSavedDir();
 
 /**
  * Returns the directory the engine uses to output profiling files.

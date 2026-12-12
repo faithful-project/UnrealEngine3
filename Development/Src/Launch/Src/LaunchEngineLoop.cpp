@@ -4,6 +4,15 @@
 =============================================================================*/
 
 #include "LaunchPrivate.h"
+#if UE3_WITH_DESKTOP_EDITOR
+#include "DesktopEditorLaunch.h"
+#endif
+
+#if UE3_RETAIL_TD
+#include "RetailNativeLookup.h"
+#include "StartupPackages.h"
+#include "../../UnrealEd/Inc/Editor.h"
+#endif
 #include "UnConsoleSupportContainer.h"
 #include "Database.h"
 #include "ConsoleManager.h"
@@ -48,8 +57,8 @@
 	#include "RealD/RealD.h"
 #endif
  
-#include "GFxUI.h"
 #if WITH_GFx
+	#include "GFxUI.h"
 	#include "ScaleformEngine.h"
 	#include "ScaleformFullscreenMovie.h"
 #endif
@@ -87,6 +96,20 @@ void InitializeRegistrantsAndRegisterNames();
 
 // Please note that not all of these apply to every game/platform, but it's
 // safe to declare them here and never define or reference them.
+
+// Retail packages absent from the generic engine build.
+#if UE3_RETAIL_TD
+void AutoInitializeRegistrantsEditor(int& Lookup);
+void AutoInitializeRegistrantsTdGame(int& Lookup);
+void AutoInitializeRegistrantsTs(int& Lookup);
+void AutoInitializeRegistrantsTp(int& Lookup);
+void AutoInitializeRegistrantsTdEditor(int& Lookup);
+void AutoGenerateNamesEditor();
+void AutoGenerateNamesTdGame();
+void AutoGenerateNamesTs();
+void AutoGenerateNamesTp();
+void AutoGenerateNamesTdEditor();
+#endif
 
 //	AutoInitializeRegistrants* declarations.
 extern void AutoInitializeRegistrantsCore( INT& Lookup );
@@ -143,8 +166,8 @@ extern void AutoInitializeRegistrantsSwordGame( INT& Lookup );
 extern void AutoInitializeRegistrantsSwordEditor( INT& Lookup );
 #endif
 
-extern void AutoInitializeRegistrantsGFxUI( INT& Lookup );
 #if WITH_GFx
+	extern void AutoInitializeRegistrantsGFxUI( INT& Lookup );
 	extern void AutoInitializeRegistrantsGFxUIEditor( INT& Lookup );
 #endif // WITH_GFx
 
@@ -216,11 +239,6 @@ extern void AutoGenerateNamesSubstanceAirEd();
 
 #define SPAWN_CHILD_PROCESS_TO_COMPILE 0
 
-// General.
-#if _WINDOWS && !CONSOLE
-extern "C" {HINSTANCE hInstance;}
-#endif
-
 #if PS3
 // we use a different GPackage here so that PS3 will use PS3Launch.log to not conflict with PC's
 // Launch.log when using -writetohost
@@ -244,82 +262,14 @@ static FCriticalSection				RemoteDebugCriticalSection;
 
 
 
-/** Helper function called on first allocation to create and initialize GMalloc */
-void GCreateMalloc()
+#if USE_MALLOC_PROFILER && !TRACK_MEM_USING_TAGS && !TRACK_MEM_USING_STAT_SECTIONS
+void appInstallEngineMallocProfiler()
 {
-#if PS3
-	#include "FMallocPS3.h"
-
-	// give malloc a buffer to use instead of calling malloc internally
-	static char buf[0x8000];
-	setvbuf(stdout, buf, _IOLBF, sizeof(buf));
-
-#if USE_FMALLOC_POOLED
-	FMallocPS3Pooled::StaticInit();
-	static FMallocPS3Pooled MallocPS3;
-#endif
-
-#if USE_FMALLOC_DL
-	FMallocPS3DL::StaticInit();
-	static FMallocPS3DL MallocPS3;
-#endif
-
-	// point to the static object
-	GMalloc = &MallocPS3;
-
-#elif defined(XBOX)
-	GMalloc = new FMallocXenonPooled();
-#elif _WIN64
-	GMalloc = new FMallocTBB();
-#elif IPHONE
-	GMalloc = new FMallocIPhoneDL();
-#elif ANDROID
-	GMalloc = new FMallocAnsi();
-#elif FLASH
-	GMalloc = new FMallocAnsi();
-#elif NGP
-//	#include "FMallocNGP.h"
-	GMalloc = new FMallocNGPDL();
-#elif PLATFORM_MACOSX
-	GMalloc = new FMallocAnsi();
-#elif PLATFORM_UNIX
-	GMalloc = new FMallocAnsi();
-#elif WIIU
-	GMalloc = new FMallocBinned();
-#elif _DEBUG && !USE_MALLOC_PROFILER
-	GMalloc = new FMallocDebug();
-#elif _WINDOWS
-	GMalloc = new FMallocBinned();
-#else
-	#error Please define your platform.
-#endif
-
-// so now check to see if we are using a Mem Profiler which wraps the GMalloc
-#if TRACK_MEM_USING_TAGS
-#if USE_MALLOC_PROFILER || TRACK_MEM_USING_STAT_SECTIONS
-	#error Only a single memory allocator should be used at once.  There are multiple defined
-#endif	//#if USE_MALLOC_PROFILER || TRACK_MEM_USING_STAT_SECTIONS
-	GMalloc = new FMallocProxySimpleTag( GMalloc );
-#elif TRACK_MEM_USING_STAT_SECTIONS
-#if USE_MALLOC_PROFILER
-	warnf(TEXT("Running with multiple allocators defined!"));
-#endif	//#if USE_MALLOC_PROFILER
-	GMalloc = new FMallocProxySimpleTrack( GMalloc );
-#elif USE_MALLOC_PROFILER
-	#if (_WINDOWS && !(defined(_DEBUG)) && !LOAD_SYMBOLS_FOR_STACK_WALKING)
-		#pragma message("**** MallocProfiler not supported in this configuration!**** ")
-	#endif
 	GMallocProfiler = new FMallocProfilerEx( GMalloc );
 	GMallocProfiler->BeginProfiling();
 	GMalloc = GMallocProfiler;
-#endif
-
-	// if the allocator is already thread safe, there is no need for the thread safe proxy
-	if (!GMalloc->IsInternallyThreadSafe())
-	{
-		GMalloc = new FMallocThreadSafeProxy( GMalloc );
-	}
 }
+#endif
 
 #if defined(XBOX)
 static FOutputDeviceFile					Log;
@@ -438,7 +388,10 @@ UBOOL GEnableForceFeedback = TRUE;
 #if _WINDOWS
 #include "..\..\Launch\Resources\resource.h"
 /** Resource ID of icon to use for Window */
-#if UDK
+#if UE3_RETAIL_TD
+INT			GGameIcon	= IDICON_TdGame;
+INT			GEditorIcon	= IDICON_TdEditor;
+#elif UDK
 INT			GGameIcon	= IDICON_UDKGame;
 INT			GEditorIcon	= IDICON_UDKEditor;
 #elif GAMENAME == GEARGAME
@@ -463,10 +416,10 @@ INT			GEditorIcon	= IDICON_DemoEditor;
 	#error Hook up your game name here
 #endif
 
-#include "../Debugger/UnDebuggerCore.h"
+#include "../../Engine/Debugger/UnDebuggerCore.h"
 #endif
 
-#if USE_BINK_CODEC
+#if USE_BINK_CODEC || UE3_RETAIL_BINK_MOVIES
 #include "../Bink/Src/FullScreenMovieBink.h"
 #endif
 
@@ -479,6 +432,17 @@ FViewport* GFullScreenMovieViewport = NULL;
 /** Initialize the global full screen movie player */
 void appInitFullScreenMoviePlayer()
 {
+#if UE3_RETAIL_BINK_MOVIES
+	const UBOOL bUseSound = !(ParseParam(appCmdLine(), TEXT("nosound")) || GIsBenchmarking);
+	if (appStrfind(GCmdLine, TEXT("nomovie")) != NULL || GIsEditor || !GIsGame)
+	{
+		GFullScreenMovie = FFullScreenMovieFallback::StaticInitialize(bUseSound);
+	}
+	else
+	{
+		GFullScreenMovie = FFullScreenMovieBink::StaticInitialize(bUseSound);
+	}
+#else
 	UBOOL bUseSound = !(ParseParam(appCmdLine(),TEXT("nosound")) || GIsBenchmarking);
 
 #if !IPHONE
@@ -500,7 +464,7 @@ void appInitFullScreenMoviePlayer()
 	else
 #endif
 	{
-#if USE_BINK_CODEC
+#if USE_BINK_CODEC || UE3_RETAIL_BINK_MOVIES
 		GFullScreenMovie = FFullScreenMovieBink::StaticInitialize(bUseSound);
 	#if XBOX
 		GFullScreenMovieViewport = new FXenonViewport(NULL,NULL,TEXT("Movie"),GScreenWidth,GScreenHeight,TRUE);	
@@ -523,6 +487,7 @@ void appInitFullScreenMoviePlayer()
 		GFullScreenMovie = FFullScreenMovieFallback::StaticInitialize(bUseSound);
 #endif
 	}
+#endif
 	check( GFullScreenMovie != NULL );
 }
 
@@ -694,7 +659,9 @@ debugf(TEXT("appGetGameSpySecretKey> returning %s"), GSSecretKey);
 void appSetGameName()
 {
 	// Initialize game name
-#if   GAMENAME == DUKEGAME
+#if UE3_RETAIL_TD
+	appStrcpy(GGameName, TEXT("Td"));
+#elif GAMENAME == DUKEGAME
 	appStrcpy(GGameName, TEXT("Duke"));
 #elif GAMENAME == UNREALEDITOR
 	appStrcpy(GGameName, TEXT("UnrealEd"));
@@ -849,7 +816,7 @@ void appGetScriptPackageNames(TArray<FString>& PackageNames, UINT ScriptTypes, c
 {
 	checkf(GConfig, TEXT("appGetGameNativeScriptPackageNames() has been called before GConfig has been set up. This is not allowed"));
 
-#if CONSOLE || PLATFORM_UNIX || !WITH_EDITOR
+#if CONSOLE || PLATFORM_UNIX || (!WITH_EDITOR && !UE3_WITH_DESKTOP_EDITOR)
 	// consoles and unix NEVER want to load editor only packages
 	ScriptTypes = ScriptTypes & ~SPT_Editor;
 #endif
@@ -973,33 +940,80 @@ void appGetScriptPackageNames(TArray<FString>& PackageNames, UINT ScriptTypes, c
  * @param PackageNames The output list of package names
  * @param EngineConfigFilename Optional engine config filename to use to lookup the package settings
  */
+static void AppendConfiguredStartupPackageNames(TArray<FString>& PackageNames, const TCHAR* EngineConfigFilename)
+{
+	FConfigSection* PackagesToPreload = GConfig->GetSectionPrivate(TEXT("Engine.StartupPackages"), 0, 1,
+		EngineConfigFilename ? EngineConfigFilename : GEngineIni);
+	if (PackagesToPreload)
+	{
+		for (FConfigSectionMap::TIterator It(*PackagesToPreload); It; ++It)
+		{
+			if (It.Key() == TEXT("Package"))
+			{
+				PackageNames.AddItem(It.Value());
+			}
+		}
+	}
+}
+
+#if UE3_RETAIL_TD
+void UE3::Launch::AppendEngineScriptPackages(TArray<FString>& Names, UBOOL bIncludeEditor)
+{
+	Names.AddItem(TEXT("Core"));
+	Names.AddItem(TEXT("Engine"));
+	Names.AddItem(TEXT("GameFramework"));
+	if (bIncludeEditor)
+	{
+		Names.AddItem(TEXT("Editor"));
+		Names.AddItem(TEXT("UnrealEd"));
+	}
+	Names.AddItem(TEXT("IpDrv"));
+}
+
+void UE3::Launch::AppendNativeStartupPackages(TArray<FString>& Names, UBOOL bSeekFree, UBOOL bForceLocalized)
+{
+	TArray<FString> ScriptPackages;
+	AppendEngineScriptPackages(ScriptPackages, !bSeekFree);
+	GameStartup::AppendNativeScriptPackages(ScriptPackages, !bSeekFree);
+	for (INT Index = 0; Index < ScriptPackages.Num(); ++Index)
+	{
+		const FString& BaseName = ScriptPackages(Index);
+		if (bSeekFree || bForceLocalized)
+		{
+			const FString Localized = BaseName + LOCALIZED_SEEKFREE_SUFFIX;
+			FString Filename;
+			if (!bSeekFree || GPackageFileCache->FindPackageFile(*Localized, NULL, Filename))
+			{
+				Names.AddItem(Localized);
+			}
+		}
+		Names.AddItem(BaseName);
+	}
+}
+#endif
+
 void GetNonNativeStartupPackageNames(TArray<FString>& PackageNames, const TCHAR* EngineConfigFilename=NULL, UBOOL bIsCreatingHashes=FALSE)
 {
-	// if we aren't cooking, we actually just want to use the cooked startup package as the only startup package
+#if UE3_RETAIL_TD
+	if (!GIsEditor && !GIsUCC && GUseSeekFreeLoading)
+	{
+		PackageNames.AddItem(TEXT("Startup"));
+	}
+	else
+	{
+		AppendConfiguredStartupPackageNames(PackageNames, EngineConfigFilename);
+	}
+#else
 	if (bIsCreatingHashes || (!GIsUCC && !GIsEditor && GUseSeekFreeLoading))
 	{
-		// make sure the startup package exists
 		PackageNames.AddItem(FString(TEXT("Startup_LOC")));
 		PackageNames.AddItem(FString(TEXT("Startup")));
 	}
 	else
 	{
-		// look for any packages that we want to force preload at startup
-		FConfigSection* PackagesToPreload = GConfig->GetSectionPrivate( TEXT("Engine.StartupPackages"), 0, 1, 
-			EngineConfigFilename ? EngineConfigFilename : GEngineIni );
-		if (PackagesToPreload)
-		{
-			// go through list and add to the array
-			for( FConfigSectionMap::TIterator It(*PackagesToPreload); It; ++It )
-			{
-				if (It.Key() == TEXT("Package"))
-				{
-					// add this package to the list to be fully loaded later
-					PackageNames.AddItem(*(It.Value()));
-				}
-			}
-		}
+		AppendConfiguredStartupPackageNames(PackageNames, EngineConfigFilename);
 	}
+#endif
 }
 
 /**
@@ -1041,11 +1055,11 @@ void LoadPackageList(const TArray<FString>& PackageNames)
 void LoadAllNativeScriptPackages()
 {
 	TArray<FString> PackageNames;
-
-	// call the shared function to get all native script package names
+#if UE3_RETAIL_TD
+	UE3::Launch::AppendNativeStartupPackages(PackageNames, GUseSeekFreeLoading, FALSE);
+#else
 	appGetScriptPackageNames(PackageNames, SPT_Native | (!GUseSeekFreeLoading ? SPT_Editor : 0));
-
-	// load them
+#endif
 	LoadPackageList(PackageNames);
 }
 
@@ -1068,11 +1082,18 @@ FString GetStartupMap(const TCHAR* CommandLine)
 	// convert commandline to a URL
 	TCHAR Parm[4096]=TEXT("");
 	const TCHAR* Tmp = CommandLine ? CommandLine : TEXT("");
+#if UE3_RETAIL_TD
+	if (!ParseToken(Tmp, Parm, ARRAY_COUNT(Parm), 0) || Parm[0] == '-')
+	{
+		appStrcpy(Parm, *FURL::DefaultLocalMap);
+	}
+#else
 	/*** CHAIR CHANGE for IB2, Always load into the default map, which will then load into the specified map */
 	if (!GIsEditor || !ParseToken(Tmp, Parm, ARRAY_COUNT(Parm), 0) || Parm[0] == '-')
 	{
 		appStrcpy(Parm, *(FURL::DefaultLocalMap + FURL::DefaultLocalOptions));
 	}
+#endif
 	FURL URL(&DefaultURL, Parm, TRAVEL_Partial);
 
 	// strip off extension of the map if there is one
@@ -1096,18 +1117,18 @@ void LoadStartupPackages()
 	UBOOL bSerializeStartupPackagesFromMemory = FALSE;
 	GConfig->GetBool(TEXT("Engine.StartupPackages"), TEXT("bSerializeStartupPackagesFromMemory"), bSerializeStartupPackagesFromMemory, GEngineIni);
 
-	// Get all native script package names.
 	TArray<FString> NativeScriptPackages;
-	appGetScriptPackageNames(NativeScriptPackages, SPT_Native | (!GUseSeekFreeLoading ? SPT_Editor : SPT_SeekfreeLoc));
-
-	// Get list of non-native startup packages.
 	TArray<FString> NonNativeStartupPackages;
-	
-	// if the user wants to skip loading these, then don't (can be helpful for deleting objects in startup packages in the editor, etc)
+#if UE3_RETAIL_TD
+	UE3::Launch::AppendNativeStartupPackages(NativeScriptPackages, GUseSeekFreeLoading, FALSE);
+	GetNonNativeStartupPackageNames(NonNativeStartupPackages);
+#else
+	appGetScriptPackageNames(NativeScriptPackages, SPT_Native | (!GUseSeekFreeLoading ? SPT_Editor : SPT_SeekfreeLoc));
 	if (!ParseParam(appCmdLine(), TEXT("NoLoadStartupPackages")))
 	{
 		GetNonNativeStartupPackageNames(NonNativeStartupPackages);
 	}
+#endif
 
 	if( bSerializeStartupPackagesFromMemory )
 	{
@@ -1150,8 +1171,41 @@ void LoadStartupPackages()
 	// Load the other startup packages.
 	LoadPackageList(NonNativeStartupPackages);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const TCHAR* Language = UObject::GetLanguage();
+	if (GUseSeekFreeLoading && appStricmp(Language, TEXT("INT")) != 0)
+	{
+		const FString LocalizedStartupPackage = FString(TEXT("Startup_")) + Language;
+		if (!FindObject<UPackage>(NULL, *LocalizedStartupPackage, TRUE))
+		{
+			UObject::SetLanguage(TEXT("INT"));
+		}
+	}
+#endif
+
 	debugf(NAME_Init,TEXT("Finished loading startup packages in %.2f seconds"), appSeconds() - StartTime);
 }
+
+#if UE3_RETAIL_TD
+const TArray<FString>& appGetRetailCookedLanguageExtensions()
+{
+	static const TArray<FString> Languages = []()
+	{
+		const TCHAR* Extensions[] = {
+			TEXT("int"), TEXT("jpn"), TEXT("deu"), TEXT("fra"), TEXT("esm"),
+			TEXT("esn"), TEXT("ita"), TEXT("kor"), TEXT("rus"), TEXT("pol"),
+			TEXT("por"), TEXT("cze"), TEXT("hun"), TEXT("chs"), TEXT("cht")
+		};
+		TArray<FString> Result;
+		for (const TCHAR* Extension : Extensions)
+		{
+			Result.AddItem(Extension);
+		}
+		return Result;
+	}();
+	return Languages;
+}
+#endif
 
 /**
  * Get a list of all packages that may be needed at startup, and could be
@@ -1162,6 +1216,22 @@ void LoadStartupPackages()
  */
 void appGetAllPotentialStartupPackageNames(TArray<FString>& PackageNames, const TCHAR* EngineConfigFilename, UBOOL bIsCreatingHashes)
 {
+#if UE3_RETAIL_TD
+	UE3::Launch::AppendNativeStartupPackages(PackageNames, GUseSeekFreeLoading, TRUE);
+	GetNonNativeStartupPackageNames(PackageNames, EngineConfigFilename);
+	PackageNames.AddItem(GetStartupMap(NULL));
+
+	const TArray<FString>& Languages = appGetRetailCookedLanguageExtensions();
+	const INT NumPackages = PackageNames.Num();
+	for (INT PackageIndex = 0; PackageIndex < NumPackages; ++PackageIndex)
+	{
+		const FString LocalizedBase = PackageNames(PackageIndex) + TEXT("_");
+		for (INT LanguageIndex = 0; LanguageIndex < Languages.Num(); ++LanguageIndex)
+		{
+			PackageNames.AddItem(LocalizedBase + Languages(LanguageIndex));
+		}
+	}
+#else
 	// native script packages
 	appGetScriptPackageNames(PackageNames, SPT_Native | (!GUseSeekFreeLoading ? SPT_Editor : 0) | SPT_SeekfreeLoc);
 	// startup packages from .ini
@@ -1196,6 +1266,7 @@ void appGetAllPotentialStartupPackageNames(TArray<FString>& PackageNames, const 
 			}
 		}
 	}
+#endif
 }
 
 /**
@@ -1483,6 +1554,7 @@ void appUpdateTimeAndHandleMaxTickRate()
 			SCOPE_CYCLE_COUNTER(STAT_GameIdleTime);
 
 #if !FLASH
+#if !UE3_RETAIL_TD
 			if (GSystemSettings.bAllowPerFrameSleep)
 			{
 				if (GIsHighPrecisionThreadingEnabled)
@@ -1490,7 +1562,9 @@ void appUpdateTimeAndHandleMaxTickRate()
 					appSleep( WaitTime );
 				}
 				else
+#endif
 				{
+					// The retail client always waits for its configured tick rate.
 					// Sleep if we're waiting more than 5 ms. We set the scheduler granularity to 1 ms
 					// at startup on PC. We reserve 2 ms of slack time which we will wait for by giving
 					// up our timeslice.
@@ -1505,12 +1579,13 @@ void appUpdateTimeAndHandleMaxTickRate()
 						appSleep( 0 );
 					}
 				}
+#if !UE3_RETAIL_TD
 			}
 			else if (GSystemSettings.bAllowPerFrameYield)
 			{
 				appSleep( 0 );
 			}
-
+#endif
 #endif
 			GCurrentTime = appSeconds();
 		}
@@ -1543,6 +1618,7 @@ void appUpdateTimeAndHandleMaxTickRate()
 		GUnclampedDeltaTime = GDeltaTime;
 		LastTime			= GCurrentTime;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// Enforce a maximum delta time if wanted.
 		const FLOAT MaxDeltaTime = Cast<UGameEngine>(GEngine) ? (CastChecked<UGameEngine>(GEngine))->MaxDeltaTime : 0.f;
 		if( MaxDeltaTime > 0.f )
@@ -1560,6 +1636,8 @@ void appUpdateTimeAndHandleMaxTickRate()
 				GDeltaTime = Min<DOUBLE>( GDeltaTime, MaxDeltaTime );
 			}
 		}
+#endif
+
 	}
 }
 
@@ -1719,6 +1797,7 @@ static void SwitchToScriptCompilationMode()
 }
 #endif	//#if !CONSOLE
 
+#if UDK
 /** Ensures the hardware survey thread is shutdown. Waits up to 30 seconds from application start for it to finish before killing it. */
 void ShutdownHardwareSurveyThread()
 {
@@ -1759,6 +1838,8 @@ void ShutdownHardwareSurveyThread()
 		}
 	}
 }
+
+#endif // UDK
 
 /* 
  *   Iterate over all objects considered part of the root to setup GC optimizations
@@ -2047,7 +2128,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// Set the game name.
 	appSetGameName();
 
-#if GAMENAME == UNREALEDITOR
+#if !UE3_RETAIL_TD && GAMENAME == UNREALEDITOR
 	// -project=<Name>Game points the editor binary at the <Name>Game folder next to Engine.
 	// The engine derives the game folder and the generated ini names from GGameName.
 	FString ProjectFolder;
@@ -2082,7 +2163,17 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// VC++ tends to do this in its "external tools" config
 	Token = Token.Trim();
 
+	FString CommandletToken = Token;
+	if (Token == TEXT("RUN"))
+	{
+		const TCHAR* CommandletCmdLine = ParsedCmdLine;
+		CommandletToken = ParseToken(CommandletCmdLine, FALSE);
+	}
+	const UBOOL bHasMakeToken = CommandletToken == TEXT("MAKE") || CommandletToken == TEXT("MAKECOMMANDLET");
 	bHasEditorToken = Token == TEXT("EDITOR");
+#if UE3_GENERIC_EDITOR
+	bHasEditorToken = bHasEditorToken || (!bHasMakeToken && !ParseParam(CmdLine, TEXT("game")));
+#endif
 
 	// set the seek free loading flag if it's given if we are running a commandlet or not
 #if SHIPPING_PC_GAME && !UDK
@@ -2095,12 +2186,12 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	}
 
 #else
-	GUseSeekFreeLoading = ParseParam(CmdLine, TEXT("SEEKFREELOADING")) && !bHasEditorToken;
-	// If there is no game content folder, presume we're running cooked
-	FString ContentFolder = appGameDir() + TEXT( "Content" );
-	if( !appDirectoryExists( *ContentFolder ) )
+	GUseSeekFreeLoading = FALSE;
+	if (!bHasEditorToken && !ParseParam(CmdLine, TEXT("NOSEEKFREELOADING")))
 	{
-		GUseSeekFreeLoading = TRUE;
+		// Only infer a cooked game when no uncooked mode was requested.
+		FString ContentFolder = appGameDir() + TEXT("Content");
+		GUseSeekFreeLoading = ParseParam(CmdLine, TEXT("SEEKFREELOADING")) || !appDirectoryExists(*ContentFolder);
 	}
 #endif
 
@@ -2110,7 +2201,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	GIsSeekFreePCConsole = ParseParam(CmdLine, TEXT("SEEKFREELOADINGPCCONSOLE")) && !bHasEditorToken;
 	GUseSeekFreeLoading |= (GIsSeekFreePCServer | GIsSeekFreePCConsole);
 
-	if( Token == TEXT("MAKE") || Token == TEXT("MAKECOMMANDLET") )
+	if( bHasMakeToken )
 	{
 		// Rebuilding script requires some hacks in the engine so we flag that.
 		SwitchToScriptCompilationMode();
@@ -2139,12 +2230,16 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 		GShouldVerifyGCAssumptions = FALSE;
 	}
 
+#if WITH_FACEFX_SDK
 	// Please Trace FX
 	extern UBOOL GShouldTraceFaceFX;
 	GShouldTraceFaceFX = ParseParam ( CmdLine, TEXT("DEBUGFACEFX") );
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	extern UBOOL GShouldTraceAnimationUsage;
 	GShouldTraceAnimationUsage = ParseParam( CmdLine, TEXT("TRACEANIMUSAGE") );
+#endif
 
 #if XBOX
 	appInit( CmdLine, &::Log, NULL       , &Error, &GameWarn, &FileManager, new FCallbackEventObserver(), new FCallbackQueryDevice(), FConfigCacheIni::Factory );
@@ -2215,7 +2310,21 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 #endif // WITH_FIREWALL_SUPPORT
 #endif // _WINDOWS && !CONSOLE
 
-	appInit( CmdLine, &::Log, LogConsolePtr, &Error, &GameWarn, &FileManager, new FCallbackEventObserver(), new FCallbackQueryDevice(), FConfigCacheIni::Factory );
+	// appInit registers listeners on this observer. Keep that observer for the whole launch.
+	FCallbackEventObserver* Events;
+	FCallbackQueryDevice* Queries;
+#if UE3_WITH_DESKTOP_EDITOR
+	if (bHasEditorToken)
+		UE3::Launch::GetDesktopEditorCallbacks(Events, Queries);
+	else
+#endif
+	{
+		static FCallbackEventObserver RuntimeEvents;
+		static FCallbackQueryDevice RuntimeQueries;
+		Events = &RuntimeEvents;
+		Queries = &RuntimeQueries;
+	}
+	appInit( CmdLine, &::Log, LogConsolePtr, &Error, &GameWarn, &FileManager, Events, Queries, FConfigCacheIni::Factory );
 #endif	// XBOX 
 
 #if WITH_SUBSTANCE_AIR
@@ -2230,6 +2339,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	}
 #endif
 
+#if !UE3_RETAIL_TD
 	if (ParseParam( CmdLine, TEXT("firstinstall")))
 	{
 		// If system setting overrides were passed in on the cmdline on first install, 
@@ -2257,6 +2367,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 
 		appRequestExit(TRUE);
 	}
+#endif
 
 #if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 	FString EatMemAmount;
@@ -2282,6 +2393,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	appRequestExit(FALSE);
 #endif
 
+#if !UE3_RETAIL_TD
 	// Create the object used to track task performance and report the data to a database. This relies on GConfig already being initialized, which
 	// means that it needs to occur after appInit.
 #if !CONSOLE
@@ -2294,6 +2406,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	{
 	GTaskPerfMemDatabase = new FTaskPerfMemDatabase();
 	}
+#endif
 
 #if !FINAL_RELEASE
 	//Initialize the class redirect map before we load any packages
@@ -2322,9 +2435,18 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	GSystemSettings.Initialize( bHasEditorToken );
 	
 	// Initialize global engine settings.
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	LoadShadowVolumeConfig(GEngineIni);
+	LoadRetailTextureStreamingConfig(GEngineIni);
+#endif
 	GConfig->GetBool( TEXT("Engine.Engine"), TEXT("bUseTextureStreaming"), GUseTextureStreaming, GEngineIni );
 	GConfig->GetBool( TEXT("Engine.Engine"), TEXT("AllowScreenDoorFade"), GAllowScreenDoorFade, GEngineIni );
 	GConfig->GetBool( TEXT("Engine.Engine"), TEXT("AllowNvidiaStereo3d"), GAllowNvidiaStereo3d, GEngineIni );
+
+#if UE3_RETAIL_TD && _WINDOWS
+	extern void InitializeRetailToneMappingReadback();
+	InitializeRetailToneMappingReadback();
+#endif
 
 #if WITH_STREAMING_PAUSE
 	GConfig->GetBool( TEXT("Engine.Engine"), TEXT("bUseStreamingPause"), GUseStreamingPause, GEngineIni );
@@ -2350,6 +2472,32 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// see if we are running a remote desktop session
 	UBOOL bRunningRemoteDesktop = GetSystemMetrics(SM_REMOTESESSION);
 
+#if UE3_RETAIL_TD
+	const FCompatibilityLevelInfo DetectedLevel = appGetCompatibilityLevel();
+	if (!bRunningRemoteDesktop && !bHasEditorToken)
+	{
+		const TCHAR* Section = TEXT("AppCompat");
+		const TCHAR* CompositeKey = TEXT("CompatLevelComposite");
+		const TCHAR* CPUKey = TEXT("CompatLevelCPU");
+		const TCHAR* GPUKey = TEXT("CompatLevelGPU");
+		INT PreviousComposite, PreviousCPU, PreviousGPU;
+		const UBOOL bHaveComposite = GConfig->GetInt(Section, CompositeKey, PreviousComposite, GEngineIni);
+		const UBOOL bHaveCPU = GConfig->GetInt(Section, CPUKey, PreviousCPU, GEngineIni);
+		const UBOOL bHaveGPU = GConfig->GetInt(Section, GPUKey, PreviousGPU, GEngineIni);
+		INT OverrideLevel;
+		if (Parse(appCmdLine(), TEXT("CompatScale="), OverrideLevel))
+		{
+			appSetCompatibilityLevel(FCompatibilityLevelInfo(OverrideLevel, OverrideLevel, OverrideLevel), FALSE);
+		}
+		else if (!(bHaveComposite && bHaveCPU && bHaveGPU) && appSetCompatibilityLevel(DetectedLevel, TRUE))
+		{
+			GConfig->SetInt(Section, CompositeKey, DetectedLevel.CompositeLevel, GEngineIni);
+			GConfig->SetInt(Section, CPUKey, DetectedLevel.CPULevel, GEngineIni);
+			GConfig->SetInt(Section, GPUKey, DetectedLevel.GPULevel, GEngineIni);
+			GConfig->Flush(FALSE, GEngineIni);
+		}
+	}
+#else
 	// set compatibility setting the first time the game is run
 	// Don't set the CompatLevel if we're running remote desktop or in the editor.
 	if ( !bRunningRemoteDesktop && !bHasEditorToken && !GIsUCCMake )
@@ -2361,6 +2509,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 
 		appSetCompatibilityLevel( MachineCompatLevel, TRUE );
 	}
+#endif
 #endif // _WINDOWS && !DEDICATED_SERVER
 
 	// Initialize the RHI.
@@ -2370,7 +2519,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// is not using NAME_Init to make sure this is never suppressed
 	debugf(TEXT("Shader platform (RHI): %s"), ShaderPlatformToText(GRHIShaderPlatform));
 
-#if !CONSOLE
+#if !CONSOLE && !UE3_RETAIL_TD
 	// Generate the binary shader files if we need to.
 	GenerateBinaryShaderFiles();
 #endif
@@ -2379,7 +2528,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	GShaderCompilingThreadManager = new FShaderCompilingThreadManager();
 	
 	// Run optional tests
-#if ENABLE_VECTORINTRINSICS_TEST
+#if ENABLE_VECTORINTRINSICS_TEST && !UE3_RETAIL_TD
 	if ( ParseParam(appCmdLine(),TEXT("vectortest")) )
 	{
 		debugf(TEXT("Running vector math tests..."));
@@ -2541,7 +2690,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// create global debug communications object (for talking to UnrealConsole)
 	// @todo iphone keyboard: Remove the iPhone FINAL_RELEASE override once we have an on-screen keyboard
 #if !NGP // @todo ngp 940: Investigate this again with SDK 940
-#if (!FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE) && !SHIPPING_PC_GAME && WITH_UE3_NETWORKING
+#if (!FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE) && WITH_UNREAL_CONSOLE
 	GDebugChannel = new FDebugServer();
 #if !DEDICATED_SERVER
 	GDebugChannel->Init();
@@ -2563,7 +2712,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	FAsyncIOSystemXenon*	AsyncIOSystem = new FAsyncIOSystemXenon();
 #elif PS3
 	FAsyncIOSystemPS3*		AsyncIOSystem = new FAsyncIOSystemPS3();
-#elif _MSC_VER
+#elif _WINDOWS
 	FAsyncIOSystemWindows*	AsyncIOSystem = new FAsyncIOSystemWindows();
 #elif ANDROID
 	FAsyncIOSystemAndroid*	AsyncIOSystem = new FAsyncIOSystemAndroid();
@@ -2601,10 +2750,10 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// Init physics engine before loading anything, in case we want to do things like cook during post-load.
 	InitGameRBPhys();
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	// Make sure FaceFX is initialized.
 	UnInitFaceFX();
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 	// create the game specific DLC manager here
 #if MOBILE
@@ -2633,7 +2782,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 		appErrorf(TEXT("Editor not supported in demo version."));
 #endif
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_WITH_DESKTOP_EDITOR
 		// release our .com launcher -- this is to mimic previous behavior of detaching the console we launched from
 		InheritedLogConsole.DisconnectInherited();
 
@@ -2651,15 +2800,18 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 		GIsUCC		= 0;
 		GGameIcon	= GEditorIcon;
 
-		// UnrealEd requires a special callback handler and feedback context.		
+#if UE3_WITH_DESKTOP_EDITOR
+		GWarn = UE3::Launch::GetDesktopEditorFeedback();
+#else
 		GCallbackEvent	= new FCallbackEventDeviceEditor();
 		GCallbackQuery	= new FCallbackQueryDeviceEditor();
 		GWarn		= &UnrealEdWarn;
+#endif
 
 		// Remove "EDITOR" from command line.
 		const TCHAR* pCmdLine = GCmdLine;
 		const FString Unused = ParseToken(pCmdLine, TRUE);
-		if ( Unused.Len() > 0 )
+		if ( Unused == TEXT("EDITOR") )
 		{
 			const FString CommandLineWithoutToken(pCmdLine);
 
@@ -2723,6 +2875,11 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 		// UCommandlet class if Token is empty.
 		if( Token.Len() && appStrnicmp(*Token,TEXT("-"),1) != 0 )
 		{
+#if UE3_RETAIL_TD
+			const TCHAR* const MakeCommandletClassName = TEXT("Editor.MakeCommandlet");
+#else
+			const TCHAR* const MakeCommandletClassName = TEXT("UnrealEd.MakeCommandlet");
+#endif
 			DWORD CommandletLoadFlags = LOAD_NoWarn|LOAD_Quiet;
 			UBOOL bNoFail = FALSE;
 			UBOOL bIsUsingRunOption = Token == TEXT("RUN");
@@ -2739,12 +2896,12 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 				bNoFail = TRUE;
 				if ( Token == TEXT("MAKE") || Token == TEXT("MAKECOMMANDLET") )
 				{
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_WITH_DESKTOP_EDITOR
 					// We can't bind to .u files if we want to build them via the make commandlet, hence the LOAD_DisallowFiles.
 					CommandletLoadFlags |= LOAD_DisallowFiles;
 
 					// allow the make commandlet to be invoked without requiring the package name
-					Token = TEXT("UnrealEd.MakeCommandlet");
+					Token = MakeCommandletClassName;
 #else	
 					appMsgf(AMT_OK, TEXT("Make is not supported in this mode."));
 					appRequestExit(FALSE);
@@ -2775,7 +2932,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 					CommandletLoadFlags |= LOAD_DisallowFiles;
 
 					// allow the make commandlet to be invoked without requiring the package name
-					Token = TEXT("UnrealEd.MakeCommandlet");
+					Token = MakeCommandletClassName;
 				}
 
 				else if ( Token == TEXT("SERVER") || Token == TEXT("SERVERCOMMANDLET") )
@@ -2920,11 +3077,6 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 			// log out the engine meta data when running a commandlet
 			debugf( NAME_Init, TEXT("Version: %i"), GEngineVersion );
 			debugf( NAME_Init, TEXT("Epic Internal: %i"), GIsEpicInternal );
-#if PLATFORM_64BITS
-			debugf( NAME_Init, TEXT("Compiled (64-bit): %s %s"), ANSI_TO_TCHAR(__DATE__), ANSI_TO_TCHAR(__TIME__) );
-#else
-			debugf( NAME_Init, TEXT("Compiled (32-bit): %s %s"), ANSI_TO_TCHAR(__DATE__), ANSI_TO_TCHAR(__TIME__) );
-#endif
 			debugf( NAME_Init, TEXT("Command line: %s"), appCmdLine() );
 			debugf( NAME_Init, TEXT("Base directory: %s"), appBaseDir() );
 			debugf( NAME_Init, TEXT("Character set: %s"), sizeof(TCHAR)==1 ? TEXT("ANSI") : TEXT("Unicode") );
@@ -2999,9 +3151,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 			Class->GetDefaultObject<UCommandlet>()->CreateCustomEngine();
 			if ( GEngine == NULL )
 			{
-#if !_WINDOWS || !WITH_EDITOR  // !!! FIXME
-				//STUBBED("GIsEditor");
-#else
+#if UE3_RETAIL_NATIVE_LOOKUP || (_WINDOWS && WITH_EDITOR)
 				if ( GIsEditor )
 				{
 					UClass* EditorEngineClass	= UObject::StaticLoadClass( UEditorEngine::StaticClass(), NULL, TEXT("engine-ini:Engine.Engine.EditorEngine"), NULL, LOAD_None, NULL );
@@ -3015,7 +3165,7 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 					debugf(TEXT("Initializing Editor Engine Completed"));
 				}
 				else
-#endif //!_WINDOWS || !WITH_EDITOR
+#endif
 				{
 					// pretend we're the game (with no client) again while loading/initializing the engine from seekfree 
 					if (bIsSeekFreeDedicatedServer)
@@ -3030,9 +3180,11 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 					EngineClass->ConditionalLink();
 					GEngine = ConstructObject<UEngine>( EngineClass );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					// Setup up particle count clamping values...
 					GEngine->MaxParticleSpriteCount = GEngine->MaxParticleVertexMemory / (4 * sizeof(FParticleSpriteVertex));
 					GEngine->MaxParticleSubUVCount = GEngine->MaxParticleVertexMemory / (4 * sizeof(FParticleSpriteSubUVVertex));
+#endif
 
 					debugf(TEXT("Initializing Game Engine..."));
 					GEngine->Init();
@@ -3155,7 +3307,9 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 		
 			DOUBLE CommandletExecutionTime = appSeconds() - CommandletExecutionStartTime;
 			warnf( LINE_TERMINATOR TEXT( "Execution of commandlet took:  %.2f seconds"), CommandletExecutionTime );
+#if !UE3_RETAIL_TD
 			GTaskPerfTracker->AddTask( *Class->GetName(), TEXT(""), CommandletExecutionTime );
+#endif
 
 			// We're ready to exit!
 			return ErrorLevel;
@@ -3293,12 +3447,14 @@ INT FEngineLoop::PreInit( const TCHAR* CmdLine )
 	// Force multi-threaded even on single processors
 	UBOOL bMultiThread = ParseParam(appCmdLine(), TEXT("FORCEMULTITHREAD"));
 
+#if !UE3_RETAIL_TD
 	// Make fluids simulate on the current thread if -onethread is supplied on the command line.
 	if ( bOneThread )
 	{
 		extern UBOOL GThreadedFluidSimulation;
 		GThreadedFluidSimulation = FALSE;
 	}
+#endif
 
 	// Read texture fade settings
 	{
@@ -3511,8 +3667,10 @@ INT FEngineLoop::Init()
 	VerifyShaderSourceFiles();
 #endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Load the global shaders.
 	GetGlobalShaderMap();
+#endif
 
 #if XBOX || PS3 || IPHONE // The movie playing can only create the special startup movie viewport on XBOX and PS3.
 	if (GFullScreenMovie && !GIsEditor)
@@ -3555,7 +3713,9 @@ INT FEngineLoop::Init()
 	}
 	else
 	{
-#if WITH_EDITOR && !PLATFORM_UNIX
+#if UE3_WITH_DESKTOP_EDITOR
+		UE3::Launch::ConstructDesktopEditorEngine();
+#elif WITH_EDITOR && !PLATFORM_UNIX
 		// We're UnrealEd.
 		EngineClass = UObject::StaticLoadClass( UUnrealEdEngine::StaticClass(), NULL, TEXT("engine-ini:Engine.Engine.UnrealEdEngine"), NULL, LOAD_None, NULL );
 		GEngine = GEditor = GUnrealEd = ConstructObject<UUnrealEdEngine>( EngineClass );
@@ -3579,11 +3739,14 @@ INT FEngineLoop::Init()
 
 	check( GEngine );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// if we should use all available cores then we want to compress with all
 	if( ParseParam(appCmdLine(), TEXT("USEALLAVAILABLECORES")) == TRUE )
 	{
 		GNumUnusedThreads_SerializeCompressed = 0;
 	}
+
+#endif
 
 	// If the -nosound or -benchmark parameters are used, disable sound.
 	if(ParseParam(appCmdLine(),TEXT("nosound")) || GIsBenchmarking)
@@ -3591,6 +3754,9 @@ INT FEngineLoop::Init()
 		GEngine->bUseSound = FALSE;
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	GEngine->Init();
+#else
 	// Disable texture streaming if that was requested
 	if( ParseParam( appCmdLine(), TEXT( "NoTextureStreaming" ) ) )
 	{
@@ -3651,6 +3817,8 @@ INT FEngineLoop::Init()
 
 #endif
 
+#endif
+
 	// Init variables used for benchmarking and ticking.
 	GCurrentTime				= appSeconds();
 	MaxFrameCounter				= 0;
@@ -3662,6 +3830,10 @@ INT FEngineLoop::Init()
 	Parse(appCmdLine(),TEXT("SECONDS="),FloatMaxTickTime);
 	MaxTickTime					= FloatMaxTickTime;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	constexpr FLOAT BenchmarkFramesPerSecond = 30.f;
+	MaxFrameCounter = appTrunc(FloatMaxTickTime * BenchmarkFramesPerSecond);
+#else
 	// look of a version of seconds that only is applied if GIsBenchmarking is set. This makes it easier on
 	// say, iOS, where we have a toggle setting to enable benchmarking, but don't want to have to make user
 	// also disable the seconds setting as well. -seconds= will exit the app after time even if benchmarking
@@ -3695,6 +3867,7 @@ INT FEngineLoop::Init()
 	debugf(TEXT("Initializing Engine..."));
 	GEngine->Init();
 	debugf(TEXT("Initializing Engine Completed"));
+#endif
 
 	// Verify native class sizes and member offsets.
 	CheckNativeClassSizes();
@@ -3716,11 +3889,13 @@ INT FEngineLoop::Init()
 	// let the propagator do it's thing now that we are done initializing
 	GObjectPropagator->Unpause();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// let the game script code run any special code for initial bootup (this is a one time call ever)
 	if (GWorld != NULL && GWorld->GetGameInfo())
 	{
 		GWorld->GetGameInfo()->eventOnEngineHasLoaded();
 	}
+#endif
 
 #if (IPHONE || ANDROID) && WITH_MOBILE_RHI
 	// allow for EpicCitadel to skip on a button press
@@ -3830,7 +4005,12 @@ void FEngineLoop::Exit()
 #if !CONSOLE
 	// Save the local shader cache if it has changed. This avoids loss of shader compilation work due to crashing.
 	// GEMINI_TODO: Revisit whether this is worth thet slowdown in material editing once the engine has stabilized.
-	SaveLocalShaderCaches();
+#if UE3_RETAIL_TD
+	FString PlacedSectionManifest;
+	// The map reference preflight is read-only, including the launcher's shutdown.
+	if (!GIsUCC || !Parse(appCmdLine(), TEXT("PlacedSections="), PlacedSectionManifest, FALSE))
+#endif
+		SaveLocalShaderCaches();
 #endif
 
 	// Output benchmarking data.
@@ -3876,7 +4056,7 @@ void FEngineLoop::Exit()
 	}
 
 	// shutdown debug communications
-#if !FINAL_RELEASE && !SHIPPING_PC_GAME && WITH_UE3_NETWORKING
+#if !FINAL_RELEASE && WITH_UNREAL_CONSOLE
 	GDebugChannel->Destroy();
 	delete GDebugChannel;
 	GDebugChannel = NULL;
@@ -3892,10 +4072,10 @@ void FEngineLoop::Exit()
 	DestroyGameRBPhys();
 	ParticleVertexFactoryPool_FreePool();
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	// Make sure FaceFX is shutdown.
 	UnShutdownFaceFX();
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
 	// Stop the rendering thread.
 	StopRenderingThread();
@@ -3921,6 +4101,7 @@ void FEngineLoop::Exit()
 	appSocketExit();
 #endif	//#if WITH_UE3_NETWORKING
 
+#if !UE3_RETAIL_TD
 	// Delete the task perf tracking object used to upload stats to a DB.
 	delete GTaskPerfTracker;
 	GTaskPerfTracker = NULL;
@@ -3928,12 +4109,14 @@ void FEngineLoop::Exit()
 	// Delete the task perfmem database object used to upload perfmem stats to a DB.
 	delete GTaskPerfMemDatabase;
 	GTaskPerfMemDatabase = NULL;
+#endif
 
 	// remove all registered console variables
 	delete GConsoleManager; GConsoleManager = 0;
 
-	// make sure the hardware survey thread is shut down.
+#if UDK
 	ShutdownHardwareSurveyThread();
+#endif
 
 #if WITH_SUBSTANCE_AIR
 	SubstanceAir::Helpers::TearDownSubstanceAir();
@@ -4051,6 +4234,10 @@ void FEngineLoop::Tick()
 		RHITick( GDeltaTime );
 	}
 
+#if UE3_RETAIL_TD
+	GSystemSettings.QueueRetailRenderSettings();
+#endif
+
 #if WITH_SUBSTANCE_AIR
 	// Tick the SubstanceAir system
 	SubstanceAir::Helpers::Tick();
@@ -4064,6 +4251,7 @@ void FEngineLoop::Tick()
 	{
 		TotalTickTime+=GDeltaTime;
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// after the first frame, 
 	else if( GFrameCounter == 1 )
 	{
@@ -4072,6 +4260,7 @@ void FEngineLoop::Tick()
 			GEngine->GamePlayers(PlayerIndex)->Actor->eventOnEngineInitialTick();
 		}
 	}
+#endif
 
 	// Find the objects which need to be cleaned up the next frame.
 	FPendingCleanupObjects* PreviousPendingCleanupObjects = PendingCleanupObjects;
@@ -4146,7 +4335,7 @@ void FEngineLoop::Tick()
 	}
 #endif
 
-#if WITH_UE3_NETWORKING && !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 	if ( GDebugChannel )
 	{
 		GDebugChannel->Tick();
@@ -4174,9 +4363,11 @@ void FEngineLoop::Tick()
 	GEngine->DeferredCommands.Remove(0, DeferredCommandsCount);
 
 #if STATS
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// update some engine-specific stats
 		SET_MEMORY_STAT(STAT_LandscapeHeightmapTextureMem, GET_MEMORY_STAT(STAT_TEXTUREGROUP_Terrain_Heightmap));
 		SET_MEMORY_STAT(STAT_LandscapeWeightmapTextureMem, GET_MEMORY_STAT(STAT_TEXTUREGROUP_Terrain_Weightmap));
+#endif
 
 		extern void FinishOneFrameParticleStats();
 		FinishOneFrameParticleStats();
@@ -4194,6 +4385,34 @@ void FEngineLoop::Tick()
  */
 void InitializeRegistrantsAndRegisterNames()
 {
+#if UE3_RETAIL_TD
+	ResetRetailNativeLookupProviders();
+	INT Lookup = 0;
+	AutoInitializeRegistrantsCore( Lookup );
+	AutoInitializeRegistrantsEngine( Lookup );
+	AutoInitializeRegistrantsGameFramework( Lookup );
+	AutoInitializeRegistrantsIpDrv( Lookup );
+	AutoInitializeRegistrantsEditor( Lookup );
+	AutoInitializeRegistrantsUnrealEd( Lookup );
+	AutoInitializeRegistrantsALAudio( Lookup );
+	AutoInitializeRegistrantsWinDrv( Lookup );
+	AutoInitializeRegistrantsTdGame( Lookup );
+	AutoInitializeRegistrantsTs( Lookup );
+	AutoInitializeRegistrantsTp( Lookup );
+	AutoInitializeRegistrantsTdEditor( Lookup );
+	AutoInitializeRegistrantsOnlineSubsystemPC( Lookup );
+
+	AutoGenerateNamesCore();
+	AutoGenerateNamesEngine();
+	AutoGenerateNamesEditor();
+	AutoGenerateNamesUnrealEd();
+	AutoGenerateNamesIpDrv();
+	AutoGenerateNamesTdGame();
+	AutoGenerateNamesTs();
+	AutoGenerateNamesTp();
+	AutoGenerateNamesTdEditor();
+	AutoGenerateNamesOnlineSubsystemPC();
+#else
 	GUglyHackFlags |= HACK_SkipCopyDuringRegistration;
 
 	// Static linking.
@@ -4212,7 +4431,9 @@ void InitializeRegistrantsAndRegisterNames()
 	AutoInitializeRegistrantsCoreAudio( Lookup );
 #endif
 
+#if WITH_GFx
 	AutoInitializeRegistrantsGFxUI( Lookup );
+#endif
 
 #if defined(XBOX)
 	AutoInitializeRegistrantsXeDrv( Lookup );
@@ -4388,6 +4609,7 @@ void InitializeRegistrantsAndRegisterNames()
 #endif
 
 	GUglyHackFlags &= ~HACK_SkipCopyDuringRegistration;
+#endif
 }
 
 

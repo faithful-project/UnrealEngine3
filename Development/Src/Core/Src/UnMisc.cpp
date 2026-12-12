@@ -832,117 +832,6 @@ VARARG_BODY( FString, FString::Printf, const TCHAR*, VARARG_NONE )
 	return ResultString;
 }
 
-FArchive& operator<<( FArchive& Ar, FString& A )
-{
-	INT SaveNum;
-	const UBOOL bIsLoading = Ar.IsLoading();
-	if( !bIsLoading )
-	{
-		// > 0 for ANSICHAR, < 0 for UNICHAR serialization
-		SaveNum = -A.Num();
-		if( !Ar.IsForcingUnicode() && appIsPureAnsi(*A) )
-		{
-			SaveNum	= A.Num();
-		}
-	}
-	Ar << SaveNum;
-	if( bIsLoading )
-	{
-		// Protect against network packets allocating too much memory
-		if( Ar.GetMaxSerializeSize() > 0 && Abs(SaveNum) > Ar.GetMaxSerializeSize() )
-		{
-			Ar.ArIsError = 1;
-			Ar.ArIsCriticalError = 1;
-			return Ar;
-		}
-
-		// Resize the array only if it passes the above tests to prevent rogue packets from crashing
-		A.ArrayMax = A.ArrayNum = Abs(SaveNum);
-		A.AllocatorInstance.ResizeAllocation(0,A.ArrayMax,sizeof(TCHAR));
-
-		if( SaveNum>=0 )
-		{
-			// String was serialized as a series of ANSICHARs.
-			ANSICHAR* AnsiString = (ANSICHAR*) appMalloc( A.Num() * sizeof(ANSICHAR) );
-			Ar.Serialize( AnsiString, A.Num() * sizeof(ANSICHAR) );
-			for( INT i=0; i<A.Num(); i++ )
-			{
-				A(i) = FromAnsi(AnsiString[i]);
-			}
-			appFree(AnsiString);
-		}
-		else
-		{
-			// read in the unicode string and byteswap it, etc
-			appSerializeUnicodeString(Ar, A.GetTypedData(), A.Num());
-		}
-
-		// Throw away empty string.
-		if( A.Num()==1 )
-		{
-			A.Empty();
-		}
-	}
-	else
-	{
-		A.CountBytes( Ar );
-		if( SaveNum>=0 )
-		{
-			// String is being serialized as a series of ANSICHARs.
-			if(A.Num() > 0)
-			{
-				ANSICHAR* AnsiString = (ANSICHAR*) appAlloca( A.Num() );
-				for( INT i=0; i<A.Num(); i++ )
-				{
-					AnsiString[i] = ToAnsi(A(i));
-				}
-				Ar.Serialize( AnsiString, sizeof(ANSICHAR) * A.Num() );
-			}
-		}
-		else
-		{
-			// String is serialized as a series of UNICHARs.	
-#if TCHAR_IS_4_BYTES  // "Unicode" is 2 bytes in Unreal, but on platforms where TCHAR is UCS-4, we need to convert here.
-			if(A.Num() > 0)
-			{
-				UNICHAR* UniString = (UNICHAR*) appAlloca( A.Num() * sizeof (UNICHAR) );
-				for( INT i=0; i<A.Num(); i++ )
-				{
-					const WORD Word = (WORD) (A(i));
-					UniString[i] = (UNICHAR) (INTEL_ORDER16(Word));
-				}
-				Ar.Serialize( UniString, sizeof(UNICHAR) * A.Num() );
-			}
-#elif TCHAR_IS_1_BYTE  // "Unicode" is 2 bytes in Unreal, but on platforms where TCHAR is char, we need to convert here.
-			if( A.Num() > 0 )
-			{
-				UNICHAR* UniString = (UNICHAR*) appAlloca( A.Num() * sizeof(UNICHAR) );
-
-				// copy from 1 bytes to 2
-				for( INT i = 0; i < A.Num(); i++ )
-				{
-					const WORD Word = (WORD) (A(i));
-					UniString[i] = (UNICHAR) Word;
-				}
-				Ar.Serialize( UniString, sizeof(UNICHAR) * A.Num() );
-			}
-#else  // is UNICODE, and TCHAR is 2 bytes.
-#if CONSOLE && !__INTEL_BYTE_ORDER__
-			// the loading code in this case assumes byteswapping is required so we must do so here if it actually wouldn't be
-			for( INT i=0; i<A.Num(); i++ )
-			{
-				UNICHAR TheChar = INTEL_ORDER16((WORD)A(i));
-				Ar.Serialize(&TheChar, sizeof(UNICHAR));
-			}
-#else
-			Ar.Serialize( A.GetData(), sizeof(UNICHAR) * A.Num() );
-#endif // CONSOLE && !__INTEL_BYTE_ORDER__
-#endif // TCHAR_IS_4_BYTES
-		}
-	}
-	return Ar;
-}
-
 /*-----------------------------------------------------------------------------
 	FFilename implementation
 -----------------------------------------------------------------------------*/
@@ -1060,12 +949,14 @@ FString FFilename::GetLocalizedFilename( const TCHAR* Language ) const
 
 	FString BaseName = GetBaseFilename();
 
+#if !UE3_RETAIL_TD
 	// If the name already has a language appended, remove it
 	INT Offset = BaseName.InStr( TEXT( "_LOC_" ), FALSE, TRUE );
 	if( Offset >= 0 )
 	{
 		BaseName = BaseName.Left( Offset + 4 );
 	}
+#endif
 
 	// Append _LANG to filename.
 	LocalizedFilename += BaseName + TEXT( "_" ) + Language;
@@ -3066,52 +2957,51 @@ FString Localize( const TCHAR* Section, const TCHAR* Key, const TCHAR* Package, 
 	}
 
 	FString Result;
-	UBOOL	bFoundMatch = FALSE;
-
-	// We allow various .inis to contribute multiple paths for localization files.
-	for( INT PathIndex=GSys->LocalizationPaths.Num()-1; PathIndex>=0; PathIndex-- )
+	const auto FindLocalizedValue = [&](const TCHAR* Language) -> UBOOL
 	{
-		// Try specified language first
-		FFilename FilenameLang	= FString::Printf( TEXT("%s") PATH_SEPARATOR TEXT("%s") PATH_SEPARATOR TEXT("%s.%s"), *GSys->LocalizationPaths(PathIndex), LangExt	  , Package, LangExt	 );
-		if ( GConfig->GetString( Section, Key, Result, *FilenameLang ) )
+#if UE3_RETAIL_NATIVE_LOOKUP
+		// Retail uses the first matching configured root.
+		for (INT PathIndex = 0; PathIndex < GSys->LocalizationPaths.Num(); ++PathIndex)
+#else
+		for (INT PathIndex = GSys->LocalizationPaths.Num() - 1; PathIndex >= 0; --PathIndex)
+#endif
 		{
-			// found it in the localized language file
-			bFoundMatch = TRUE;
-			break;
-		}
-	}
-
-	if ( !bFoundMatch && appStricmp(LangExt, TEXT("INT")) )
-	{
-		// if we haven't found it yet, fall back to default (int) and see if it exists there.
-		for( INT PathIndex=GSys->LocalizationPaths.Num()-1; PathIndex>=0; PathIndex-- )
-		{
-			FFilename FilenameInt	= FString::Printf( TEXT("%s") PATH_SEPARATOR TEXT("%s") PATH_SEPARATOR TEXT("%s.%s"), *GSys->LocalizationPaths(PathIndex), TEXT("INT"), Package, TEXT("INT") );
-			if ( GConfig->GetString( Section, Key, Result, *FilenameInt ) )
+			const FFilename Filename = FString::Printf(
+				TEXT("%s") PATH_SEPARATOR TEXT("%s") PATH_SEPARATOR TEXT("%s.%s"),
+				*GSys->LocalizationPaths(PathIndex), Language, Package, Language);
+			if (GConfig->GetString(Section, Key, Result, *Filename))
 			{
-				bFoundMatch = TRUE;
-				break;
+				return TRUE;
 			}
 		}
+		return FALSE;
+	};
 
-		if ( bFoundMatch )
+	const UBOOL bFoundMatch = FindLocalizedValue(LangExt);
+	UBOOL bShowMissingText = !bFoundMatch && !bOptional;
+	if (!bFoundMatch && appStricmp(LangExt, TEXT("INT")))
+	{
+		if (FindLocalizedValue(TEXT("INT")))
 		{
-			static UBOOL bShowMissingLoc = ParseParam(appCmdLine(), TEXT("SHOWMISSINGLOC"));
-			if ( bShowMissingLoc )
-			{
-				// the value was not found in the loc file for the current language, but was found in the english files
-				// if we want to see the location for missing localized text, return the error string instead of the english text
-				bFoundMatch = FALSE;
-				bOptional = FALSE;
-			}
+			// Show a diagnostic in place of a successful fallback only when requested.
+			static const UBOOL bShowMissingLoc = ParseParam(appCmdLine(), TEXT("SHOWMISSINGLOC"));
+			bShowMissingText = bShowMissingLoc;
 		}
+#if UE3_RETAIL_NATIVE_LOOKUP
+		else
+		{
+			// A failed INT fallback is empty; a direct required INT miss is not.
+			bShowMissingText = FALSE;
+		}
+#endif
 	}
 
-	// Complain about missing localization for non optional queries.
-	if( !bFoundMatch && !bOptional )
+	if (bShowMissingText)
 	{
-		warnf( NAME_LocalizationWarning, TEXT("No localization: %s.%s.%s (%s)"), Package, Section, Key, LangExt );
-		Result = FString::Printf( TEXT("?%s?%s.%s.%s?"), LangExt, Package, Section, Key );
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		warnf(NAME_LocalizationWarning, TEXT("No localization: %s.%s.%s (%s)"), Package, Section, Key, LangExt);
+#endif
+		Result = FString::Printf(TEXT("?%s?%s.%s.%s?"), LangExt, Package, Section, Key);
 	}
 
 	// if we have any \n's in the text file, replace them with real line feeds
@@ -4064,7 +3954,7 @@ UBOOL FMapPackageFileCache::FindPackageFile( const TCHAR* InName, const FGuid* G
 	FFilename BasePackageName = PackageFromPath(InName);
 
 	// We should first look up to see if the package name has a filename mapping
-	const FName PackageFName = FName::FName(*BasePackageName);
+	const FName PackageFName = FName(*BasePackageName);
 	const FName *MappedName = UObject::GetPackageNameToFileMapping()->Find(PackageFName);
 	if (MappedName != NULL)
 	{
@@ -4365,6 +4255,53 @@ const TCHAR* RemoveExeName(const TCHAR* CmdLine)
 	Game/ mode specific directories.
 -----------------------------------------------------------------------------*/
 
+#if _WINDOWS && !CONSOLE
+namespace
+{
+struct FWindowsInstallationPaths
+{
+	FString RootDir;
+	FString RelativeRootDir;
+
+	FWindowsInstallationPaths()
+	{
+		const FString BaseDir = FString(appBaseDir()).Replace(TEXT("/"), PATH_SEPARATOR);
+		INT RootLength = BaseDir.InStr(PATH_SEPARATOR TEXT("Binaries") PATH_SEPARATOR, TRUE, TRUE) + 1;
+		if (!RootLength)
+		{
+			const INT LastComponentEnd = BaseDir.EndsWith(PATH_SEPARATOR) ? BaseDir.Len() - 1 : BaseDir.Len();
+			RootLength = BaseDir.InStr(PATH_SEPARATOR, TRUE, FALSE, LastComponentEnd) + 1;
+		}
+
+		RootDir = BaseDir.Left(RootLength);
+		for (INT Index = RootLength; Index < BaseDir.Len(); ++Index)
+		{
+			if ((*BaseDir)[Index] == PATH_SEPARATOR[0])
+			{
+				RelativeRootDir += TEXT("..") PATH_SEPARATOR;
+			}
+		}
+	}
+};
+
+const FWindowsInstallationPaths& GetWindowsInstallationPaths()
+{
+	static const FWindowsInstallationPaths Paths;
+	return Paths;
+}
+}
+
+const TCHAR* appRootDirRelative()
+{
+	return *GetWindowsInstallationPaths().RelativeRootDir;
+}
+#else
+static const TCHAR* appRootDirRelative()
+{
+	return TEXT("..") PATH_SEPARATOR TEXT("..") PATH_SEPARATOR;
+}
+#endif
+
 /**
  * Returns the base directory of the current game by looking at the global
  * GGameName variable. This is usually a subdirectory of the installation
@@ -4375,7 +4312,7 @@ const TCHAR* RemoveExeName(const TCHAR* CmdLine)
  */
 FString appGameDir()
 {
-	return FString::Printf( TEXT("..") PATH_SEPARATOR TEXT("..") PATH_SEPARATOR TEXT("%sGame") PATH_SEPARATOR, GGameName );
+	return FString::Printf(TEXT("%s%sGame") PATH_SEPARATOR, appRootDirRelative(), GGameName);
 }
 
 /**
@@ -4389,11 +4326,6 @@ FString appGameConfigDir()
 	return FString::Printf( TEXT( "%s%s%s%s" ), *appGameDir(), TEXT( "Config" ) PATH_SEPARATOR,
 							( GConfigSubDirectory[0] != 0 ) ? GConfigSubDirectory : TEXT( "" ),
 							( GConfigSubDirectory[0] != 0 ) ? PATH_SEPARATOR : TEXT( "" ) );
-}
-
-FString appGameSavedDir()
-{
-	return FString::Printf( TEXT("..") PATH_SEPARATOR TEXT("..") PATH_SEPARATOR TEXT("out") PATH_SEPARATOR TEXT("%sGame") PATH_SEPARATOR, GGameName );
 }
 
 /**
@@ -4444,7 +4376,7 @@ FString appGameLogDir()
  */
 FString appEngineDir()
 {
-	return TEXT("..") PATH_SEPARATOR TEXT("..") PATH_SEPARATOR TEXT("Engine") PATH_SEPARATOR;
+	return FString(appRootDirRelative()) + TEXT("Engine") PATH_SEPARATOR;
 }
 
 /**
@@ -4463,6 +4395,9 @@ FString appEngineConfigDir()
 /** @return the root directory of the engine directory tree */
 FString appRootDir()
 {
+#if _WINDOWS && !CONSOLE
+	return GetWindowsInstallationPaths().RootDir;
+#else
 	static FString Path;
 	if ( Path.Len() == 0 )
 	{
@@ -4490,6 +4425,7 @@ FString appRootDir()
 	}
 
 	return Path;
+#endif
 }
 #endif
 
@@ -4513,11 +4449,11 @@ FString appScriptOutputDir()
 
 	if ( ParseParam(appCmdLine(), TEXT("FINAL_RELEASE")) || ParseParam(appCmdLine(), TEXT("FINAL_RELEASE_DC")))
 	{
-		verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("FRScriptOutputPath"), ScriptOutputDir, GEngineIni ));
+		verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("FRScriptOutputPath"), ScriptOutputDir, GEngineIni ));
 	}
 	else
 	{
-		verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("EditPackagesOutPath"), ScriptOutputDir, GEngineIni ));
+		verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("EditPackagesOutPath"), ScriptOutputDir, GEngineIni ));
 	}
 
 	return ScriptOutputDir;
@@ -4550,7 +4486,7 @@ FString appCloudDir()
 #if IPHONE
 	return TEXT("SAVE\\");
 #else
-	return appGameSavedDir() + TEXT("Cloud") + PATH_SEPARATOR;
+	return appGameDir() + TEXT("Cloud") + PATH_SEPARATOR;
 #endif
 }
 
@@ -5041,7 +4977,7 @@ static void LoadConsoleVariablesFromINI()
 	{
 		for(FConfigSectionMap::TConstIterator It(*Section); It; ++It)
 		{
-			const FString& KeyString = It.Key().GetNameString(); 
+			const FString KeyString = FName(It.Key().GetIndex(), UE3::Core::NAME_NO_NUMBER_INTERNAL).ToString();
 			const FString& ValueString = It.Value();
 
 			IConsoleVariable* CVar = GConsoleManager->FindConsoleVariable(*KeyString, FALSE);
@@ -5164,12 +5100,17 @@ void appInit( const TCHAR* InCmdLine, FOutputDevice* InLog, FOutputDeviceConsole
 	appStrcpy(GDefaultUIIni, GUIIni);
 #else
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_NATIVE_LOOKUP
 	appCreateIniNames( GEditorIni, GDefaultEditorIni, TEXT("DEFEDITORINI="), TEXT("EDITORINI="), TEXT("Editor.ini"), DEFAULT_INI_PREFIX, INI_PREFIX );
 	appCreateIniNames( GEditorUserSettingsIni, GDefaultEditorUserSettingsIni, TEXT("DEFEDITORUSERSETTINGSINI="), TEXT("EDITORUSERSETTINGSINI="), TEXT("EditorUserSettings.ini"), DEFAULT_INI_PREFIX, INI_PREFIX );
 #endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+	appCreateIniNames(GCompatIni, GDefaultCompatIni, TEXT("DEFCOMPATINI="), TEXT("COMPATINI="),
+		GIsCookingForDemo ? TEXT("DemoCompat.ini") : TEXT("Compat.ini"), DEFAULT_INI_PREFIX, INI_PREFIX);
+#else
 	appCreateIniNames( GSystemSettingsIni, GDefaultSystemSettingsIni, TEXT("DEFSYSTEMSETTINGSINI="), TEXT("SYSTEMSETTINGSINI="), TEXT("SystemSettings.ini"), DEFAULT_INI_PREFIX, INI_PREFIX );
-#if _WINDOWS
+#endif
+#if _WINDOWS && !UE3_RETAIL_NATIVE_LOOKUP
 	appCreateIniNames( GLightmassIni, GDefaultLightmassIni, TEXT("DEFLIGHTMASSINI="), TEXT("LIGHTMASSINI="), TEXT("Lightmass.ini"), DEFAULT_INI_PREFIX, PC_INI_PREFIX );
 #endif
 
@@ -5198,8 +5139,10 @@ void appInit( const TCHAR* InCmdLine, FOutputDevice* InLog, FOutputDeviceConsole
 #if _WINDOWS
 	extern TCHAR MiniDumpFilenameW[1024];
 
-	// update the minidump filename now that we have enough info to point it to the log folder even in installed builds
-	appStrcpy( MiniDumpFilenameW, *GFileManager->ConvertAbsolutePathToUserPath( *GFileManager->ConvertToAbsolutePath( *FString::Printf( TEXT("%sunreal-v%i-%s.dmp"), *appGameLogDir(), GEngineVersion, *appSystemTimeString() )) ) );
+	const FString CrashLogDirectory = appGameLogDir();
+	GFileManager->MakeDirectory(*CrashLogDirectory, TRUE);
+	const FString DumpFilename = FString::Printf(TEXT("%sunreal-v%i-%s.dmp"), *CrashLogDirectory, GEngineVersion, *appSystemTimeString());
+	appStrcpy(MiniDumpFilenameW, *GFileManager->ConvertAbsolutePathToUserPath(*GFileManager->ConvertToAbsolutePath(*DumpFilename)));
 #endif
 
 	if( ParseParam(appCmdLine(),TEXT("BUILDMACHINE")) == TRUE )
@@ -5265,12 +5208,16 @@ void appInit( const TCHAR* InCmdLine, FOutputDevice* InLog, FOutputDeviceConsole
 	// preload all needed ini files so that we don't seek around for them later
 	GConfig->LoadCoalescedFile(NULL);
 #else
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_NATIVE_LOOKUP
 	appCheckIniForOutdatedness( GEditorIni, GDefaultEditorIni, FALSE, YesNoToAll );
 	appCheckIniForOutdatedness( GEditorUserSettingsIni, GDefaultEditorUserSettingsIni, TRUE, YesNoToAll );
 #endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+	appCheckIniForOutdatedness(GCompatIni, GDefaultCompatIni, FALSE, YesNoToAll);
+#else
 	appCheckIniForOutdatedness( GSystemSettingsIni, GDefaultSystemSettingsIni, FALSE, YesNoToAll );
-#if _WINDOWS
+#endif
+#if _WINDOWS && !UE3_RETAIL_NATIVE_LOOKUP
 	appCheckIniForOutdatedness( GLightmassIni, GDefaultLightmassIni, FALSE, YesNoToAll );
 #endif
 	appCheckIniForOutdatedness( GEngineIni, GDefaultEngineIni, FALSE, YesNoToAll );
@@ -5351,11 +5298,6 @@ void appInit( const TCHAR* InCmdLine, FOutputDevice* InLog, FOutputDeviceConsole
 	//// Command line.
 	debugf( NAME_Init, TEXT("Version: %i"), GEngineVersion );
 	debugf( NAME_Init, TEXT("Epic Internal: %i"), GIsEpicInternal );
-#if PLATFORM_64BITS
-	debugf( NAME_Init, TEXT("Compiled (64-bit): %s %s"), ANSI_TO_TCHAR(__DATE__), ANSI_TO_TCHAR(__TIME__) );
-#else
-	debugf( NAME_Init, TEXT("Compiled (32-bit): %s %s"), ANSI_TO_TCHAR(__DATE__), ANSI_TO_TCHAR(__TIME__) );
-#endif
 	debugf( NAME_Init, TEXT("Changelist: %i"), GBuiltFromChangeList );
 	debugf( NAME_Init, TEXT("Command line: %s"), appCmdLine() );
 	debugf( NAME_Init, TEXT("Base directory: %s"), appBaseDir() );
@@ -5465,9 +5407,10 @@ void appInit( const TCHAR* InCmdLine, FOutputDevice* InLog, FOutputDeviceConsole
 		UObject::SetLanguage(*appGetLanguageExt());
 	}
 
-	// Perform the hardware survey if desired
+#if UDK && WITH_UE3_NETWORKING && _WINDOWS && WITH_MANAGED_CODE
 	extern void UploadHardwareSurveyIfNecessary();
 	UploadHardwareSurveyIfNecessary();
+#endif
 
 #if CONSOLE
 	// make sure no more .ini or .int files are read/written after this point, since everything has been read in
@@ -5564,10 +5507,24 @@ static void InfiniteRecursionFunction(UBOOL B)
 }
 #pragma warning (pop)
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(USystem) == 0xf8);
+static_assert(offsetof(USystem, AsyncIOBandwidthLimit) == 0x4c);
+static_assert(offsetof(USystem, ScreenShotPath) == 0x74);
+static_assert(offsetof(USystem, Paths) == 0x80);
+static_assert(offsetof(USystem, SeekFreePCPaths) == 0x8c);
+static_assert(offsetof(USystem, ScriptPaths) == 0x98);
+static_assert(offsetof(USystem, SeekFreePCExtensions) == 0xd4);
+static_assert(offsetof(USystem, TextureFileCacheExtension) == 0xec);
+#endif
+
 USystem::USystem()
 :	SavePath			( E_NoInit )
 ,	CachePath			( E_NoInit )
 ,	CacheExt			( E_NoInit )
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+,	ScreenShotPath		( E_NoInit )
+#endif
 ,	Paths				( E_NoInit )
 ,	ScriptPaths			( E_NoInit )
 ,	FRScriptPaths		( E_NoInit )
@@ -5583,11 +5540,16 @@ void USystem::StaticConstructor()
 	new(GetClass(),TEXT("StaleCacheDays"),			RF_Public)UIntProperty   (CPP_PROPERTY(StaleCacheDays		), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("MaxStaleCacheSize"),		RF_Public)UIntProperty   (CPP_PROPERTY(MaxStaleCacheSize	), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("MaxOverallCacheSize"),		RF_Public)UIntProperty   (CPP_PROPERTY(MaxOverallCacheSize	), TEXT("Options"), CPF_Config );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	new(GetClass(),TEXT("PackageSizeSoftLimit"),	RF_Public)UIntProperty   (CPP_PROPERTY(PackageSizeSoftLimit	), TEXT("Options"), CPF_Config );
+#endif
 	new(GetClass(),TEXT("AsyncIOBandwidthLimit"),	RF_Public)UFloatProperty (CPP_PROPERTY(AsyncIOBandwidthLimit), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("SavePath"),				RF_Public)UStrProperty   (CPP_PROPERTY(SavePath				), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("CachePath"),				RF_Public)UStrProperty   (CPP_PROPERTY(CachePath			), TEXT("Options"), CPF_Config );
 	new(GetClass(),TEXT("CacheExt"),				RF_Public)UStrProperty   (CPP_PROPERTY(CacheExt				), TEXT("Options"), CPF_Config );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	new(GetClass(), TEXT("ScreenShotPath"), RF_Public) UStrProperty(CPP_PROPERTY(ScreenShotPath), TEXT("Options"), CPF_Config);
+#endif
 
 	UArrayProperty* A = new(GetClass(),TEXT("Paths"),RF_Public)UArrayProperty( CPP_PROPERTY(Paths), TEXT("Options"), CPF_Config );
 	A->Inner = new(A,TEXT("StrProperty0"),RF_Public)UStrProperty;
@@ -5815,12 +5777,6 @@ UBOOL USystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 
 		return TRUE;
 	}
-	// Display information about the name table only rather than using HASH
-	else if( ParseCommand( &Cmd, TEXT("NAMEHASH") ) )
-	{
-		FName::DisplayHash(Ar);
-		return TRUE;
-	}
 #endif
 #if TRACK_ARRAY_SLACK
 	else if( ParseCommand( &Cmd, TEXT("DUMPSLACKTRACES") ) )
@@ -5855,9 +5811,12 @@ UBOOL USystem::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		INT NumNames = 0;
 		if (Parse(Cmd,TEXT("NUM="),NumNames))
 		{
-			for (INT NameIndex = Max<INT>(FName::GetMaxNames() - NumNames, 0); NameIndex < FName::GetMaxNames(); NameIndex++)
+			const auto& Names = UE3::Core::GetWindowsProcessNamePool();
+			const INT FirstNameIndex = static_cast<INT>(static_cast<DWORD>(Names.EntryCount()) - static_cast<DWORD>(NumNames));
+			for (INT NameIndex = FirstNameIndex; NameIndex < static_cast<INT>(Names.EntryCount()); ++NameIndex)
 			{
-				Ar.Logf(TEXT("%d->%s"), NameIndex, *FName::SafeString(EName(NameIndex)));
+				const FName Name(NameIndex, UE3::Core::NAME_NO_NUMBER_INTERNAL);
+				Ar.Logf(TEXT("%d->%s"), NameIndex, *Name.ToString());
 			}
 		}
 		return TRUE;
@@ -6176,341 +6135,6 @@ FIOSystem* FIOManager::GetIOSystem( DWORD IOSystemTag )
 		}
 	}
 	return NULL;
-}
-
-/*-----------------------------------------------------------------------------
-	Compression.
------------------------------------------------------------------------------*/
-
-/** Base compression method to use. Fixed on console but cooker needs to change this depending on target. */
-ECompressionFlags GBaseCompressionMethod = COMPRESS_Default;
-
-#include <zlib.h>
-
-/**
- * Thread-safe abstract compression routine. Compresses memory from uncompressed buffer and writes it to compressed
- * buffer. Updates CompressedSize with size of compressed data.
- *
- * @param	CompressedBuffer			Buffer compressed data is going to be written to
- * @param	CompressedSize	[in/out]	Size of CompressedBuffer, at exit will be size of compressed data
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @return TRUE if compression succeeds, FALSE if it fails because CompressedBuffer was too small or other reasons
- */
-static UBOOL appCompressMemoryZLIB( void* CompressedBuffer, INT& CompressedSize, const void* UncompressedBuffer, INT UncompressedSize )
-{
-	// Zlib wants to use unsigned long.
-	unsigned long ZCompressedSize	= CompressedSize;
-	unsigned long ZUncompressedSize	= UncompressedSize;
-	// Compress data
-	UBOOL bOperationSucceeded = compress( (BYTE*) CompressedBuffer, &ZCompressedSize, (const BYTE*) UncompressedBuffer, ZUncompressedSize ) == Z_OK ? TRUE : FALSE;
-	// Propagate compressed size from intermediate variable back into out variable.
-	CompressedSize = ZCompressedSize;
-	return bOperationSucceeded;
-}
-
-/**
- * Thread-safe abstract compression routine. Compresses memory from uncompressed buffer and writes it to compressed
- * buffer. Updates CompressedSize with size of compressed data.
- *
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @param	CompressedBuffer			Buffer compressed data is going to be read from
- * @param	CompressedSize				Size of CompressedBuffer data in bytes
- * @return TRUE if compression succeeds, FALSE if it fails because CompressedBuffer was too small or other reasons
- */
-UBOOL appUncompressMemoryZLIB( void* UncompressedBuffer, INT UncompressedSize, const void* CompressedBuffer, INT CompressedSize )
-{
-	// Zlib wants to use unsigned long.
-	unsigned long ZCompressedSize	= CompressedSize;
-	unsigned long ZUncompressedSize	= UncompressedSize;
-	
-	// Uncompress data.
-	UBOOL bOperationSucceeded = uncompress( (BYTE*) UncompressedBuffer, &ZUncompressedSize, (const BYTE*) CompressedBuffer, ZCompressedSize ) == Z_OK ? TRUE : FALSE;
-
-	// Sanity check to make sure we uncompressed as much data as we expected to.
-	check( UncompressedSize == ZUncompressedSize );
-	return bOperationSucceeded;
-}
-
-
-#if WITH_XDK
-
-#if !XBOX
-#pragma comment(lib,"XCompress.lib")
-#endif
-// Undefine WITH_XDK in UnBuild.h if you don't have Xbox 360 XDK access or don't want to install it.
-#include <Xcompress.h>
-
-/**
- * Thread-safe abstract compression routine. Compresses memory from uncompressed buffer and writes it to compressed
- * buffer. Updates CompressedSize with size of compressed data.
- *
- * @param	CompressedBuffer			Buffer compressed data is going to be written to
- * @param	CompressedSize	[in/out]	Size of CompressedBuffer, at exit will be size of compressed data
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @return TRUE if compression succeeds, FALSE if it fails because CompressedBuffer was too small or other reasons
- */
-static UBOOL appCompressMemoryLZX( void* CompressedBuffer, INT& CompressedSize, const void* UncompressedBuffer, INT UncompressedSize )
-{
-	XMEMCOMPRESSION_CONTEXT CompressionContext = NULL;
-	HRESULT hr = E_FAIL;
-
-	// Check the arguments.
-	if(UncompressedBuffer == NULL)
-	{
-		return FALSE;
-	}
-
-	// Create a compression context.
-	if (FAILED(hr = XMemCreateCompressionContext(XMEMCODEC_LZX, NULL, 0, &CompressionContext)))
-	{
-		return FALSE;
-	}
-
-	// Reduce size by 4 as LZX requires 4 byte padding to avoid reading past the end during decompression. We reduce 
-	// the in-size so the compressor can fail if the buffer is not big enough to include the padding.
-	SIZE_T CompressedSizeOut = CompressedSize - 4;
-
-	// Compress the data from the UncompressedBuffer buffer 
-	// and copy it to the CompressedBuffer buffer.
-	hr = XMemCompress(CompressionContext, CompressedBuffer, &CompressedSizeOut, UncompressedBuffer, UncompressedSize);
-
-	// Increase reported compressed size by 4 to pad as LZX reads past the end of compressed data when decompressing.
-	CompressedSize = CompressedSizeOut + 4;
-
-	// Destroy the decompression context.
-	XMemDestroyCompressionContext( CompressionContext );
-
-	return SUCCEEDED(hr);
-}
-
-/**
- * Thread-safe abstract decompression routine. Decompresses memory from a compressed buffer and writes it to 
- * uncompressed buffer. 
- *
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @param	CompressedBuffer			Buffer compressed data is going to be read from
- * @param	CompressedSize				Size of CompressedBuffer data in bytes
- * @return TRUE if decompression succeeds, FALSE if it fails
- */
-UBOOL appUncompressMemoryLZX( void* UncompressedBuffer, INT UncompressedSize, const void* CompressedBuffer, INT CompressedSize )
-{
-	XMEMDECOMPRESSION_CONTEXT CompressionContext = NULL;
-	HRESULT hr = E_FAIL;
-
-	// Check the arguments.
-	if(CompressedBuffer == NULL || UncompressedSize == 0)
-	{
-		return FALSE;
-	}
-
-	// Create a decompression context.
-	if (FAILED(hr = XMemCreateDecompressionContext(XMEMCODEC_LZX, NULL, 0, &CompressionContext)))
-	{
-		return FALSE;
-	}
-
-	// Compressed size was padded in the compressor so we have an extra 4 bytes of data at the end. The LZX decompressor
-	// reads past the end of memory so this is required to avoid crashes.
-	CompressedSize -= 4;
-
-	SIZE_T UncompressedSizeOut = UncompressedSize;
-
-	// Decompress the data from the CompressedBuffer buffer and copy it to the UncompressedBuffer buffer.
-	hr = XMemDecompress(CompressionContext, UncompressedBuffer, &UncompressedSizeOut, CompressedBuffer, CompressedSize);
-
-	// Destroy the decompression context.
-	XMemDestroyDecompressionContext( CompressionContext );
-
-	// Make sure we uncompressed the correct number of bytes if decompression succeeded as XMemDecompress
-	// doesn't do a very good job of detecting bad input data.
-	return SUCCEEDED(hr) && (UncompressedSize == UncompressedSizeOut);
-}
-#endif
-
-
-#if WITH_LZO
-#include "lzokay.hpp"
-
-/** Compress a raw LZO1X block and return the required size for a retry. */
-static UBOOL appCompressMemoryLZO( ECompressionFlags Flags, void* CompressedBuffer, INT& CompressedSize, const void* UncompressedBuffer, INT UncompressedSize )
-{
-	if( UncompressedSize < 0 || UncompressedSize > MaxUncompressedSize || CompressedSize < 0 )
-	{
-		return FALSE;
-	}
-
-	lzokay::CompressionMode Mode = lzokay::CompressionMode::Balanced;
-	if( Flags & COMPRESS_BiasSpeed )
-	{
-		Mode = lzokay::CompressionMode::Speed;
-	}
-	else if( Flags & COMPRESS_BiasMemory )
-	{
-		Mode = lzokay::CompressionMode::Size;
-	}
-
-	// Encode into scratch so an undersized destination is untouched and can be retried.
-	const std::size_t ScratchSize = lzokay::compress_worst_size(UncompressedSize);
-	BYTE* Scratch = static_cast<BYTE*>(appMalloc(ScratchSize));
-	std::size_t Written = 0;
-	const lzokay::EResult Result = lzokay::compress(static_cast<const BYTE*>(UncompressedBuffer),
-		UncompressedSize, Scratch, ScratchSize, Written, Mode);
-	const UBOOL bSucceeded = Result == lzokay::EResult::Success && Written <= static_cast<std::size_t>(CompressedSize);
-	if( bSucceeded )
-	{
-		appMemcpy(CompressedBuffer, Scratch, Written);
-	}
-	appFree(Scratch);
-	if( Result == lzokay::EResult::Success )
-	{
-		CompressedSize = static_cast<INT>(Written);
-	}
-	return bSucceeded;
-}
-
-/** Decode a complete raw LZO1X block to the length specified by the archive. */
-static UBOOL appUncompressMemoryLZO( void* UncompressedBuffer, INT UncompressedSize, const void* CompressedBuffer, INT CompressedSize )
-{
-	if( UncompressedSize < 0 || CompressedSize < 0 )
-	{
-		return FALSE;
-	}
-
-	BYTE EmptyOutput = 0;
-	BYTE* Output = UncompressedSize == 0 ? &EmptyOutput : static_cast<BYTE*>(UncompressedBuffer);
-	std::size_t Written = 0;
-	const lzokay::EResult Result = lzokay::decompress(static_cast<const BYTE*>(CompressedBuffer),
-		CompressedSize, Output, UncompressedSize, Written);
-	return Result == lzokay::EResult::Success && Written == static_cast<std::size_t>(UncompressedSize);
-}
-#endif // WITH_LZO
-
-/** Time spent compressing data in seconds. */
-DOUBLE GCompressorTime		= 0;
-/** Number of bytes before compression.		*/
-QWORD GCompressorSrcBytes	= 0;
-/** Nubmer of bytes after compression.		*/
-QWORD GCompressorDstBytes	= 0;
-
-/**
- * Thread-safe abstract compression routine. Compresses memory from uncompressed buffer and writes it to compressed
- * buffer. Updates CompressedSize with size of compressed data. Compression controlled by the passed in flags.
- *
- * @param	Flags						Flags to control what method to use and optionally control memory vs speed
- * @param	CompressedBuffer			Buffer compressed data is going to be written to
- * @param	CompressedSize	[in/out]	Size of CompressedBuffer, at exit will be size of compressed data
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @return TRUE if compression succeeds, FALSE if it fails because CompressedBuffer was too small or other reasons
- */
-UBOOL appCompressMemory( ECompressionFlags Flags, void* CompressedBuffer, INT& CompressedSize, const void* UncompressedBuffer, INT UncompressedSize )
-{
-	DOUBLE CompressorStartTime = appSeconds();
-
-	// make sure a valid compression scheme was provided
-	check(Flags & (COMPRESS_ZLIB | COMPRESS_LZO | COMPRESS_LZX));
-
-	UBOOL bCompressSucceeded = FALSE;
-
-	// Always bias for speed if option is set.
-	if( GAlwaysBiasCompressionForSize )
-	{
-		INT NewFlags = Flags;
-		NewFlags &= ~COMPRESS_BiasSpeed;
-		NewFlags |= COMPRESS_BiasMemory;
-		Flags = (ECompressionFlags) NewFlags;
-	}
-
-	switch(Flags & COMPRESSION_FLAGS_TYPE_MASK)
-	{
-		case COMPRESS_ZLIB:
-			bCompressSucceeded = appCompressMemoryZLIB(CompressedBuffer, CompressedSize, UncompressedBuffer, UncompressedSize);
-			break;
-		case COMPRESS_LZO:
-#if WITH_LZO
-			bCompressSucceeded = appCompressMemoryLZO(Flags, CompressedBuffer, CompressedSize, UncompressedBuffer, UncompressedSize);
-			break;
-#endif
-		case COMPRESS_LZX:
-#if WITH_XDK
-			bCompressSucceeded = appCompressMemoryLZX(CompressedBuffer, CompressedSize, UncompressedBuffer, UncompressedSize);
-			break;
-#endif
-		default:
-			warnf(TEXT("appCompressMemory - This compression type not supported"));
-			bCompressSucceeded =  FALSE;
-	}
-
-	// Keep track of compression time and stats.
-	GCompressorTime += appSeconds() - CompressorStartTime;
-	if( bCompressSucceeded )
-	{
-		GCompressorSrcBytes += UncompressedSize;
-		GCompressorDstBytes += CompressedSize;
-	}
-
-	return bCompressSucceeded;
-}
-
-/**
- * Thread-safe abstract decompression routine. Uncompresses memory from compressed buffer and writes it to uncompressed
- * buffer. UncompressedSize is expected to be the exact size of the data after decompression.
- *
- * @param	Flags						Flags to control what method to use to decompress
- * @param	UncompressedBuffer			Buffer containing uncompressed data
- * @param	UncompressedSize			Size of uncompressed data in bytes
- * @param	CompressedBuffer			Buffer compressed data is going to be read from
- * @param	CompressedSize				Size of CompressedBuffer data in bytes
- * @param	bIsSourcePadded				Whether the source memory is padded with a full cache line at the end
- * @return TRUE if compression succeeds, FALSE if it fails because CompressedBuffer was too small or other reasons
- */
-UBOOL appUncompressMemory( ECompressionFlags Flags, void* UncompressedBuffer, INT UncompressedSize, const void* CompressedBuffer, INT CompressedSize, UBOOL bIsSourcePadded /*= FALSE*/ )
-{
-	// Keep track of time spent uncompressing memory.
-	STAT(DOUBLE UncompressorStartTime = appSeconds();)
-	
-	// make sure a valid compression scheme was provided
-	check(Flags & (COMPRESS_ZLIB | COMPRESS_LZO | COMPRESS_LZX));
-
-	UBOOL bUncompressSucceeded = FALSE;
-
-	switch(Flags & COMPRESSION_FLAGS_TYPE_MASK)
-	{
-		case COMPRESS_ZLIB:
-#if PS3
-			if (Flags & COMPRESS_ForcePPUDecompressZLib)
-			{
-				bUncompressSucceeded = appUncompressMemoryZLIB(UncompressedBuffer, UncompressedSize, CompressedBuffer, CompressedSize);
-			}
-			else
-			{
-				bUncompressSucceeded = appUncompressMemoryZLIBPS3(UncompressedBuffer, UncompressedSize, CompressedBuffer, CompressedSize, bIsSourcePadded);
-			}
-#else
-			bUncompressSucceeded = appUncompressMemoryZLIB(UncompressedBuffer, UncompressedSize, CompressedBuffer, CompressedSize);
-#endif
-			break;
-		case COMPRESS_LZO:
-#if WITH_LZO
-			bUncompressSucceeded = appUncompressMemoryLZO(UncompressedBuffer, UncompressedSize, CompressedBuffer, CompressedSize);
-			break;
-#endif
-		case COMPRESS_LZX:
-#if WITH_XDK
-			bUncompressSucceeded = appUncompressMemoryLZX(UncompressedBuffer, UncompressedSize, CompressedBuffer, CompressedSize);
-			break;
-#endif
-		default:
-			warnf(TEXT("appUncompressMemory - This compression type not supported"));
-			bUncompressSucceeded = FALSE;
-	}
-	INC_FLOAT_STAT_BY(STAT_UncompressorTime,(FLOAT)(appSeconds()-UncompressorStartTime));
-	
-	return bUncompressSucceeded;
 }
 
 // !!! FIXME: move the Xbox code from LaunchEngineLoop.cpp here, too.
@@ -6962,7 +6586,7 @@ UE3::EPlatformType appPlatformStringToType(const FString& PlatformStr)
  */
 UE3::EPlatformType appGetPlatformType()
 {
-#if _MSC_VER && !XBOX
+#if _WINDOWS && !XBOX
 	#if DEDICATED_SERVER
 		return UE3::PLATFORM_WindowsServer;
 	#else

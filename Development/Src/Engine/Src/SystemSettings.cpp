@@ -36,6 +36,322 @@ FVSSGenericFloat VSSMaxDrawDistanceScale( 0.5f, 1.5f );
 FVSSGenericFloat VSSScreenPercentage( 0.6f, 1.0f );
 FVSSGenericFloat VSSShadowTexels( 0.5f, 2.5f );
 
+#if UE3_RETAIL_TD
+namespace
+{
+static_assert(sizeof(FRetailRenderSettings) == 7 * sizeof(DWORD), "Retail render settings command payload");
+FRetailRenderSettings RetailRenderSettings;
+}
+
+const FRetailRenderSettings& GetRetailRenderSettings()
+{
+	return RetailRenderSettings;
+}
+
+void FSystemSettings::QueueRetailRenderSettings() const
+{
+	const FRetailRenderSettings Settings =
+	{
+		bAllowMotionBlur, bAllowAmbientOcclusion, bAllowDynamicShadows, bAllowFogVolumes,
+		MaxMultiSamples, MinShadowResolution, MaxShadowResolution
+	};
+	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
+		ApplyRetailRenderSettings,
+		FRetailRenderSettings, NewSettings, Settings,
+		{
+			if (appMemcmp(&RetailRenderSettings, &NewSettings, sizeof(NewSettings)) != 0)
+			{
+				RetailRenderSettings = NewSettings;
+				GSceneRenderTargets.UpdateRHI();
+			}
+		});
+}
+
+void FSystemSettings::SetRetailDeviceMultisampleMode(INT Mode)
+{
+	// Device creation has already suspended rendering, before surfaces are recreated.
+	MaxMultiSamples = Mode;
+	RetailRenderSettings.MaxMultiSamples = Mode;
+}
+
+static constexpr UBOOL RetailGPUSettings = TRUE;
+static constexpr UBOOL RetailCompositeSettings = FALSE;
+
+#define RETAIL_SETTING(Type, Get, Intent, Name, Field, Default, Group, Update, Help) \
+	{ SST_##Type, SSI_##Intent, TEXT(#Name), &GSystemSettings.Field, Update, TEXT(Help), FALSE, \
+		[](FSystemSettings& Settings, const TCHAR* Section, const TCHAR* Key, const TCHAR* Ini) \
+		{ GConfig->Get(Section, Key, Settings.Field, Ini); }, \
+		[](FSystemSettings& Settings) { Settings.Field = Default; }, Group, \
+		[](FSystemSettings& Dest, const FSystemSettings& Source) { Dest.Field = Source.Field; }, \
+		[](const FSystemSettings& A, const FSystemSettings& B) -> UBOOL \
+		{ return appMemcmp(&A.Field, &B.Field, sizeof(A.Field)) == 0; } }
+
+FSystemSetting FSystemSettings::SystemSettings[] =
+{
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, StaticDecals, bAllowStaticDecals, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow static decals."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, DynamicDecals, bAllowDynamicDecals, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow dynamic decals."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, DynamicLights, bAllowDynamicLights, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow dynamic lights."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, DynamicShadows, bAllowDynamicShadows, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow dynamic shadows."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, LightEnvironmentShadows, bAllowLightEnvironmentShadows, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow dynamic light environments to cast shadows."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, CompositeDynamicLights, bUseCompositeDynamicLights, FALSE, RetailCompositeSettings, &SimpleBool, "Whether to composte dynamic lights into light environments."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, DirectionalLightmaps, bAllowDirectionalLightMaps, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow directional lightmaps, which use the material's normal and specular."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, MotionBlur, bAllowMotionBlur, FALSE, RetailCompositeSettings, &SimpleBool, "Whether to allow motion blur."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, DepthOfField, bAllowDepthOfField, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow depth of field."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, AmbientOcclusion, bAllowAmbientOcclusion, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow ambient occlusion."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, Bloom, bAllowBloom, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow bloom."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, QualityBloom, bAllowQualityBloom, TRUE, RetailCompositeSettings, &SimpleBool, "Gather depth of field and bloom with full-resolution samples."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, Distortion, bAllowDistortion, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow distortion."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, DropParticleDistortion, bAllowParticleDistortionDropping, FALSE, RetailCompositeSettings, &SimpleBool, "Whether to allow dropping distortion on particles based on WorldInfo::bDropDetail."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, SpeedTreeLeaves, bAllowSpeedTreeLeaves, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow rendering of SpeedTree leaves."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, SpeedTreeFronds, bAllowSpeedTreeFronds, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow rendering of SpeedTree fronds."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, OnlyStreamInTextures, bOnlyStreamInTextures, FALSE, RetailGPUSettings, &SimpleBool, "If enabled, texture will only be streamed in, not out."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, LensFlares, bAllowLensFlares, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow rendering of LensFlares."),
+	RETAIL_SETTING(BOOL, GetBool, UNKNOWN, FogVolumes, bAllowFogVolumes, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow fog volumes."),
+	RETAIL_SETTING(BOOL, GetBool, UNKNOWN, FloatingPointRenderTargets, bAllowFloatingPointRenderTargets, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow floating point render targets to be used."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, Trilinear, bTrilinear, FALSE, RetailGPUSettings, &SimpleBool, "Use trilinear texture sampling."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, OneFrameThreadLag, bAllowOneFrameThreadLag, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to allow the rendering thread to lag one frame behind the game thread."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, UseVsync, bUseVSync, FALSE, RetailCompositeSettings, &SimpleBool, "Whether to use VSync or not."),
+	RETAIL_SETTING(BOOL, GetBool, DEBUG, UpscaleScreenPercentage, bUpscaleScreenPercentage, TRUE, RetailCompositeSettings, &SimpleBool, "Whether to upscale the screen to take up the full front buffer."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, Fullscreen, bFullscreen, FALSE, RetailCompositeSettings, &SimpleBool, "Fullscreen."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, AllowD3D10, bAllowD3D10, FALSE, RetailCompositeSettings, &SimpleBool, "Allow the Direct3D 10 renderer."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, EnableHighPolyChars, bEnableHighPolyChars, FALSE, RetailCompositeSettings, &SimpleBool, "Use higher-detail character models."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, PhysXEnhanced, bPhysXEnhanced, FALSE, RetailCompositeSettings, &SimpleBool, "Use enhanced PhysX effects."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, TdMotionBlur, bAllowTdMotionBlur, FALSE, RetailCompositeSettings, &SimpleBool, "Whether to allow title motion blur."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, TdSunHaze, bAllowTdSunHaze, FALSE, RetailCompositeSettings, &SimpleBool, "Enable sun haze."),
+	RETAIL_SETTING(BOOL, GetBool, SCALABILITY, TdTonemapping, bAllowTdTonemapping, FALSE, RetailCompositeSettings, &SimpleBool, "Enable the game tone mapping pass."),
+	RETAIL_SETTING(BOOL, GetBool, PREFERENCE, TdBicubicFiltering, bTdBicubicFiltering, FALSE, RetailGPUSettings, &SimpleBool, "Use bicubic filtering for static mesh lightmaps."),
+
+	RETAIL_SETTING(INT, GetInt, SCALABILITY, SkeletalMeshLODBias, SkeletalMeshLODBias, 0, RetailCompositeSettings, &VSSSkeletalMeshLODBias, "LOD bias for skeletal meshes."),
+	RETAIL_SETTING(INT, GetInt, DEBUG, ParticleLODBias, ParticleLODBias, 0, RetailCompositeSettings, NULL, "LOD bias for particle systems."),
+	RETAIL_SETTING(INT, GetInt, SCALABILITY, DetailMode, DetailMode, DM_High, RetailCompositeSettings, &VSSDetailMode, "Current detail mode; determines whether components of actors should be updated/ ticked."),
+	RETAIL_SETTING(INT, GetInt, UNKNOWN, ShadowFilterQualityBias, ShadowFilterQualityBias, 0, RetailCompositeSettings, NULL, "Quality bias for projected shadow buffer filtering. Higher values use better quality filtering."),
+	RETAIL_SETTING(INT, GetInt, SCALABILITY, MaxAnisotropy, MaxAnisotropy, 4, RetailGPUSettings, &VSSMaxAnisotropy, "Maximum level of anisotropy used."),
+	RETAIL_SETTING(INT, GetInt, DEBUG, MaxMultisamples, MaxMultiSamples, 1, RetailCompositeSettings, &VSSMaxMultiSamples, "The maximum number of MSAA samples to use."),
+	RETAIL_SETTING(INT, GetInt, SCALABILITY, MinShadowResolution, MinShadowResolution, 32, RetailCompositeSettings, NULL, "min dimensions (in texels) allowed for rendering shadow subject depths."),
+	RETAIL_SETTING(INT, GetInt, SCALABILITY, MaxShadowResolution, MaxShadowResolution, 512, RetailCompositeSettings, &VSSMaxShadowResolution, "max square dimensions (in texels) allowed for rendering shadow subject depths."),
+	RETAIL_SETTING(INT, GetInt, PREFERENCE, ResX, ResX, 1280, RetailCompositeSettings, &VSSResX, "Screen X resolution."),
+	RETAIL_SETTING(INT, GetInt, PREFERENCE, ResY, ResY, 720, RetailCompositeSettings, &VSSResY, "Screen Y resolution."),
+
+	RETAIL_SETTING(FLOAT, GetFloat, DEBUG, ScreenPercentage, ScreenPercentage, 100.f, RetailCompositeSettings, &VSSScreenPercentage, "Percentage of screen main view should take up."),
+	RETAIL_SETTING(FLOAT, GetFloat, UNKNOWN, SceneCaptureStreamingMultiplier, SceneCaptureStreamingMultiplier, 1.f, RetailGPUSettings, NULL, "Scene capture streaming texture update distance scalar."),
+	RETAIL_SETTING(FLOAT, GetFloat, SCALABILITY, FoliageDrawRadiusMultiplier, FoliageDrawRadiusMultiplier, 1.f, RetailGPUSettings, NULL, "Scale foliage draw radii."),
+	RETAIL_SETTING(FLOAT, GetFloat, SCALABILITY, ShadowTexelsPerPixel, ShadowTexelsPerPixel, 2.f, RetailCompositeSettings, &VSSShadowTexels, "The ratio of subject pixels to shadow texels."),
+};
+#undef RETAIL_SETTING
+
+FSystemSettings FSystemSettings::CompatibilityPresets[FSystemSettings::CompatibilityPresetCount];
+
+const FSystemSettings& FSystemSettings::GetCompatibilityPreset(INT Level) const
+{
+	check(Level >= 1 && Level <= CompatibilityPresetCount);
+	return CompatibilityPresets[Level - 1];
+}
+
+void FSystemSettings::ApplyCompatibilityLevel(FCompatibilityLevelInfo Level, UBOOL bWriteToIni)
+{
+	const FCompatibilityLevelInfo Clamped = Level.ClampToValidRange();
+	const FSystemSettings& Composite = GetCompatibilityPreset(Clamped.CompositeLevel);
+	const FSystemSettings& GPU = GetCompatibilityPreset(Clamped.GPULevel);
+	FSystemSettings OldSettings = *this;
+	if (GEngine)
+	{
+		FlushRenderingCommands();
+	}
+	for (const FSystemSetting& Setting : SystemSettings)
+	{
+		Setting.CopySetting(*this, Setting.bFromGPUProfile ? GPU : Composite);
+	}
+	TextureLODSettings = GPU.TextureLODSettings;
+	if (GEngine)
+	{
+		ApplySettings(OldSettings);
+	}
+	if (bWriteToIni)
+	{
+		SaveToIni();
+	}
+}
+
+static const TCHAR* GetRetailSystemSettingsSection(UBOOL bEditor)
+{
+	return bEditor ? TEXT("SystemSettingsEditor") : TEXT("SystemSettings");
+}
+
+namespace
+{
+UBOOL EqualRetailTextureLODs(const FExposedTextureLODSettings& Left, const FExposedTextureLODSettings& Right)
+{
+	for (INT Index = 0; Index < TEXTUREGROUP_MAX; ++Index)
+	{
+		const auto& A = Left.GetTextureLODGroup(Index);
+		const auto& B = Right.GetTextureLODGroup(Index);
+		if (A.MinLODMipCount != B.MinLODMipCount || A.MaxLODMipCount != B.MaxLODMipCount || A.LODBias != B.LODBias)
+		{
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+
+void CopyRetailTextureLODs(FExposedTextureLODSettings& Dest, const FExposedTextureLODSettings& Source)
+{
+	for (INT Index = 0; Index < TEXTUREGROUP_MAX; ++Index)
+	{
+		auto& A = Dest.GetTextureLODGroup(Index);
+		const auto& B = Source.GetTextureLODGroup(Index);
+		A.MinLODMipCount = B.MinLODMipCount;
+		A.MaxLODMipCount = B.MaxLODMipCount;
+		A.LODBias = B.LODBias;
+	}
+}
+
+UBOOL EqualRetailSettingsGroup(const FSystemSettings& Left, const FSystemSettings& Right, UBOOL bGPUGroup)
+{
+	if (bGPUGroup && !EqualRetailTextureLODs(Left.TextureLODSettings, Right.TextureLODSettings))
+	{
+		return FALSE;
+	}
+	for (const FSystemSetting& Setting : FSystemSettings::SystemSettings)
+	{
+		if (Setting.bFromGPUProfile != bGPUGroup)
+		{
+			continue;
+		}
+		// The direct screen and input-independent preferences are outside both native preset blocks.
+		const void* Field = Setting.SettingAddress;
+		if (Field == &GSystemSettings.bUseVSync || Field == &GSystemSettings.bFullscreen
+			|| Field == &GSystemSettings.ScreenPercentage || Field == &GSystemSettings.bUpscaleScreenPercentage
+			|| Field == &GSystemSettings.ResX || Field == &GSystemSettings.ResY
+			|| Field == &GSystemSettings.MaxMultiSamples || Field == &GSystemSettings.bPhysXEnhanced)
+		{
+			continue;
+		}
+		if (!Setting.EqualSetting(Left, Right))
+		{
+			return FALSE;
+		}
+	}
+	return TRUE;
+}
+}
+
+static_assert(sizeof(FRetailVideoSettings) == 0x28);
+
+FRetailVideoSettings FSystemSettings::GetRetailCompatibilityVideoSettings(INT Level) const
+{
+	const FSystemSettings& Preset = GetCompatibilityPreset(Level);
+	FRetailVideoSettings Video{};
+	Video.TextureDetail = Level;
+	Video.WorldDetail = Level;
+	Video.bUseVSync = Preset.bUseVSync;
+	Video.MaxMultiSamples = Preset.MaxMultiSamples;
+	Video.bFullscreen = Preset.bFullscreen;
+	Video.ScreenPercentage = appTrunc(Preset.ScreenPercentage);
+	Video.bUpscaleScreenPercentage = Preset.bUpscaleScreenPercentage;
+	Video.ResX = Preset.ResX;
+	Video.ResY = Preset.ResY;
+	Video.bPhysXEnhanced = Preset.bPhysXEnhanced;
+	return Video;
+}
+
+FRetailVideoSettings FSystemSettings::GetRetailVideoSettings(UBOOL bReadFromIni) const
+{
+	FSystemSettings Saved;
+	if (bReadFromIni)
+	{
+		Saved.LoadFromIni(GetRetailSystemSettingsSection(bIsEditor), GEngineIni);
+	}
+	const FSystemSettings& Settings = bReadFromIni ? Saved : *this;
+	FRetailVideoSettings Video
+	{
+		0, 0, Settings.bUseVSync, Settings.MaxMultiSamples, Settings.bFullscreen,
+		static_cast<INT>(Settings.ScreenPercentage), Settings.bUpscaleScreenPercentage,
+		Settings.ResX, Settings.ResY, Settings.bPhysXEnhanced
+	};
+	for (INT Level = CompatibilityPresetCount; Level >= 1 && (!Video.TextureDetail || !Video.WorldDetail); --Level)
+	{
+		const FSystemSettings& Preset = GetCompatibilityPreset(Level);
+		if (!Video.TextureDetail && EqualRetailSettingsGroup(Preset, Settings, RetailGPUSettings))
+		{
+			Video.TextureDetail = Level;
+		}
+		if (!Video.WorldDetail && EqualRetailSettingsGroup(Preset, Settings, RetailCompositeSettings))
+		{
+			Video.WorldDetail = Level;
+		}
+	}
+	return Video;
+}
+
+void FSystemSettings::ApplyRetailVideoSettings(const FRetailVideoSettings& Video, UBOOL bWriteToIni)
+{
+	FSystemSettings Next;
+	for (const FSystemSetting& Setting : SystemSettings)
+	{
+		const INT Bucket = Setting.bFromGPUProfile ? Video.TextureDetail : Video.WorldDetail;
+		if (Bucket != 0)
+		{
+			Setting.CopySetting(Next, GetCompatibilityPreset(Bucket));
+		}
+	}
+	if (Video.TextureDetail != 0)
+	{
+		CopyRetailTextureLODs(Next.TextureLODSettings, GetCompatibilityPreset(Video.TextureDetail).TextureLODSettings);
+	}
+	Next.bUseVSync = Video.bUseVSync;
+	Next.MaxMultiSamples = Video.MaxMultiSamples;
+	Next.bFullscreen = Video.bFullscreen;
+	Next.ScreenPercentage = static_cast<FLOAT>(Video.ScreenPercentage);
+	Next.bUpscaleScreenPercentage = Video.bUpscaleScreenPercentage;
+	Next.ResX = Video.ResX;
+	Next.ResY = Video.ResY;
+	Next.bPhysXEnhanced = Video.bPhysXEnhanced;
+
+	const UBOOL bEngineReady = GEngine != NULL;
+	const FExposedTextureLODSettings PreviousLODs = TextureLODSettings;
+	if (bEngineReady)
+	{
+		FlushRenderingCommands();
+		LoadFromIni(GetRetailSystemSettingsSection(bIsEditor), GEngineIni);
+	}
+	const UBOOL bChangeTextureQuality = !EqualRetailSettingsGroup(Next, *this, RetailGPUSettings);
+	const UBOOL bResize = Next.ResX != ResX || Next.ResY != ResY || Next.bFullscreen != bFullscreen;
+	const UBOOL bChangedDirectionalLightmaps = Next.bAllowDirectionalLightMaps != bAllowDirectionalLightMaps;
+	const UBOOL bOldDirectionalLightmaps = bAllowDirectionalLightMaps;
+	const UBOOL bReattachComponents = Next.bAllowSpeedTreeLeaves != bAllowSpeedTreeLeaves;
+
+	for (const FSystemSetting& Setting : SystemSettings)
+	{
+		Setting.CopySetting(*this, Next);
+	}
+	CopyRetailTextureLODs(TextureLODSettings, Next.TextureLODSettings);
+	const UBOOL bAppliedTextureQuality = !bEngineReady || !bChangeTextureQuality || UpdateTextureStreaming();
+	if (bEngineReady && bResize && GEngine->GameViewport && GEngine->GameViewport->ViewportFrame)
+	{
+		GEngine->GameViewport->ViewportFrame->Resize(ResX, ResY, bFullscreen);
+	}
+	if (bWriteToIni && !bIsEditor)
+	{
+		SaveToIni();
+	}
+
+	if (bEngineReady)
+	{
+		if (bChangedDirectionalLightmaps)
+		{
+			bAllowDirectionalLightMaps = bOldDirectionalLightmaps;
+		}
+		if (!bAppliedTextureQuality)
+		{
+			CopyRetailTextureLODs(TextureLODSettings, PreviousLODs);
+		}
+		if (bReattachComponents)
+		{
+			FGlobalComponentReattachContext Reattach;
+		}
+	}
+}
+#else
 FSystemSetting FSystemSettings::SystemSettings[] =
 {
 	/** Whether to allow static decals.	*/
@@ -390,6 +706,16 @@ FSystemSetting FSystemSettings::SystemSettings[] =
 	{ SST_INT, SSI_UNKNOWN, TEXT( "ApexDestructionMaxActorCreatesPerFrame" ), &GSystemSettings.ApexDestructionMaxActorCreatesPerFrame, NULL, TEXT( "UNKNOWN." ) },
 #endif
 };
+#endif
+
+static const TCHAR* GetSystemSettingsFilename()
+{
+#if UE3_RETAIL_TD
+	return GEngineIni;
+#else
+	return GSystemSettingsIni;
+#endif
+}
 
 /**
  * Helpers for reading and writing to specific ini sections
@@ -477,6 +803,15 @@ FSystemSetting* FSystemSettings::FindSystemSetting( FString& SettingName, ESyste
  */
 void FSystemSettings::LoadFromIni( const FString IniSection, const TCHAR* IniFilename, UBOOL bAllowMissingValues )
 {
+#if UE3_RETAIL_TD
+	for (const FSystemSetting& Setting : SystemSettings)
+	{
+		Setting.ReadSetting(*this, *IniSection, Setting.SettingName, IniFilename);
+	}
+	bUseVSync = (bUseVSync && !ParseParam(appCmdLine(), TEXT("novsync"))) ||
+		ParseParam(appCmdLine(), TEXT("vsync"));
+	TextureLODSettings.Initialize(IniFilename, *IniSection);
+#else
 	UBOOL bCheckFoundValuesAtEnd = FALSE;
 	
 	if( !bAllowMissingValues )
@@ -532,6 +867,7 @@ void FSystemSettings::LoadFromIni( const FString IniSection, const TCHAR* IniFil
 				TEXT( "Couldn't find system setting %s in Ini section %s in Ini file %s!" ), SystemSettings[SettingIndex].SettingName, *IniSection, IniFilename );
 		}
 	}
+#endif
 }
 
 /**
@@ -547,29 +883,33 @@ FString FSystemSettings::GetLODGroupString( TextureGroup TextureGroupID, const T
 	const INT MinLODSize = 1 << Group.MinLODMipCount;
 	const INT MaxLODSize = 1 << Group.MaxLODMipCount;
 
-	FName MinMagFilter = NAME_Aniso;
-	FName MipFilter = NAME_Linear;
+#if UE3_RETAIL_TD
+	return FString::Printf(TEXT("(MinLODSize=%i,MaxLODSize=%i,LODBias=%i)"),
+		MinLODSize, MaxLODSize, Group.LODBias);
+#else
+	const TCHAR* MinMagFilter = TEXT("Aniso");
+	const TCHAR* MipFilter = TEXT("Linear");
 	switch(Group.Filter)
 	{
 		case SF_Point:
-			MinMagFilter = NAME_Point;
-			MipFilter = NAME_Point;
+			MinMagFilter = TEXT("Point");
+			MipFilter = TEXT("Point");
 			break;
 		case SF_Bilinear:
-			MinMagFilter = NAME_Linear;
-			MipFilter = NAME_Point;
+			MinMagFilter = TEXT("Linear");
+			MipFilter = TEXT("Point");
 			break;
 		case SF_Trilinear:
-			MinMagFilter = NAME_Linear;
-			MipFilter = NAME_Linear;
+			MinMagFilter = TEXT("Linear");
+			MipFilter = TEXT("Linear");
 			break;
 		case SF_AnisotropicPoint:
-			MinMagFilter = NAME_Aniso;
-			MipFilter = NAME_Point;
+			MinMagFilter = TEXT("Aniso");
+			MipFilter = TEXT("Point");
 			break;
 		case SF_AnisotropicLinear:
-			MinMagFilter = NAME_Aniso;
-			MipFilter = NAME_Linear;
+			MinMagFilter = TEXT("Aniso");
+			MipFilter = TEXT("Linear");
 			break;
 	}
 
@@ -580,7 +920,8 @@ FString FSystemSettings::GetLODGroupString( TextureGroup TextureGroupID, const T
 	}
 
 	return FString::Printf( TEXT( "(MinLODSize=%i,MaxLODSize=%i,LODBias=%i,MinMagFilter=%s,MipFilter=%s%s,MipGenSettings=%s)" ),
-		MinLODSize, MaxLODSize, Group.LODBias, *MinMagFilter.GetNameString(), *MipFilter.GetNameString(), *NumStreamedMipsText, UTexture::GetMipGenSettingsString( Group.MipGenSettings ) );
+		MinLODSize, MaxLODSize, Group.LODBias, MinMagFilter, MipFilter, *NumStreamedMipsText, UTexture::GetMipGenSettingsString( Group.MipGenSettings ) );
+#endif
 }
 
 /**
@@ -593,7 +934,7 @@ FString FSystemSettings::GetLODGroupString( TextureGroup TextureGroupID, const T
 void FSystemSettings::WriteTextureLODGroupToIni( TextureGroup TextureGroupID, const TCHAR* GroupName, const TCHAR* IniSection )
 {
 	const FString Entry = GetLODGroupString( TextureGroupID, GroupName );
-	GConfig->SetString( IniSection, GroupName, *Entry, GSystemSettingsIni );
+	GConfig->SetString( IniSection, GroupName, *Entry, GetSystemSettingsFilename() );
 }
 
 /**
@@ -607,15 +948,15 @@ void FSystemSettings::SaveToIni( const FString IniSection )
 		switch( Setting->SettingType )
 		{
 		case SST_BOOL:
-			GConfig->SetBool( *IniSection, Setting->SettingName, *( UBOOL* )Setting->SettingAddress, GSystemSettingsIni );
+			GConfig->SetBool( *IniSection, Setting->SettingName, *( UBOOL* )Setting->SettingAddress, GetSystemSettingsFilename() );
 			break;
 
 		case SST_INT:
-			GConfig->SetInt( *IniSection, Setting->SettingName, *( INT* )Setting->SettingAddress, GSystemSettingsIni );
+			GConfig->SetInt( *IniSection, Setting->SettingName, *( INT* )Setting->SettingAddress, GetSystemSettingsFilename() );
 			break;
 
 		case SST_FLOAT:
-			GConfig->SetFloat( *IniSection, Setting->SettingName, *( FLOAT* )Setting->SettingAddress, GSystemSettingsIni );
+			GConfig->SetFloat( *IniSection, Setting->SettingName, *( FLOAT* )Setting->SettingAddress, GetSystemSettingsFilename() );
 			break;
 		}
 	}
@@ -625,7 +966,7 @@ void FSystemSettings::SaveToIni( const FString IniSection )
 	FOREACH_ENUM_TEXTUREGROUP( WRITETEXTURELODGROUPTOINI )
 #undef WRITETEXTURELODGROUPTOINI
 
-	GConfig->Flush( FALSE, GSystemSettingsIni );
+	GConfig->Flush( FALSE, GetSystemSettingsFilename() );
 }
 
 /**
@@ -684,6 +1025,12 @@ FSystemSettings::FSystemSettings( void ) :
 	bIsEditor( FALSE )
 {
 	NumberOfSystemSettings = ARRAY_COUNT( SystemSettings );
+#if UE3_RETAIL_TD
+	for (const FSystemSetting& Setting : SystemSettings)
+	{
+		Setting.SetDefault(*this);
+	}
+#endif
 }
 
 /**
@@ -696,6 +1043,25 @@ void FSystemSettings::Initialize( UBOOL bSetupForEditor )
 	// Since System Settings is called into before GIsEditor is set, we must cache this value.
 	bIsEditor = bSetupForEditor;
 
+#if UE3_RETAIL_TD
+	const TCHAR* Section = GetRetailSystemSettingsSection(bIsEditor);
+	for (INT Index = 0; Index < CompatibilityPresetCount; ++Index)
+	{
+		const FString CompatSection = FString::Printf(TEXT("AppCompatBucket%d"), Index + 1);
+		FSystemSettings& Preset = CompatibilityPresets[Index];
+		if (GConfig->GetSectionPrivate(*CompatSection, FALSE, TRUE, GCompatIni))
+		{
+			Preset.LoadFromIni(CompatSection, GCompatIni);
+		}
+		else
+		{
+			Preset.LoadFromIni(Section, GEngineIni);
+		}
+	}
+	LoadFromIni(Section, GEngineIni);
+	QueueRetailRenderSettings();
+	bInit = TRUE;
+#else
 	// Load the settings from the ini file
 	LoadFromIni( GetSectionName( bIsEditor, NULL ), GSystemSettingsIni, FALSE );
 
@@ -712,8 +1078,11 @@ void FSystemSettings::Initialize( UBOOL bSetupForEditor )
 
 	bInit = TRUE;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// intialize a critical texture streaming value used by texture loading, etc
 	verify( GConfig->GetInt( TEXT( "TextureStreaming" ), TEXT( "MinTextureResidentMipCount" ), GMinTextureResidentMipCount, GEngineIni ) );
+#endif
+#endif
 }
 
 /**
@@ -1189,6 +1558,7 @@ UBOOL FSystemSettings::UpdateTextureStreaming( void )
 	return TRUE;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Makes System Settings take effect on the renderthread
  */
@@ -1224,6 +1594,7 @@ void FSystemSettings::SceneRenderTargetsUpdateRHI( const FSystemSettings& OldSet
 	}
 #endif
 }
+#endif
 
 /**
  * Cause a call to UpdateRHI on GSceneRenderTargets
@@ -1260,16 +1631,22 @@ void FSystemSettings::SetResolution(INT InSizeX, INT InSizeY, UBOOL InFullscreen
  */
 UBOOL FSystemSettings::LoadFromIni( const TCHAR* Override )
 {
+#if UE3_RETAIL_TD
+	const FString SectionName = (Override && *Override)
+		? GetSectionName(bIsEditor, Override) : GetRetailSystemSettingsSection(bIsEditor);
+#else
 	FString SectionName = GetSectionName( bIsEditor, Override );
+#endif
 
 	// Ensure the section exists
-	if( GConfig->GetSectionPrivate( *SectionName, FALSE, FALSE, GSystemSettingsIni ) == NULL )
+	if( GConfig->GetSectionPrivate( *SectionName, FALSE, FALSE, GetSystemSettingsFilename() ) == NULL )
 	{
 		return FALSE;
 	}
 
-	LoadFromIni( SectionName, GSystemSettingsIni, FALSE );
+	LoadFromIni( SectionName, GetSystemSettingsFilename(), FALSE );
 
+#if !UE3_RETAIL_TD
 #if CONSOLE
 	// Always default to using VSYNC on consoles.
 	bUseVSync = TRUE;
@@ -1281,6 +1658,7 @@ UBOOL FSystemSettings::LoadFromIni( const TCHAR* Override )
 	// Enable VSYNC if -vsync is on the command line.
 	bUseVSync = bUseVSync || ParseParam(appCmdLine(), TEXT("vsync"));
 
+#endif
 	return TRUE;
 }
 
@@ -1293,7 +1671,11 @@ void FSystemSettings::SaveToIni( void )
 		return;
 	}
 
+#if UE3_RETAIL_TD
+	SaveToIni(GetRetailSystemSettingsSection(bIsEditor));
+#else
 	FSystemSettings::SaveToIni( GetSectionName( bIsEditor, TEXT( "" ) ) );
+#endif
 }
 
 /**
@@ -1335,10 +1717,12 @@ void FSystemSettings::ApplySettings( FSystemSettings& OldSystemSettings )
 		TComponentReattachContext<UDecalComponent> PropagateDecalComponentChanges;
 	}
 
+#if !UE3_RETAIL_TD
 	if( OldSystemSettings.bAllowRadialBlur != bAllowRadialBlur )
 	{
 		TComponentReattachContext<URadialBlurComponent> PropagateRadialBlurComponentChanges;
 	}
+#endif
 
 	// Update the texture detail
 	GSystemSettings.UpdateTextureStreaming();
@@ -1352,8 +1736,10 @@ void FSystemSettings::ApplySettings( FSystemSettings& OldSystemSettings )
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// Activate certain system settings on the renderthread
 	FSystemSettings::SceneRenderTargetsUpdateRHI( OldSystemSettings, *this );
+#endif
 }
 
 /**

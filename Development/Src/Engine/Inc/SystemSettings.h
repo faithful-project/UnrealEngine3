@@ -185,6 +185,9 @@ public:
 /**
  * The container for a single system setting
  */
+#if UE3_RETAIL_TD
+class FSystemSettings;
+#endif
 class FSystemSetting
 {
 public:
@@ -195,6 +198,13 @@ public:
 	FVSS* SettingUpdate;
 	const TCHAR* SettingHelp;
 	UBOOL bFound;
+#if UE3_RETAIL_TD
+	void (*ReadSetting)(FSystemSettings&, const TCHAR*, const TCHAR*, const TCHAR*);
+	void (*SetDefault)(FSystemSettings&);
+	UBOOL bFromGPUProfile;
+	void (*CopySetting)(FSystemSettings&, const FSystemSettings&);
+	UBOOL (*EqualSetting)(const FSystemSettings&, const FSystemSettings&);
+#endif
  };
 
 
@@ -219,6 +229,35 @@ public:
 /**
  * Struct that holds the actual data for the system settings.
  */
+#if UE3_RETAIL_TD
+struct FRetailVideoSettings
+{
+	INT TextureDetail;
+	INT WorldDetail;
+	UBOOL bUseVSync;
+	INT MaxMultiSamples;
+	UBOOL bFullscreen;
+	INT ScreenPercentage;
+	UBOOL bUpscaleScreenPercentage;
+	INT ResX;
+	INT ResY;
+	UBOOL bPhysXEnhanced;
+};
+
+struct FRetailRenderSettings
+{
+	UBOOL bAllowMotionBlur;
+	UBOOL bAllowAmbientOcclusion;
+	UBOOL bAllowDynamicShadows;
+	UBOOL bAllowFogVolumes;
+	INT MaxMultiSamples;
+	INT MinShadowResolution;
+	INT MaxShadowResolution;
+};
+
+const FRetailRenderSettings& GetRetailRenderSettings();
+#endif
+
 class FSystemSettings : public FExec
 {
 public:
@@ -230,6 +269,10 @@ public:
 	UBOOL	bAllowSpeedTreeLeaves;
 	/** Whether to allow rendering of SpeedTree fronds.					*/
 	UBOOL	bAllowSpeedTreeFronds;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UBOOL bPhysXEnhanced;
+	UBOOL bTdBicubicFiltering;
+#endif
 	/** Whether to allow static decals.									*/
 	UBOOL	bAllowStaticDecals;
 	/** Whether to allow dynamic decals.								*/
@@ -256,6 +299,16 @@ public:
 	UBOOL	bAllowAmbientOcclusion;
 	/** Whether to allow bloom.											*/
 	UBOOL	bAllowBloom;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UBOOL bAllowQualityBloom;
+	UBOOL bAllowTdSunHaze;
+	UBOOL bAllowTdTonemapping;
+	UBOOL bAllowTdMotionBlur;
+	UBOOL bAllowD3D10;
+	UBOOL bEnableHighPolyChars;
+	UBOOL bTrilinear;
+	FLOAT FoliageDrawRadiusMultiplier;
+#endif
 	/** Whether to allow light shafts.									*/
 	UBOOL   bAllowLightShafts;
 	/** Whether to allow distortion.									*/
@@ -736,7 +789,9 @@ public:
 	/**
 	 * Makes System Settings take effect on the rendering thread
 	 */
+#if !UE3_RETAIL_TD
 	static void SceneRenderTargetsUpdateRHI(const FSystemSettings& OldSettings, const FSystemSettings& NewSettings);
+#endif
 
 	/**
 	 * Cause a call to UpdateRHI on GSceneRenderTargets
@@ -757,6 +812,18 @@ public:
 
 	/** The master list of all configurable system settings */
 	static FSystemSetting SystemSettings[];
+#if UE3_RETAIL_TD
+	static constexpr INT CompatibilityPresetCount = 5;
+	void ApplyCompatibilityLevel(FCompatibilityLevelInfo Level, UBOOL bWriteToIni);
+	FRetailVideoSettings GetRetailVideoSettings(UBOOL bReadFromIni) const;
+	FRetailVideoSettings GetRetailCompatibilityVideoSettings(INT Level) const;
+	void ApplyRetailVideoSettings(const FRetailVideoSettings& Video, UBOOL bWriteToIni);
+	void QueueRetailRenderSettings() const;
+	void SetRetailDeviceMultisampleMode(INT Mode);
+private:
+	const FSystemSettings& GetCompatibilityPreset(INT Level) const;
+	static FSystemSettings CompatibilityPresets[CompatibilityPresetCount];
+#endif
 };
 
 /**

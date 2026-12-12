@@ -4,18 +4,17 @@
 =============================================================================*/
 
 #include "LaunchPrivate.h"
+
 #include "NvApexManager.h"
+#if _WINDOWS && (HAVE_WXWIDGETS || UE3_WITH_DESKTOP_EDITOR)
+#include "DesktopEditorLaunch.h"
+#endif
 
 #if PLATFORM_DESKTOP && !CONSOLE
 
 #include "SplashScreen.h"
 #if WITH_OPEN_AUTOMATE
 #include "OpenAutomate.h"
-#endif
-
-#if HAVE_WXWIDGETS
-// use wxWidgets as a DLL
-#include <wx/evtloop.h>  // has our base callback class
 #endif
 
 #if _WINDOWS && defined(_DEBUG)
@@ -42,11 +41,25 @@ extern "C" int test_main(int argc, char ** argp)
 -----------------------------------------------------------------------------*/
 
 #if _WINDOWS
+#include "WindowsStructuredException.h"
+#if UE3_RETAIL_TD
+#include "WindowsProcess.h"
+
+namespace
+{
+UBOOL GRetailRelaunchOnExit = FALSE;
+}
+
+void UE3::Platform::RequestRetailRelaunch()
+{
+	GIsRequestingExit = TRUE;
+	GRetailRelaunchOnExit = TRUE;
+}
+#endif
+
 extern TCHAR MiniDumpFilenameW[1024];
 extern INT CreateMiniDump( LPEXCEPTION_POINTERS ExceptionInfo );
 
-// use wxWidgets as a DLL
-extern bool IsUnrealWindowHandle( HWND hWnd );
 #endif
 
 
@@ -59,72 +72,16 @@ static void StaticShutdownAfterError()
 	// Make sure Novodex is correctly torn down.
 	DestroyGameRBPhys();
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	// Make sure FaceFX is shutdown.
 	UnShutdownFaceFX();
-#endif // WITH_FACEFX
+#endif // WITH_FACEFX_SDK
 
-#if HAVE_WXWIDGETS
-	// Unbind DLLs (e.g. SCC integration)
-	WxLaunchApp* LaunchApp = (WxLaunchApp*) wxTheApp;
-	if( LaunchApp )
-	{
-		LaunchApp->ShutdownAfterError();
-	}
+#if _WINDOWS && (HAVE_WXWIDGETS || UE3_WITH_DESKTOP_EDITOR)
+	UE3::Launch::ShutdownDesktopEditorApplicationAfterError();
 #endif
 }
 
-
-
-#if HAVE_WXWIDGETS
-class WxUnrealCallbacks : public wxUnrealCallbacks
-{
-public:
-
-	virtual bool IsUnrealWindowHandle(HWND hwnd) const
-	{
-		return ::IsUnrealWindowHandle(hwnd);
-	}
-
-	virtual bool IsRequestingExit() const 
-	{ 
-		return GIsRequestingExit ? true : false; 
-	}
-
-	virtual void SetRequestingExit( bool bRequestingExit ) 
-	{ 
-		GIsRequestingExit = bRequestingExit ? true : false; 
-	}
-
-
-	/** Called by WxWidgets if it catches an SEH exception within a WndProc */
-	virtual INT WndProcExceptionFilter( LPEXCEPTION_POINTERS ExceptionInfo )
-	{
-		if( IsDebuggerPresent() )
-		{
-			// Break on exception thrown from WxWidgets as WndProc will sometimes swallow the
-			// exception and we otherwise wouldn't get a chance to break.  Note that this is
-			// likely a fatal error and if you opt to continue execution, state may be corrupt!
-			appDebugBreak();
-			return EXCEPTION_CONTINUE_SEARCH;
-		}
-
-		return CreateMiniDump( ExceptionInfo );
-	}
-
-
-
-	/** Called for unhandled exceptions from WxWidgets WndProc functions */
-	virtual void WndProcUnhandledExceptionCallback()
-	{
-		GError->HandleError();
-		StaticShutdownAfterError();
-	}
-
-};
-
-static WxUnrealCallbacks s_UnrealCallbacks;
-#endif //HAVE_WXWIDGETS
 
 
 
@@ -261,7 +218,7 @@ INT GuardedMain( const TCHAR* CmdLine, HINSTANCE hInInstance, HINSTANCE hPrevIns
 	INT ErrorLevel = EnginePreInit( CmdLine );
 
 	GUsewxWindows = 0;
-#if HAVE_WXWIDGETS
+#if _WINDOWS && (HAVE_WXWIDGETS || UE3_WITH_DESKTOP_EDITOR)
 	GUsewxWindows	= GIsEditor || ParseParam(appCmdLine(),TEXT("WXWINDOWS")) || ParseParam(appCmdLine(),TEXT("REMOTECONTROL"));
 #endif
 
@@ -273,13 +230,9 @@ INT GuardedMain( const TCHAR* CmdLine, HINSTANCE hInInstance, HINSTANCE hPrevIns
 
 	if( GUsewxWindows )
 	{
-#if HAVE_WXWIDGETS
-		// use wxWidgets as a DLL
-		// set the call back class here
-		SetUnrealCallbacks( &s_UnrealCallbacks );
-
-		// UnrealEd of game with wxWindows.
-		ErrorLevel = wxEntry( hInInstance, hPrevInstance, "", nCmdShow);
+#if _WINDOWS && (HAVE_WXWIDGETS || UE3_WITH_DESKTOP_EDITOR)
+		ErrorLevel = UE3::Launch::RunDesktopEditorApplication(hInInstance, hPrevInstance, nCmdShow,
+			CreateMiniDump, StaticShutdownAfterError);
 #endif
 	}
 #if WITH_OPEN_AUTOMATE
@@ -329,6 +282,7 @@ void ReleaseNamedMutex( void )
 	if( GNamedMutex )
 	{
 		ReleaseMutex( GNamedMutex );
+		CloseHandle( GNamedMutex );
 		GNamedMutex = NULL;
 	}
 }
@@ -337,8 +291,34 @@ UBOOL MakeNamedMutex( const TCHAR* CmdLine )
 {
 	UBOOL bIsFirstInstance = FALSE;
 
+#if UE3_RETAIL_TD
+	TCHAR MutexName[MAX_SPRINTF] = TEXT("UnrealEngine3_3_ME1-1");
+	if (ParseParam(CmdLine, TEXT("NOHOMEDIR")))
+	{
+		// These launches write configuration, shaders and scratch inside their
+		// own stage. Directory identity also unifies path aliases and junctions.
+		TCHAR Directory[MAX_PATH];
+		const DWORD Length = GetModuleFileName(NULL, Directory, ARRAY_COUNT(Directory));
+		if (!Length || Length >= ARRAY_COUNT(Directory))
+			return FALSE;
+		TCHAR* Separator = appStrrchr(Directory, '\\');
+		if (!Separator) return FALSE;
+		*Separator = 0;
+		HANDLE Dir = CreateFile(Directory, FILE_READ_ATTRIBUTES,
+			FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+			FILE_FLAG_BACKUP_SEMANTICS, NULL);
+		if (Dir == INVALID_HANDLE_VALUE) return FALSE;
+		BY_HANDLE_FILE_INFORMATION Info;
+		const BOOL Found = GetFileInformationByHandle(Dir, &Info);
+		CloseHandle(Dir);
+		if (!Found) return FALSE;
+		appSprintf(MutexName, TEXT("UnrealEngine3_3_ME1-1_%08x_%08x%08x"),
+			Info.dwVolumeSerialNumber, Info.nFileIndexHigh, Info.nFileIndexLow);
+	}
+#else
 	TCHAR MutexName[MAX_SPRINTF] = TEXT( "" );
 	appSprintf( MutexName, TEXT( "UnrealEngine3_%d" ), GAMENAME );
+#endif
 
 	GNamedMutex = CreateMutex( NULL, TRUE, MutexName );
 
@@ -349,8 +329,11 @@ UBOOL MakeNamedMutex( const TCHAR* CmdLine )
 	}
 	else
 	{
-		// Still need to release it in this case, because it gave us a valid copy
-		ReleaseNamedMutex();
+		if (GNamedMutex)
+		{
+			CloseHandle(GNamedMutex);
+			GNamedMutex = NULL;
+		}
 		// There is already another instance of the game running.
 		bIsFirstInstance = FALSE;
 	}
@@ -411,31 +394,62 @@ extern INT ManagedGuardedMain( const TCHAR* CmdLine, HINSTANCE hInInstance, HINS
 	UBOOL GEnableInnerException = FALSE;
 #endif
 
-/**
- * Called from Managed code.
- * The inner exception handler catches crashes/asserts in native C++ code and is the only way to get the correct callstack
- * when running a 64-bit executable. However, XAudio2 doesn't like this and it may result in no sound.
- */
+namespace
+{
+struct FGuardedMainArguments
+{
+	const TCHAR* CmdLine;
+	HINSTANCE Instance;
+	HINSTANCE PreviousInstance;
+	INT ShowCommand;
+};
+
+INT RunInnerGuardedMain( void* Context )
+{
+	const FGuardedMainArguments& Args = *static_cast<const FGuardedMainArguments*>(Context);
+	return GuardedMain( Args.CmdLine, Args.Instance, Args.PreviousInstance, Args.ShowCommand );
+}
+
+INT DumpAndContinueExceptionSearch( void*, void* ExceptionInfo )
+{
+	CreateMiniDump( static_cast<LPEXCEPTION_POINTERS>(ExceptionInfo) );
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+}
+
+/** Native inner guard used by the managed launcher when enabled. */
 INT GuardedMainWrapper( const TCHAR* CmdLine, HINSTANCE hInInstance, HINSTANCE hPrevInstance, INT nCmdShow )
 {
+	FGuardedMainArguments Args = { CmdLine, hInInstance, hPrevInstance, nCmdShow };
+	if ( !GEnableInnerException )
+	{
+		return RunInnerGuardedMain( &Args );
+	}
+
 	INT ErrorLevel = 0;
-	if ( GEnableInnerException )
-	{
-	 	__try
-		{
-			// Run the guarded code.
-			ErrorLevel = GuardedMain( CmdLine, hInInstance, hPrevInstance, nCmdShow );
-		}
-		__except( CreateMiniDump( GetExceptionInformation() ), EXCEPTION_CONTINUE_SEARCH )
-		{
-		}
-	}
-	else
-	{
-		// Run the guarded code.
-		ErrorLevel = GuardedMain( CmdLine, hInInstance, hPrevInstance, nCmdShow );
-	}
+	RunWin32Structured( RunInnerGuardedMain, DumpAndContinueExceptionSearch, &Args, &ErrorLevel );
 	return ErrorLevel;
+}
+
+namespace
+{
+INT RunOuterGuardedMain( void* Context )
+{
+	const FGuardedMainArguments& Args = *static_cast<const FGuardedMainArguments*>(Context);
+	GIsGuarded = 1;
+#if WITH_MANAGED_CODE
+	const INT ErrorLevel = ManagedGuardedMain( Args.CmdLine, Args.Instance, Args.PreviousInstance, Args.ShowCommand );
+#else
+	const INT ErrorLevel = GuardedMainWrapper( Args.CmdLine, Args.Instance, Args.PreviousInstance, Args.ShowCommand );
+#endif
+	GIsGuarded = 0;
+	return ErrorLevel;
+}
+
+INT FilterOuterGuardedMain( void*, void* ExceptionInfo )
+{
+	return GEnableInnerException ? EXCEPTION_EXECUTE_HANDLER : CreateMiniDump( static_cast<LPEXCEPTION_POINTERS>(ExceptionInfo) );
+}
 }
 
 INT WINAPI WinMain( HINSTANCE hInInstance, HINSTANCE hPrevInstance, char*, INT nCmdShow )
@@ -487,19 +501,8 @@ INT WINAPI WinMain( HINSTANCE hInInstance, HINSTANCE hPrevInstance, char*, INT n
 	}
 	else
 	{
-		// Use structured exception handling to trap any crashes, walk the the stack and display a crash dialog box.
- 		__try
- 		{
-			GIsGuarded = 1;
-			// Run the guarded code.
-#if WITH_MANAGED_CODE
-			ErrorLevel = ManagedGuardedMain( CmdLine, hInInstance, hPrevInstance, nCmdShow );
-#else
-			ErrorLevel = GuardedMainWrapper( CmdLine, hInInstance, hPrevInstance, nCmdShow );
-#endif
-			GIsGuarded = 0;
-		}
-		__except( GEnableInnerException ? EXCEPTION_EXECUTE_HANDLER : CreateMiniDump( GetExceptionInformation() ) )
+		FGuardedMainArguments Args = { CmdLine, hInInstance, hPrevInstance, nCmdShow };
+		if ( !RunWin32Structured( RunOuterGuardedMain, FilterOuterGuardedMain, &Args, &ErrorLevel ) )
 		{
 #if !SHIPPING_PC_GAME && !CONSOLE
 			// Release the mutex in the error case to ensure subsequent runs don't find it.
@@ -519,6 +522,23 @@ INT WINAPI WinMain( HINSTANCE hInInstance, HINSTANCE hPrevInstance, char*, INT n
 #if !SHIPPING_PC_GAME && !CONSOLE
 	// Release the named mutex again now that we are done.
 	ReleaseNamedMutex();
+#endif
+
+#if UE3_RETAIL_TD
+	if (GRetailRelaunchOnExit)
+	{
+		TCHAR CommandLine[256];
+		appStrncpy(CommandLine, ::GetCommandLineW(), ARRAY_COUNT(CommandLine));
+		appStrncat(CommandLine, TEXT(" -nostartupmovies"), ARRAY_COUNT(CommandLine));
+		STARTUPINFOW Startup;
+		PROCESS_INFORMATION Child;
+		::GetStartupInfoW(&Startup);
+		if (::CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Child))
+		{
+			::CloseHandle(Child.hThread);
+			::CloseHandle(Child.hProcess);
+		}
+	}
 #endif
 
 	// pause if we should

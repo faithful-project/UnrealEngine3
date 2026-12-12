@@ -25,23 +25,28 @@
 #include <sys/stat.h>
 
 #include <string.h>
-#include <ShellAPI.h>
-#include <MMSystem.h>
+#include <shellapi.h>
+#include <mmsystem.h>
 
 #include <rpcsal.h>					// from DXSDK
 #include <gameux.h>					// from DXSDK For IGameExplorer
+#if defined(__MINGW32__) && defined(__CRT_UUID_DECL)
+// The Windows SDK declares these in gameux.h with MSVC UUID attributes.
+__CRT_UUID_DECL(GameExplorer, 0x9a5ea990, 0x3034, 0x4d6f, 0x91, 0x28, 0x01, 0xf3, 0xc6, 0x10, 0x22, 0xbc)
+__CRT_UUID_DECL(IGameExplorer, 0xe7b2fb72, 0xd728, 0x49b3, 0xa5, 0xf2, 0x18, 0xeb, 0xf5, 0xf1, 0x34, 0x9e)
+#endif
 #include <shlobj.h>
 #include <intshcut.h>
 
 // For getting the MAC address
-#include <WinSock.h>
-#include <Iphlpapi.h>
+#include <winsock.h>
+#include <iphlpapi.h>
 
 #include <wincrypt.h>
 #pragma pack(pop)
 
 // Resource includes.
-#include "../../Launch/Resources/Resource.h"
+#include "../../Launch/Resources/resource.h"
 
 #include "PreWindowsApi.h"
 
@@ -69,8 +74,10 @@
 #endif
 
 // Link with the Wintrust.lib file.
+#if defined(_MSC_VER)
 #pragma comment( lib,"Crypt32.lib" )
 #pragma comment( lib, "Iphlpapi.lib" )
+#endif
 
 /** Whether we should be checking for device lost every drawcall. */
 UBOOL GParanoidDeviceLostChecking = TRUE;
@@ -83,6 +90,7 @@ extern HWND GGameWindow;
 
 /** Whether the game is using the startup window procedure */
 extern UBOOL GGameWindowUsingStartupWindowProc;
+extern UBOOL GRenderGameOffscreen;
 
 /** Width of the primary monitor, in pixels. */
 extern INT GPrimaryMonitorWidth;
@@ -131,20 +139,6 @@ void appHandleIOFailure( const TCHAR* Filename )
 }
 
 /**
- * Platform specific function for adding a named event that can be viewed in PIX
- */
-void appBeginNamedEvent(const FColor& Color,const TCHAR* Text)
-{
-}
-
-/**
- * Platform specific function for closing a named event that can be viewed in PIX
- */
-void appEndNamedEvent()
-{
-}
-
-/**
  * Rebuild the commandline if needed
  *
  * @param NewCommandLine The commandline to fill out
@@ -166,7 +160,7 @@ UBOOL appResetCommandLine(TCHAR NewCommandLine[16384])
 void appOutputDebugString( const TCHAR *Message )
 {
 	OutputDebugString( Message );
-#if WITH_UE3_NETWORKING && !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 	if ( GDebugChannel )
 	{
 		GDebugChannel->SendText( Message );
@@ -179,7 +173,7 @@ void appSendNotificationString( const ANSICHAR *Message )
 {
 	FANSIToTCHAR MsgWide(Message);
 	OutputDebugString( MsgWide );
-#if WITH_UE3_NETWORKING && !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 	if ( GDebugChannel )
 	{
 		GDebugChannel->SendText( MsgWide );
@@ -191,7 +185,7 @@ void appSendNotificationString( const ANSICHAR *Message )
 void appSendNotificationString( const TCHAR* Message )
 {
 	OutputDebugString( Message );
-#if WITH_UE3_NETWORKING && !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 	if ( GDebugChannel )
 	{
 		GDebugChannel->SendText( Message );
@@ -220,37 +214,6 @@ void appRequestExit( UBOOL Force )
 		GIsRequestingExit = 1;
 	}
 }
-
-/**
- * Returns the last system error code in string form.  NOTE: Only one return value is valid at a time!
- *
- * @param OutBuffer the buffer to be filled with the error message
- * @param BufferLength the size of the buffer in character count
- * @param Error the error code to convert to string form
- */
-const TCHAR* appGetSystemErrorMessage(TCHAR* OutBuffer,INT BufferCount,INT Error)
-{
-	check(OutBuffer && BufferCount);
-	*OutBuffer = TEXT('\0');
-	if (Error == 0)
-	{
-		Error = GetLastError();
-	}
-	FormatMessage( FORMAT_MESSAGE_FROM_SYSTEM, NULL, Error, MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT), OutBuffer, BufferCount, NULL );
-	TCHAR* Found = appStrchr(OutBuffer,TEXT('\r'));
-	if (Found)
-	{
-		*Found = TEXT('\0');
-	}
-	Found = appStrchr(OutBuffer,TEXT('\n'));
-	if (Found)
-	{
-		*Found = TEXT('\0');
-	}
-	return OutBuffer;
-}
-
-
 
 /** Submits a crash report to a central server (release builds only) */
 void appSubmitErrorReport( const TCHAR* InErrorHist, EErrorReportMode::Type InMode )
@@ -431,6 +394,7 @@ void appSubmitErrorReport( const TCHAR* InErrorHist, EErrorReportMode::Type InMo
 				// we don't really care about the return code in this case 
 				appLaunchURL( TEXT("KillAllPopUpBlockingWindows.bat"), NULL, NULL );
 
+#if !UE3_RETAIL_TD
 				// check to see if we are doing sentinel
 				if( ( FString(appCmdLine()).InStr( TEXT( "DoingASentinelRun=1" ), FALSE, TRUE ) != INDEX_NONE ) 
 					|| ( FString(appCmdLine()).InStr( TEXT( "gDASR=1" ), FALSE, TRUE ) != INDEX_NONE ) 
@@ -444,6 +408,7 @@ void appSubmitErrorReport( const TCHAR* InErrorHist, EErrorReportMode::Type InMo
 					//warnf( TEXT("%s"), *EndRun );
 					GTaskPerfMemDatabase->SendExecCommand( *EndRun );
 				}
+#endif
 			}
 		}
 	}
@@ -535,80 +500,8 @@ FString appClipboardPaste()
 PRAGMA_ENABLE_OPTIMIZATION 
 
 /*-----------------------------------------------------------------------------
-	DLLs.
------------------------------------------------------------------------------*/
-
-void* appGetDllHandle( const TCHAR* Filename )
-{
-	check(Filename);	
-	return LoadLibraryW(Filename);
-}
-
-//
-// Free a DLL.
-//
-void appFreeDllHandle( void* DllHandle )
-{
-	check(DllHandle);
-	FreeLibrary( (HMODULE)DllHandle );
-}
-
-//
-// Lookup the address of a DLL function.
-//
-void* appGetDllExport( void* DllHandle, const TCHAR* ProcName )
-{
-	check(DllHandle);
-	check(ProcName);
-	return (void*)GetProcAddress( (HMODULE)DllHandle, TCHAR_TO_ANSI(ProcName) );
-}
-
-/*-----------------------------------------------------------------------------
 	Formatted printing and messages.
 -----------------------------------------------------------------------------*/
-
-/**
-* Helper function to write formatted output using an argument list
-*
-* @param Dest - destination string buffer
-* @param DestSize - size of destination buffer
-* @param Count - number of characters to write (not including null terminating character)
-* @param Fmt - string to print
-* @param Args - argument list
-* @return number of characters written or -1 if truncated
-*/
-INT appGetVarArgs( TCHAR* Dest, SIZE_T DestSize, INT Count, const TCHAR*& Fmt, va_list ArgPtr )
-{
-#if USE_SECURE_CRT
-	INT Result = _vsntprintf_s(Dest,DestSize,Count/*_TRUNCATE*/,Fmt,ArgPtr);
-#else
-	INT Result = _vsntprintf(Dest,Count,Fmt,ArgPtr);
-#endif
-	va_end( ArgPtr );
-	return Result;
-}
-
-/**
-* Helper function to write formatted output using an argument list
-* ASCII version
-*
-* @param Dest - destination string buffer
-* @param DestSize - size of destination buffer
-* @param Count - number of characters to write (not including null terminating character)
-* @param Fmt - string to print
-* @param Args - argument list
-* @return number of characters written or -1 if truncated
-*/
-INT appGetVarArgsAnsi( ANSICHAR* Dest, SIZE_T DestSize, INT Count, const ANSICHAR*& Fmt, va_list ArgPtr )
-{
-#if USE_SECURE_CRT
-	INT Result = _vsnprintf_s(Dest,DestSize,Count/*_TRUNCATE*/,Fmt,ArgPtr);
-#else
-	INT Result = _vsnprintf(Dest,Count,Fmt,ArgPtr);
-#endif
-	va_end( ArgPtr );
-	return Result;
-}
 
 void appDebugMessagef( const TCHAR* Fmt, ... )
 {
@@ -620,11 +513,13 @@ void appDebugMessagef( const TCHAR* Fmt, ... )
 	}
 	else
 	{
+#if WITH_EDITOR
 		if (GIsEditor)
 		{
 			GCallbackQuery->Query( CALLBACK_ModalErrorMessage, TempStr, AMT_OK );
 		}
 		else
+#endif
 		{
 			MessageBox(NULL, TempStr, TEXT("appDebugMessagef"),MB_OK|MB_SYSTEMMODAL);
 		}
@@ -660,12 +555,13 @@ VARARG_BODY( UBOOL, appMsgf, const TCHAR*, VARARG_EXTRA(EAppMsgType Type) )
 	}
 	else
 	{
+#if WITH_EDITOR
 		if (GIsEditor && !GIsUCC)
 		{
-			FString ErrorString(TempStr);
 			return GCallbackQuery->Query( CALLBACK_ModalErrorMessage, TempStr, Type );
 		}
 		else
+#endif
 		{
 			HWND ParentWindow = GWarn ? (HWND)GWarn->hWndEditorFrame : (HWND)NULL;
 			switch( Type )
@@ -725,8 +621,8 @@ VARARG_BODY( UBOOL, appMsgExf, const TCHAR*, VARARG_EXTRA(EAppMsgType Type) VARA
 void appGetLastError( void )
 {
 	TCHAR TempStr[MAX_SPRINTF]=TEXT("");
-	TCHAR ErrorBuffer[1024];
-	appSprintf( TempStr, TEXT("GetLastError : %d\n\n%s"), GetLastError(), appGetSystemErrorMessage(ErrorBuffer,1024) );
+	const TCHAR* ErrorMessage = appGetSystemErrorMessage();
+	appSprintf( TempStr, TEXT("GetLastError : %d\n\n%s"), GetLastError(), ErrorMessage );
 	if( GIsUnattended == TRUE )
 	{
 		appErrorf(TempStr);
@@ -761,23 +657,6 @@ VARARG_BODY( void VARARGS, EdLoadErrorf, const TCHAR*, VARARG_EXTRA(INT Type) )
 /*-----------------------------------------------------------------------------
 	Timing.
 -----------------------------------------------------------------------------*/
-
-//
-// Sleep this thread for Seconds, 0.0 means release the current
-// timeslice to let other threads get some attention.
-//
-void appSleep( FLOAT Seconds )
-{
-	Sleep( (DWORD)(Seconds * 1000.0) );
-}
-
-/**
- * Sleeps forever. This function does not return!
- */
-void appSleepInfinite()
-{
-	Sleep(INFINITE);
-}
 
 /*
  *   @return UTC offset from machine local time in minutes
@@ -843,42 +722,6 @@ void appSecondsToLocalTime( time_t Time, INT& Year, INT& Month, INT& DayOfWeek, 
 	Hour		= TimeStruct.tm_hour;
 	Min			= TimeStruct.tm_min;
 	Sec			= TimeStruct.tm_sec;
-}
-
-//
-// Return the system time.
-//
-void appSystemTime( INT& Year, INT& Month, INT& DayOfWeek, INT& Day, INT& Hour, INT& Min, INT& Sec, INT& MSec )
-{
-	SYSTEMTIME st;
-	GetLocalTime( &st );
-
-	Year		= st.wYear;
-	Month		= st.wMonth;
-	DayOfWeek	= st.wDayOfWeek;
-	Day			= st.wDay;
-	Hour		= st.wHour;
-	Min			= st.wMinute;
-	Sec			= st.wSecond;
-	MSec		= st.wMilliseconds;
-}
-
-//
-// Return the UTC time.
-//
-void appUtcTime( INT& Year, INT& Month, INT& DayOfWeek, INT& Day, INT& Hour, INT& Min, INT& Sec, INT& MSec )
-{
-	SYSTEMTIME st;
-	GetSystemTime( &st );
-
-	Year		= st.wYear;
-	Month		= st.wMonth;
-	DayOfWeek	= st.wDayOfWeek;
-	Day			= st.wDay;
-	Hour		= st.wHour;
-	Min			= st.wMinute;
-	Sec			= st.wSecond;
-	MSec		= st.wMilliseconds;
 }
 
 /*-----------------------------------------------------------------------------
@@ -997,7 +840,8 @@ void *appCreateProc( const TCHAR* URL, const TCHAR* Parms, UBOOL bLaunchDetached
 		ShowWindowFlags = SW_SHOWMINNOACTIVE;
 	}
 	STARTUPINFO StartupInfo = { sizeof(STARTUPINFO), NULL, NULL, NULL,
-		CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT,
+		static_cast<DWORD>(CW_USEDEFAULT), static_cast<DWORD>(CW_USEDEFAULT),
+		static_cast<DWORD>(CW_USEDEFAULT), static_cast<DWORD>(CW_USEDEFAULT),
 		NULL, NULL, NULL, dwFlags, ShowWindowFlags, NULL, NULL,
 		NULL, NULL, NULL };
 	if( !CreateProcess( NULL, CommandLine.GetCharArray().GetTypedData(), &Attr, &Attr, TRUE, CreateFlags,
@@ -1136,7 +980,9 @@ void appCleanFileCache()
 	if (bShouldCleanShaderWorkingDirectory)
 	{
 		// Path to the working directory where files are written for multi-threaded compilation
-		FString ShaderWorkingDirectory = appGameSavedDir() + TEXT("ShaderWorkingDirectory");
+		FString ShaderWorkingDirectory = FString( appShaderDir() ) * TEXT("WorkingDirectory") PATH_SEPARATOR;
+		// Only clean for processes of this same game
+		ShaderWorkingDirectory += appGetGameName();
 
 		TArray<FString> FilesToDelete;
 		// Delete all files first, only empty directories can be deleted
@@ -1171,20 +1017,6 @@ void appCleanFileCache()
 }
 
 /*-----------------------------------------------------------------------------
-	Guids.
------------------------------------------------------------------------------*/
-
-//
-// Create a new globally unique identifier.
-//
-FGuid appCreateGuid()
-{
-	FGuid Result(0,0,0,0);
-	verify( CoCreateGuid( (GUID*)&Result )==S_OK );
-	return Result;
-}
-
-/*-----------------------------------------------------------------------------
 	Command line.
 -----------------------------------------------------------------------------*/
 
@@ -1194,32 +1026,6 @@ UBOOL appDirectoryExists( const TCHAR* DirectoryName )
 	FString AbsolutePath = appConvertRelativePathToFull( DirectoryName );
 	DWORD FileAttrib = GetFileAttributes( *AbsolutePath );
 	return( FileAttrib != INVALID_FILE_ATTRIBUTES );   
-}
-
-// Get startup directory.  NOTE: Only one return value is valid at a time!
-const TCHAR* appBaseDir()
-{
-	static TCHAR Result[512]=TEXT("");
-	if( !Result[0] )
-	{
-		// Get directory this executable was launched from.
-		GetModuleFileName( hInstance, Result, ARRAY_COUNT(Result) );
-		INT StringLength = appStrlen(Result);
-
-		if(StringLength > 0)
-		{
-			--StringLength;
-			for(; StringLength > 0; StringLength-- )
-			{
-				if( Result[StringLength - 1] == PATH_SEPARATOR[0] || Result[StringLength - 1] == '/' )
-				{
-					break;
-				}
-			}
-		}
-		Result[StringLength] = 0;
-	}
-	return Result;
 }
 
 // Get computer name.  NOTE: Only one return value is valid at a time!
@@ -1234,23 +1040,7 @@ const TCHAR* appComputerName()
 	return Result;
 }
 
-// Get user name.  NOTE: Only one return value is valid at a time!
-const TCHAR* appUserName()
-{
-	static TCHAR Result[256]=TEXT("");
-	if( !Result[0] )
-	{
-		DWORD Size=ARRAY_COUNT(Result);
-		GetUserName( Result, &Size );
-		TCHAR *c, *d;
-		for( c=Result, d=Result; *c!=0; c++ )
-			if( appIsAlnum(*c) )
-				*d++ = *c;
-		*d++ = 0;
-	}
-	return Result;
-}
-
+#if !UE3_RETAIL_NATIVE_LOOKUP
 // shader dir relative to appBaseDir
 static TCHAR ShaderDir[1024] = TEXT("..") PATH_SEPARATOR TEXT("..") PATH_SEPARATOR TEXT("Engine") PATH_SEPARATOR TEXT("Shaders");
 const TCHAR* appShaderDir()
@@ -1262,6 +1052,7 @@ void appSetShaderDir(const TCHAR*Where)
 {
 	appStrncpy(ShaderDir,Where,1024);
 }
+#endif
 
 /**
  * Return the name of the currently running executable
@@ -1289,42 +1080,9 @@ const TCHAR* appExecutableName()
 	return Result;
 }
 
-/**
- * Retrieve a environment variable from the system
- *
- * @param VariableName The name of the variable (ie "Path")
- * @param Result The string to copy the value of the variable into
- * @param ResultLength The size of the Result string
- */
-void appGetEnvironmentVariable(const TCHAR* VariableName, TCHAR* Result, INT ResultLength)
-{
-	DWORD Error = GetEnvironmentVariable(VariableName, Result, ResultLength);
-	if (Error <= 0)
-	{
-		// on error, just return an empty string
-		*Result = 0;
-	}
-}
-
 /*-----------------------------------------------------------------------------
 	App init/exit.
 -----------------------------------------------------------------------------*/
-
-/**
- * Does per platform initialization of timing information and returns the current time. This function is
- * called before the execution of main as GStartTime is statically initialized by it. The function also
- * internally sets GSecondsPerCycle, which is safe to do as static initialization order enforces complex
- * initialization after the initial 0 initialization of the value.
- *
- * @return	current time
- */
-DOUBLE appInitTiming(void)
-{
-	LARGE_INTEGER Frequency;
-	verify( QueryPerformanceFrequency(&Frequency) );
-	GSecondsPerCycle = 1.0 / Frequency.QuadPart;
-	return appSeconds();
-}
 
 /**
  * Handles Game Explorer operations (installing/uninstalling for testing, checking parental controls, etc)
@@ -1618,15 +1376,14 @@ void HandleFirewallIntegration( const TCHAR* CmdLine, const TCHAR* AppPath, cons
 // fwd decl
 void InitSHAHashes();
 
+void appInitWin32Unicode();
+
 /**
 * Called during appInit() after cmd line setup
 */
 void appPlatformPreInit()
 {
-	// Check Windows version.
-	OSVERSIONINFOEX OsVersionInfo = { 0 };
-	OsVersionInfo.dwOSVersionInfoSize = sizeof( OSVERSIONINFOEX );
-	GetVersionEx( ( LPOSVERSIONINFO )&OsVersionInfo );
+	appInitWin32Unicode();
 
 	// Get the total screen size of the primary monitor.
 	GPrimaryMonitorWidth = ::GetSystemMetrics( SM_CXSCREEN );
@@ -1715,6 +1472,7 @@ void appPlatformPostInit()
 {
 	if ( GIsGame )
 	{
+		GRenderGameOffscreen = ParseParam(appCmdLine(), TEXT("RenderOffscreen"));
 		// Register the window class
 		FString WindowClassName = FString(GPackage) + TEXT("Unreal") + TEXT("UWindowsClient");
 		WNDCLASSEXW Cls;
@@ -1744,7 +1502,7 @@ void appPlatformPostInit()
 			// Create a minimized game window
 			DWORD WindowStyle, WindowStyleEx;
 			WindowStyle = WS_OVERLAPPED | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_BORDER | WS_CAPTION;
-			WindowStyleEx = WS_EX_APPWINDOW;
+			WindowStyleEx = GRenderGameOffscreen ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : WS_EX_APPWINDOW;
 
 			// Obtain width and height of primary monitor.
 			INT ScreenWidth  = GPrimaryMonitorWidth;
@@ -1765,7 +1523,10 @@ void appPlatformPostInit()
 			// Create the window
 			GGameWindow = CreateWindowEx( WindowStyleEx, *WindowClassName, *Name, WindowStyle, WindowPosX, WindowPosY, WindowWidth, WindowHeight, NULL, NULL, hInstance, NULL );
 			verify( GGameWindow );
-			ShowWindow( GGameWindow, SW_SHOWMINIMIZED );
+			if (!GRenderGameOffscreen)
+			{
+				ShowWindow( GGameWindow, SW_SHOWMINIMIZED );
+			}
 		}
 	}
 }
@@ -1879,7 +1640,7 @@ void appShowGameWindow()
 		Placement.length					= sizeof(WINDOWPLACEMENT);
 		GetWindowPlacement(GGameWindow, &Placement);
 		Placement.flags						= 0;
-		Placement.showCmd					= SW_SHOWNORMAL;	// Restores the minimized window (SW_SHOW won't do that)
+		Placement.showCmd					= GRenderGameOffscreen ? SW_HIDE : SW_SHOWNORMAL;	// Restores the minimized window (SW_SHOW won't do that)
 		Placement.rcNormalPosition.left		= PosX;
 		Placement.rcNormalPosition.right	= PosX + GGameWindowWidth;
 		Placement.rcNormalPosition.top		= PosY;
@@ -1893,9 +1654,80 @@ void appShowGameWindow()
 #endif
 }
 
+#if UE3_RETAIL_TD
+static const TCHAR* GetInstalledRetailLanguage()
+{
+	HKEY Key = NULL;
+	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, TEXT("SOFTWARE\\EA Games\\Mirror's Edge"), 0, KEY_READ, &Key) != ERROR_SUCCESS)
+	{
+		return NULL;
+	}
+
+	TArray<TCHAR> Locale;
+	DWORD Type = 0;
+	DWORD Size = 0;
+	LONG Result = RegQueryValueExW(Key, TEXT("Locale"), NULL, &Type, NULL, &Size);
+	if (Result == ERROR_SUCCESS && (Type == REG_SZ || Type == REG_EXPAND_SZ) && Size >= sizeof(TCHAR) && Size % sizeof(TCHAR) == 0)
+	{
+		Locale.AddZeroed(Size / sizeof(TCHAR) + 1);
+		Result = RegQueryValueExW(Key, TEXT("Locale"), NULL, &Type, reinterpret_cast<BYTE*>(Locale.GetData()), &Size);
+	}
+	RegCloseKey(Key);
+	if (Result != ERROR_SUCCESS || Locale.Num() == 0 || (Type != REG_SZ && Type != REG_EXPAND_SZ))
+	{
+		return NULL;
+	}
+
+	const TCHAR* Value = Locale.GetData();
+	if (appStricmp(Value, TEXT("zh_TW")) == 0)
+	{
+		return TEXT("CHT");
+	}
+
+	static const struct
+	{
+		const TCHAR* Prefix;
+		const TCHAR* Language;
+	} Languages[] =
+	{
+		{ TEXT("en"), TEXT("INT") },
+		{ TEXT("fr"), TEXT("FRA") },
+		{ TEXT("es"), TEXT("ESN") },
+		{ TEXT("de"), TEXT("DEU") },
+		{ TEXT("it"), TEXT("ITA") },
+		{ TEXT("ru"), TEXT("RUS") },
+		{ TEXT("pl"), TEXT("POL") },
+		{ TEXT("pt"), TEXT("POR") },
+		{ TEXT("cs"), TEXT("CZE") },
+		{ TEXT("hu"), TEXT("HUN") },
+		{ TEXT("jp"), TEXT("JPN") },
+		{ TEXT("ko"), TEXT("KOR") },
+		{ TEXT("zh"), TEXT("CHS") },
+	};
+	for (const auto& Entry : Languages)
+	{
+		if (appStrnicmp(Value, Entry.Prefix, 2) == 0)
+		{
+			return Entry.Language;
+		}
+	}
+	return NULL;
+}
+#endif
+
 /** Returns the language setting that is configured for the platform */
 FString appGetLanguageExt(void)
 {
+#if UE3_RETAIL_TD
+	if (const TCHAR* Language = GetInstalledRetailLanguage())
+	{
+		return FString(Language);
+	}
+
+	FString Language;
+	GConfig->GetString(TEXT("Engine.Engine"), TEXT("Language"), Language, GEngineIni);
+	return Language.Len() ? Language : FString(TEXT("INT"));
+#else
 	static FString LangExt = TEXT("");
 	if (LangExt.Len())
 	{
@@ -1928,6 +1760,7 @@ FString appGetLanguageExt(void)
 		LangExt = TEXT("INT");
 	}
 	return LangExt;
+#endif
 }
 
 
@@ -1986,31 +1819,6 @@ void InitSHAHashes()
 	}
 }
 
-
-/**
- * Callback that is called if the asynchronous SHA verification fails
- * This will be called from a pooled thread.
- *
- * @param FailedPathname Pathname of file that failed to verify
- * @param bFailedDueToMissingHash TRUE if the reason for the failure was that the hash was missing, and that was set as being an error condition
- */
-
-/* *** NEVER CHECK THE BELOW IN SET TO 1!!! *** */
-#define DISABLE_AUTHENTICATION_FOR_DEV 0
-/* *** NEVER CHECK THE ABOVE IN SET TO 1!!! *** */
-
-void appOnFailSHAVerification(const TCHAR* FailedPathname, UBOOL bFailedDueToMissingHash)
-{
-#if !DISABLE_AUTHENTICATION_FOR_DEV
-	appErrorf(TEXT("SHA Verification failed for '%s'. Reason: %s"), 
-		FailedPathname ? FailedPathname : TEXT("Unknown file"),
-		bFailedDueToMissingHash ? TEXT("Missing hash") : TEXT("Bad hash"));
-#else
-	debugfSuppressed(NAME_DevSHA, TEXT("SHA Verification failed for '%s'. Reason: %s"), 
-		FailedPathname ? FailedPathname : TEXT("Unknown file"),
-		bFailedDueToMissingHash ? TEXT("Missing hash") : TEXT("Bad hash"));
-#endif
-}
 
 /*----------------------------------------------------------------------------
 	Misc functions.
@@ -2242,46 +2050,6 @@ void appUpdateMemoryChartStats( struct FMemoryChartEntry& MemoryEntry )
 	MemoryEntry.AllignmentWaste = 0;
 #endif // DO_CHARTING
 }
-
-#if !CONSOLE
-
-/**
- * Get a compatibility level for the app
- */
-FCompatibilityLevelInfo appGetCompatibilityLevel()
-{
-#if DEDICATED_SERVER
-	static FCompatibilityLevelInfo DummyStruct(0,0,0);
-	return DummyStruct;
-#else
-	// extern the function in from D3D9Drv. Shady, but better than calling a D3D9Drv function directly from where we shouldn't.
-	extern FCompatibilityLevelInfo GetCompatibilityLevelWindows();
-
-	return GetCompatibilityLevelWindows();
-#endif
-}
-
-/**
- * Set compatibility level for the app.
- * 
- * @param	Level		compatibility level to set
- * @praram  bWriteToIni whether to write the new settings to the ini file
- * 
- * @return	UBOOL		TRUE if setting was successful
- */
-UBOOL appSetCompatibilityLevel(FCompatibilityLevelInfo Level, UBOOL bWriteToIni)
-{
-#if DEDICATED_SERVER
-	return TRUE;
-#else
-	// extern the function in from D3D9Drv. Shady, but better than calling a D3D9Drv function directly from where we shouldn't.
-	extern UBOOL SetCompatibilityLevelWindows(FCompatibilityLevelInfo, UBOOL);
-
-	return SetCompatibilityLevelWindows(Level, bWriteToIni);
-#endif
-}
-
-#endif // !CONSOLE
 
 /**
  * Reads the mac address for the computer
@@ -2521,18 +2289,6 @@ UBOOL appDecryptBuffer(const BYTE* SrcBuffer,const DWORD SrcLen,BYTE* DestBuffer
 	return bDecryptedOk;
 }
 
-
-/** 
- * Clamps each level to a 1..5 range. 0 normally means unsupported, 
- * but gets clamped to 1 if the user chooses to continue anyway. 
- */
-FCompatibilityLevelInfo FCompatibilityLevelInfo::ClampToValidRange() const
-{
-	return FCompatibilityLevelInfo(
-		Clamp(CompositeLevel, 1u, 5u),
-		Clamp(CPULevel, 1u, 5u),
-		Clamp(GPULevel, 1u, 5u));
-}
 
 
 /**

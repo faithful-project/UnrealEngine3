@@ -5,14 +5,16 @@
 
 #include "WinDrvPrivate.h"
 #include "EngineUserInterfaceClasses.h"
-#include "GameFramework.h"
+#if UE3_RETAIL_TD
+#include "FullScreenMovie.h"
+#endif
 #include "..\..\Launch\Resources\resource.h"
 #if WITH_WINTAB
 #include "WintabSupport.h"
 #endif
 
-#include "GFxUIClasses.h"
 #if (WITH_IME && WITH_GFx && WITH_GFx_IME)
+#include "GFxUIClasses.h"
 #include "ScaleformEngine.h"
 #if WITH_GFx_IME
     #if SUPPORTS_PRAGMA_PACK
@@ -41,6 +43,7 @@ UBOOL GShouldEnqueueModifierStateUpdates = FALSE;
 
 /** Settings for the game Window */
 HWND GGameWindow = NULL;
+UBOOL GRenderGameOffscreen = FALSE;
 UBOOL GGameWindowUsingStartupWindowProc = FALSE;	// Whether the game is using the startup window procedure
 UBOOL GUseGameWindowUponResize = TRUE;				// Whether FWindowsViewport::Resize should use GGameWindow rather than create a new window
 DWORD GGameWindowStyle = 0;
@@ -61,9 +64,6 @@ RECT GVirtualScreenRect;
 /** This variable reflects the latest status sent to us by WM_ACTIVATEAPP */
 UBOOL GWindowActive = FALSE;
 
-// It's for WTSUnRegisterSessionNotification() to get messages of changes in session state
-#pragma comment( lib, "WtsApi32.lib" )
-
 /**
  * This is client RECT for the window we most recently locked the mouse to (in screen coordinates).  Note that
  * it may not exactly match the rect returned by GetClipCursor, since that rect will be constrained to the
@@ -75,7 +75,9 @@ UBOOL GWindowActive = FALSE;
 RECT GMouseLockClientRect = { 0,0,0,0 };
 
 #if WITH_IME
-#pragma comment( lib, "Imm32.lib" )
+#if defined(_MSC_VER) && !UE3_RETAIL_TD
+#pragma comment(lib, "Imm32.lib")
+#endif
 
 UBOOL CheckIMESupport( HWND Window )
 {
@@ -185,19 +187,26 @@ FWindowsViewport::FWindowsViewport(UWindowsClient* InClient,FViewportClient* InV
 	// Creates the viewport window.
 	Resize(InSizeX,InSizeY,InFullscreen,InPosX,InPosY);
 
-	// Set as active window.
-	::SetActiveWindow(Window);
-
-	// Set initial key state.
-	for(UINT KeyIndex = 0;KeyIndex < 256;KeyIndex++)
+	if (!GRenderGameOffscreen)
 	{
-		if ( Client->KeyMapVirtualToName.HasKey(KeyIndex) )
+		// Set as active window.
+		::SetActiveWindow(Window);
+
+		// Set initial key state.
+		for(UINT KeyIndex = 0;KeyIndex < 256;KeyIndex++)
 		{
-			KeyStates[KeyIndex] = ::GetKeyState(KeyIndex) & 0x8000;
+			if ( Client->KeyMapVirtualToName.HasKey(KeyIndex) )
+			{
+				KeyStates[KeyIndex] = ::GetKeyState(KeyIndex) & 0x8000;
+			}
 		}
 	}
+	else
+	{
+		appMemzero(KeyStates, sizeof(KeyStates));
+	}
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 	// Used to fake mobile input support
 	bFakeMobileTouches = FALSE;
 
@@ -281,7 +290,7 @@ FWindowsViewport::~FWindowsViewport()
 
 void FWindowsViewport::Destroy()
 {
-	if (Window != NULL)
+	if (!GRenderGameOffscreen && Window != NULL)
 	{
 		RECT ClipRect;
 		UBOOL bClipRectValid = (::GetClipCursor( &ClipRect ) != 0);
@@ -318,6 +327,10 @@ void FWindowsViewport::Destroy()
 //
 void FWindowsViewport::Resize(UINT NewSizeX,UINT NewSizeY,UBOOL NewFullscreen,INT InPosX, INT InPosY)
 {
+	if (GRenderGameOffscreen)
+	{
+		NewFullscreen = FALSE;
+	}
 	UBOOL bSaveResolutionSettings = TRUE;
 
 	if( bPerformingSize )
@@ -379,7 +392,7 @@ void FWindowsViewport::Resize(UINT NewSizeX,UINT NewSizeY,UBOOL NewFullscreen,IN
 
 	// Adjust window size based on the styles
 	RECT WindowMargins;
-	UBOOL	bShowWindow		= TRUE;
+	UBOOL	bShowWindow		= !GRenderGameOffscreen;
 	INT		WindowPosX		= InPosX;
 	INT		WindowPosY		= InPosY;
 	INT		WindowWidth		= NewSizeX;
@@ -528,7 +541,7 @@ void FWindowsViewport::Resize(UINT NewSizeX,UINT NewSizeY,UBOOL NewFullscreen,IN
 		else
 		{
 			// Create the window
-			Window = CreateWindowEx( WS_EX_APPWINDOW, *Client->WindowClassName, *Name, WindowStyle, WindowPosX, WindowPosY, WindowWidth, WindowHeight, ParentWindow, NULL, hInstance, this );
+			Window = CreateWindowEx( GRenderGameOffscreen ? WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW : WS_EX_APPWINDOW, *Client->WindowClassName, *Name, WindowStyle, WindowPosX, WindowPosY, WindowWidth, WindowHeight, ParentWindow, NULL, hInstance, this );
 		}
 		verify( Window );
 	}
@@ -592,9 +605,10 @@ void FWindowsViewport::Resize(UINT NewSizeX,UINT NewSizeY,UBOOL NewFullscreen,IN
 		UpdateRenderDevice( NewSizeX, NewSizeY, NewFullscreen, bSaveResolutionSettings );
 	}
 
-	// Update any mobile input zones after a viewport resize
+#if !UE3_RETAIL_TD
 	extern void UpdateMobileInputZoneLayout();
 	UpdateMobileInputZoneLayout();
+#endif
 
 	// Show the viewport.
 	if ( bShowWindow )
@@ -617,6 +631,7 @@ void FWindowsViewport::UpdateWindow( UBOOL NewFullscreen, DWORD WindowStyle, INT
 	// contain extra bits, such as WS_CLIPSIBLINGS. At least this check will catch the four cases above.
 	// Also, SWP_NOSENDCHANGING must not be set.
 	UINT Flags = /*SWP_NOSENDCHANGING |*/ SWP_NOZORDER;
+	if (GRenderGameOffscreen) Flags |= SWP_NOACTIVATE;
 	if ( (CurrentWindowStyle & WindowStyle) != WindowStyle )
 	{
 		SetWindowLong(Window, GWL_STYLE, WindowStyle);
@@ -744,6 +759,10 @@ UBOOL FWindowsViewport::IsCursorVisible( ) const
 
 void FWindowsViewport::ShowCursor( UBOOL bVisible)
 {
+	if (GRenderGameOffscreen)
+	{
+		return;
+	}
 	UBOOL bIsCursorVisible = IsCursorVisible();
 	if ( bVisible && !bIsCursorVisible )
 	{
@@ -769,6 +788,10 @@ void FWindowsViewport::ShowCursor( UBOOL bVisible)
 
 void FWindowsViewport::CaptureMouse( UBOOL bCapture )
 {
+	if (GRenderGameOffscreen)
+	{
+		return;
+	}
 	HWND CaptureWindow = ::GetCapture();
 	UBOOL bIsMouseCaptured = (CaptureWindow == Window);
 	bCapturingMouseInput = bCapture;
@@ -786,6 +809,10 @@ void FWindowsViewport::CaptureMouse( UBOOL bCapture )
 
 void FWindowsViewport::UpdateMouseLock( UBOOL bEnforceMouseLockRequestedFlag )
 {
+	if (GRenderGameOffscreen)
+	{
+		return;
+	}
 	// If we're the foreground window, let us decide whether the system cursor should be visible or not.
 	UBOOL bIsForeground = (::GetForegroundWindow() == Window);
 	UBOOL bIsSystemCursorVisible;
@@ -799,7 +826,7 @@ void FWindowsViewport::UpdateMouseLock( UBOOL bEnforceMouseLockRequestedFlag )
 	}
 
 	RECT ClipRect;
-	UBOOL bIsHardwareCursorVisible = (GEngine && GEngine->GameViewport && GEngine->GameViewport->bDisplayHardwareMouseCursor);
+	UBOOL bIsHardwareCursorVisible = (GEngine && GEngine->GameViewport && GEngine->GameViewport->IsDisplayingUIMouseCursor());
 	UBOOL bIsAnyCursorVisible = bIsSystemCursorVisible || bIsHardwareCursorVisible;
 	UBOOL bClipRectValid = (::GetClipCursor( &ClipRect ) != 0);
 	UBOOL bHasFocus = HasFocus();
@@ -878,7 +905,13 @@ void FWindowsViewport::UpdateMouseLock( UBOOL bEnforceMouseLockRequestedFlag )
 
 UBOOL FWindowsViewport::UpdateMouseCursor( UBOOL bSetCursor )
 {
+	if (GRenderGameOffscreen)
+	{
+		return FALSE;
+	}
+#if !UE3_RETAIL_TD
 	if (!IsFakeMobileTouchesEnabled())
+#endif
 	{
 		UBOOL bHandled = FALSE;
 		HCURSOR NewCursor = NULL;
@@ -967,12 +1000,13 @@ UBOOL FWindowsViewport::UpdateMouseCursor( UBOOL bSetCursor )
 			::SetCursor( NewCursor );
 		}
 	}
+#if !UE3_RETAIL_TD
 	else
 	{
-		HINSTANCE HInstanceForCursor = NULL;
-		HCURSOR NewCursor =  ::LoadCursor(HInstanceForCursor, IDC_ARROW);
+		HCURSOR NewCursor = ::LoadCursor(NULL, IDC_ARROW);
 		::SetCursor(NewCursor);
 	}
+#endif
 
 	return true; //bHandled;
 }
@@ -1014,6 +1048,10 @@ UBOOL FWindowsViewport::KeyState(FName Key) const
 //
 INT FWindowsViewport::GetMouseX()
 {
+	if (GRenderGameOffscreen)
+	{
+		return -1;
+	}
 	POINT P;
 	::GetCursorPos( &P );
 	::ScreenToClient( Window, &P );
@@ -1025,6 +1063,10 @@ INT FWindowsViewport::GetMouseX()
 //
 INT FWindowsViewport::GetMouseY()
 {
+	if (GRenderGameOffscreen)
+	{
+		return -1;
+	}
 	POINT P;
 	::GetCursorPos( &P );
 	::ScreenToClient( Window, &P );
@@ -1033,6 +1075,11 @@ INT FWindowsViewport::GetMouseY()
 
 void FWindowsViewport::GetMousePos( FIntPoint& MousePosition )
 {
+	if (GRenderGameOffscreen)
+	{
+		MousePosition = FIntPoint(-1,-1);
+		return;
+	}
 	POINT P;
 	::GetCursorPos( &P );
 	::ScreenToClient( Window, &P );
@@ -1042,6 +1089,10 @@ void FWindowsViewport::GetMousePos( FIntPoint& MousePosition )
 
 void FWindowsViewport::SetMouse(INT x, INT y)
 {
+	if (GRenderGameOffscreen)
+	{
+		return;
+	}
 	PreCaptureMousePos.x = x;
 	PreCaptureMousePos.y = y;
 	::ClientToScreen(Window, &PreCaptureMousePos);
@@ -1451,13 +1502,21 @@ void UWindowsClient::ProcessDeferredMessages()
 //
 LONG FWindowsViewport::ViewportWndProc( UINT Message, WPARAM wParam, LPARAM lParam )
 {
+	if (GRenderGameOffscreen)
+	{
+		return DefWindowProc(Window, Message, wParam, lParam);
+	}
 	// Process any enqueued UpdateModifierState requests.
 	if ( bUpdateModifierStateEnqueued )
 	{
 		UpdateModifierState();
 	}
 
-	if( !Client->ProcessWindowsMessages || Client->Viewports.FindItemIndex(this) == INDEX_NONE )
+	if( !Client->ProcessWindowsMessages || Client->Viewports.FindItemIndex(this) == INDEX_NONE
+#if UE3_RETAIL_TD
+		|| !GAllowViewportMessagesDuringMovie
+#endif
+	)
 	{
 		return DefWindowProc( Window, Message, wParam, lParam );
 	}
@@ -2230,7 +2289,7 @@ void FWindowsViewport::ProcessDeferredMessage(const FDeferredMessage& DeferredMe
 			OnMouseButtonDown( DeferredMessage.Message, wParam );
 			//has to be done after OnMouseButtonDown so the state is correct
 			UpdateMouseCursor(TRUE);
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 			if (bFakeMobileTouches)
 			{
 				FVector2D Location;
@@ -2285,7 +2344,7 @@ void FWindowsViewport::ProcessDeferredMessage(const FDeferredMessage& DeferredMe
 			}
 			OnMouseButtonUp( DeferredMessage.Message, wParam );
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 			if (bFakeMobileTouches)
 			{
 				// Get a pointer to the input system
@@ -2371,7 +2430,7 @@ void FWindowsViewport::Tick(FLOAT DeltaTime)
 	// Update the mouse lock every frame.
 	UpdateMouseLock();
 
-#if !FINAL_RELEASE	
+#if !FINAL_RELEASE && !UE3_RETAIL_TD	
 	if (bFakeMobileTouches && bIsFakingMobileTouch)
 	{
 		FVector2D Location;
@@ -2490,7 +2549,7 @@ void FWindowsViewport::OnMouseButtonDoubleClick( UINT Message, WPARAM wParam )
 
 void FWindowsViewport::OnMouseButtonDown( UINT Message, WPARAM wParam )
 {
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 	// We don't want to process touches if we are faking mobile stuff
 	if (bFakeMobileTouches && HasFocus())
 	{
