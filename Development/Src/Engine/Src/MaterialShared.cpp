@@ -1955,9 +1955,9 @@ UBOOL FMaterialResource::IsUsedWithFluidSurfaces() const
 #if UE3_RETAIL_TD
 UBOOL FMaterialResource::AllowsOpaqueSceneTextureReads() const
 {
-	// v536 material effects use ordinary unlit materials, without a separate usage bit.
-	// The authored scene-color flag identifies the resolved scene input.
-	return Material->LightingModel == MLM_Unlit && Material->UsesSceneColor();
+	// V536 schedules scene reads by the authored relevance flag. Only the
+	// material post-process proxy requires an unlit lighting model.
+	return Material->UsesSceneColor();
 }
 #else
 UBOOL FMaterialResource::IsUsedWithMaterialEffect() const
