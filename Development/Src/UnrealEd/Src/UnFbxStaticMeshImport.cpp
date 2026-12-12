@@ -31,11 +31,17 @@
 	Largely based on UnStaticMeshEdit.cpp
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "Editor.h"
+#else
 #include "UnrealEd.h"
+#endif
 
-#if WITH_FBX
+#if WITH_FBX || UE3_RETAIL_TD
 
+#if !UE3_RETAIL_TD
 #include "Factories.h"
+#endif
 #include "EngineMaterialClasses.h"
 #include "EnginePhysicsClasses.h"
 #include "BSPOps.h"
@@ -104,7 +110,7 @@ UBOOL MatchesCollision(const FString& RawRenderName, const ufbx_node& Collision)
 	return Last > First && RawRenderName == Name.Mid(First + 1, Last - First - 1);
 }
 
-UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI& Options)
+UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, UBOOL bOneConvexHullPerUCX)
 {
 	const ECollisionModel Kind = CollisionType(Node);
 	const ufbx_mesh& Mesh = *Node.mesh;
@@ -123,7 +129,7 @@ UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI
 	TArray<uint32_t> Corners;
 	Corners.Add(INT(Mesh.max_face_triangles * 3));
 	if (Kind == ECollisionModel::Box ||
-		(Kind == ECollisionModel::Convex && !Options.bOneConvexHullPerUCX))
+		(Kind == ECollisionModel::Convex && !bOneConvexHullPerUCX))
 	{
 		if (Mesh.num_triangles == 0)
 		{
@@ -143,36 +149,37 @@ UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI
 			}
 		}
 	}
-	URB_BodySetup* BodySetup = Asset.BodySetup ? Asset.BodySetup : ConstructObject<URB_BodySetup>(URB_BodySetup::StaticClass(), &Asset);
-	FKAggregateGeom& Agg = BodySetup->AggGeom;
-	const FString Name = MakeImportName(Node.name.data);
+	if (Asset.BodySetup == NULL)
+	{
+		Asset.BodySetup = ConstructObject<URB_BodySetup>(URB_BodySetup::StaticClass(), &Asset);
+	}
+	FKAggregateGeom& Agg = Asset.BodySetup->AggGeom;
+	const FString Name(UTF8_TO_TCHAR(Node.name.data));
 	switch (Kind)
 	{
 	case ECollisionModel::Convex:
-	{
-		const INT PreviousCount = Agg.ConvexElems.Num();
-		if (Options.bOneConvexHullPerUCX)
-			AddConvexGeomFromVertices(Positions, &Agg, *Name);
-		else
-			DecomposeUCXMesh(Positions, Indices, Agg);
-
-		if (Agg.ConvexElems.Num() == PreviousCount)
-			return FALSE;
-
-		if (Options.bOneConvexHullPerUCX && PreviousCount != 0)
+		if (bOneConvexHullPerUCX)
 		{
-			const FKConvexElem& Last = Agg.ConvexElems.Last();
-			for (INT Index = 0; Index < PreviousCount; ++Index)
+			const INT PreviousCount = Agg.ConvexElems.Num();
+			AddConvexGeomFromVertices(Positions, &Agg, *Name);
+			if (PreviousCount != 0 && Agg.ConvexElems.Num() > PreviousCount)
 			{
-				if (Agg.ConvexElems(Index).VertexData == Last.VertexData)
+				const FKConvexElem& Last = Agg.ConvexElems.Last();
+				for (INT Index = 0; Index + 1 < Agg.ConvexElems.Num(); ++Index)
 				{
-					Agg.ConvexElems.Remove(PreviousCount);
-					break;
+					if (Agg.ConvexElems(Index).VertexData == Last.VertexData)
+					{
+						Agg.ConvexElems.Remove(Agg.ConvexElems.Num() - 1);
+						break;
+					}
 				}
 			}
 		}
-		break;
-	}
+		else
+		{
+			DecomposeUCXMesh(Positions, Indices, Agg);
+		}
+		return TRUE;
 	case ECollisionModel::Box:
 	{
 		TArray<FPoly> Polys;
@@ -188,9 +195,7 @@ UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI
 		}
 		const INT PreviousCount = Agg.BoxElems.Num();
 		AddBoxGeomFromTris(Polys, &Agg, *Name);
-		if (Agg.BoxElems.Num() == PreviousCount)
-			return FALSE;
-		if (PreviousCount != 0)
+		if (PreviousCount != 0 && Agg.BoxElems.Num() > PreviousCount)
 		{
 			const FKBoxElem& Last = Agg.BoxElems.Last();
 			for (INT Index = 0; Index + 1 < Agg.BoxElems.Num(); ++Index)
@@ -203,15 +208,13 @@ UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI
 				}
 			}
 		}
-		break;
+		return TRUE;
 	}
 	case ECollisionModel::Sphere:
 	{
 		const INT PreviousCount = Agg.SphereElems.Num();
 		AddSphereGeomFromVerts(Positions, &Agg, *Name);
-		if (Agg.SphereElems.Num() == PreviousCount)
-			return FALSE;
-		if (PreviousCount != 0)
+		if (PreviousCount != 0 && Agg.SphereElems.Num() > PreviousCount)
 		{
 			const FKSphereElem& Last = Agg.SphereElems.Last();
 			for (INT Index = 0; Index + 1 < Agg.SphereElems.Num(); ++Index)
@@ -224,15 +227,27 @@ UBOOL AddCollision(UStaticMesh& Asset, const ufbx_node& Node, const UFbxImportUI
 				}
 			}
 		}
-		break;
+		return TRUE;
 	}
 	default:
 		return FALSE;
 	}
-	Asset.BodySetup = BodySetup;
-	return TRUE;
 }
 
+UBOOL OpenFullScene(FSourceScene& Source, const TCHAR* Filename, FFeedbackContext& Warn)
+{
+	ufbx_error Error;
+	if (Source.Load(TCHAR_TO_UTF8(Filename), ESceneContent::Full, &Error))
+	{
+		return TRUE;
+	}
+	char Message[1024];
+	ufbx_format_error(Message, sizeof(Message), &Error);
+	Warn.Log(NAME_Error, UTF8_TO_TCHAR(Message));
+	return FALSE;
+}
+
+#if !UE3_RETAIL_TD
 UBOOL ReadMaterialOrder(const FString& Name, INT& Order, INT& Start)
 {
 	Start = Name.Len() - 6;
@@ -421,7 +436,7 @@ UStaticMesh* WriteLod(UObject* Parent, FName Name, EObjectFlags Flags, const FFi
 			{
 				if (MatchesCollision(FString(UTF8_TO_TCHAR(Render(R)->name.data)), *Collision(Index)))
 				{
-					if (AddCollision(*StaticMesh, *Collision(Index), Options))
+					if (AddCollision(*StaticMesh, *Collision(Index), Options.bOneConvexHullPerUCX))
 					{
 						for (INT Elem = 0; Elem < Lod.Elements.Num(); ++Elem)
 						{
@@ -586,20 +601,12 @@ void CollectLODGroups(const ufbx_node& Node, TArray<TArray<const ufbx_node*> >& 
 	}
 }
 
-UBOOL OpenFullScene(FSourceScene& Source, const TCHAR* Filename, FFeedbackContext& Warn)
-{
-	ufbx_error Error;
-	if (Source.Load(TCHAR_TO_UTF8(Filename), ESceneContent::Full, &Error))
-	{
-		return TRUE;
-	}
-	char Message[1024];
-	ufbx_format_error(Message, sizeof(Message), &Error);
-	Warn.Log(NAME_Error, UTF8_TO_TCHAR(Message));
-	return FALSE;
-}
+
+#endif
+
 }
 
+#if !UE3_RETAIL_TD
 UObject* ImportStaticScene(const TCHAR* Filename, UObject* InParent, FName InName,
 	EObjectFlags Flags, const UFbxImportUI& Options, FFeedbackContext& Warn)
 {
@@ -746,6 +753,248 @@ UStaticMesh* FStaticLodSource::BuildTransientLOD(INT SourceIndex, const UFbxImpo
 	return WriteLod(UObject::GetTransientPackage(), NAME_None, 0, SourceFilename, Options,
 		RenderByLOD(SourceIndex), Collision, NULL, 0, FALSE);
 }
+
+#else
+UBOOL ReadStaticLOD(const TCHAR* Text, const FString& TextFilename, TArray<FAuthoredStaticLOD>& Sources)
+{
+	FString Relative;
+	FAuthoredStaticLOD LOD;
+	if (!Parse(Text, TEXT("File="), Relative, FALSE) || !Parse(Text, TEXT("UVChannels="), LOD.UVChannels)
+		|| LOD.UVChannels < 1 || LOD.UVChannels > MAX_TEXCOORDS)
+		return FALSE;
+	LOD.Filename = FFilename(TextFilename).GetPath() * Relative;
+	Sources.AddItem(LOD);
+	return TRUE;
+}
+
+UBOOL ReadStaticSection(const TCHAR* Text, TArray<FAuthoredStaticLOD>& Sources)
+{
+	FString Reference, Fragments;
+	INT Slot, Triangles, Collision, OldCollision, Shadow;
+	if (!Sources.Num() || !Parse(Text, TEXT("Material="), Reference, FALSE)
+		|| !Parse(Text, TEXT("Override="), Slot) || !Parse(Text, TEXT("Triangles="), Triangles) || Triangles < 0
+		|| !Parse(Text, TEXT("Collision="), Collision) || !Parse(Text, TEXT("OldCollision="), OldCollision)
+		|| !Parse(Text, TEXT("Shadow="), Shadow) || !Parse(Text, TEXT("Fragments="), Fragments, FALSE))
+		return FALSE;
+	UMaterialInterface* Material = NULL;
+	if (Reference != TEXT("None"))
+	{
+		TArray<FString> Parts;
+		if (Reference.ParseIntoArray(&Parts, TEXT("'"), TRUE) != 2 || !Reference.EndsWith(TEXT("'"))) return FALSE;
+		const FString& Path = Parts(1);
+		UClass* Type = FindObject<UClass>(ANY_PACKAGE, *Parts(0));
+		if (!Type || !Type->IsChildOf(UMaterialInterface::StaticClass())) return FALSE;
+		Material = Cast<UMaterialInterface>(UObject::StaticFindObject(Type, NULL, *Path, TRUE));
+		if (!Material)
+			Material = Cast<UMaterialInterface>(UObject::StaticLoadObject(Type, NULL, *Path, NULL, LOAD_NoWarn, NULL));
+		if (!Material || Material->GetClass() != Type) return FALSE;
+	}
+	FStaticMeshElement Element(Material, Slot);
+	Element.NumTriangles = Triangles;
+	Element.EnableCollision = Collision;
+	Element.OldEnableCollision = OldCollision;
+	Element.bEnableShadowCasting = Shadow;
+	TArray<FString> Counts;
+	Fragments.ParseIntoArray(&Counts, TEXT(","), FALSE);
+	INT Total = 0;
+	for (INT I = 0; I < Counts.Num(); ++I)
+	{
+		const FString& Token = Counts(I);
+		INT Count = 0;
+		if (!Token.Len()) return FALSE;
+		for (INT D = 0; D < Token.Len(); ++D)
+		{
+			if (Token[D] < '0' || Token[D] > '9' || Count > (MAXINT - 9) / 10) return FALSE;
+			Count = Count * 10 + Token[D] - '0';
+		}
+		if (Count > Triangles - Total) return FALSE;
+		Total += Count;
+		const FFragmentRange Range = {0, Count};
+		Element.Fragments.AddItem(Range);
+	}
+	if (!Counts.Num() || Total != Triangles) return FALSE;
+	Sources.Last().Sections.AddItem(Element);
+	return TRUE;
+}
+
+UBOOL ImportAuthoredStaticMesh(UStaticMesh& Mesh, const TArray<FAuthoredStaticLOD>& Sources,
+	FFeedbackContext& Warn)
+{
+	TArray<FAuthoredStaticRenderLOD> Authored;
+	Authored.Reserve(Sources.Num());
+	if (Mesh.LODModels.Num())
+	{
+		Mesh.ReleaseResources();
+		Mesh.ReleaseResourcesFence.Wait();
+		Mesh.LODModels.Empty();
+		Mesh.LODInfo.Empty();
+	}
+	for (INT Index = 0; Index < Sources.Num(); ++Index)
+	{
+		FAuthoredStaticRenderLOD& RenderSource = *new(Authored) FAuthoredStaticRenderLOD;
+		const FAuthoredStaticLOD& Input = Sources(Index);
+		FSourceScene Scene;
+		if (!OpenFullScene(Scene, *Input.Filename, Warn))
+		{
+			return FALSE;
+		}
+
+		TArray<const ufbx_node*> Render, Colliders;
+		CollectMeshes(*Scene.Get()->root_node, Render, Colliders);
+		if (Render.Num() != 1 || (Index && Colliders.Num()))
+		{
+			Warn.Logf(NAME_Error, TEXT("%s must contain one render mesh and collision only in LOD0"), *Input.Filename);
+			return FALSE;
+		}
+		const ufbx_node& Node = *Render(0);
+
+		TArray<FString> UVNames;
+		GetSourceUVNames(Node, UVNames);
+		// The UE3 source format allocates one default UV channel when no UVs were authored.
+		if (Max(1, UVNames.Num()) != Input.UVChannels)
+		{
+			Warn.Logf(NAME_Error, TEXT("Unexpected UV channel count in %s"), *Input.Filename);
+			return FALSE;
+		}
+		TArray<INT> Slots;
+		TSet<INT> BoundSlots;
+		const ufbx_material_list& Materials = Node.materials.count ? Node.materials : Node.mesh->materials;
+		for (size_t Material = 0; Material < Materials.count; ++Material)
+		{
+			const FString MaterialName(UTF8_TO_TCHAR(Materials.data[Material]->name.data));
+			const TCHAR* Suffix = TEXT("_skin");
+			const INT Start = MaterialName.InStr(Suffix, TRUE, TRUE);
+			const FString Number = Start == INDEX_NONE ? FString() : MaterialName.Mid(Start + appStrlen(Suffix));
+			INT Slot = 0;
+			UBOOL bValid = Number.Len() > 0 && Input.Sections.Num() > 0;
+			for (INT Digit = 0; bValid && Digit < Number.Len(); ++Digit)
+			{
+				bValid = appIsDigit(Number[Digit]) && Slot <= (MAXINT - 9) / 10;
+				if (bValid)
+				{
+					Slot = Slot * 10 + Number[Digit] - TEXT('0');
+				}
+			}
+			if (!bValid || Slot >= Input.Sections.Num() || BoundSlots.Contains(Slot))
+			{
+				Warn.Logf(NAME_Error, TEXT("Bad FBX material slot %s in %s"), *MaterialName, *Input.Filename);
+				return FALSE;
+			}
+			BoundSlots.Add(Slot);
+			Slots.AddItem(Slot);
+		}
+		if (!Slots.Num())
+		{
+			Warn.Logf(NAME_Error, TEXT("No explicit material slots in %s"), *Input.Filename);
+			return FALSE;
+		}
+		for (size_t Face = 0; Face < Node.mesh->face_material.count; ++Face)
+		{
+			if (Node.mesh->face_material.data[Face] >= UINT(Slots.Num()))
+			{
+				Warn.Logf(NAME_Error, TEXT("Invalid FBX face material in %s"), *Input.Filename);
+				return FALSE;
+			}
+		}
+		TArray<FStaticMeshTriangle> Triangles;
+		if (!AppendStaticTriangles(Node, FALSE, TRUE, NULL, Slots, Triangles, &RenderSource) || !Triangles.Num())
+		{
+			return FALSE;
+		}
+
+		TArray<INT> FaceCounts, Fragments, FragmentFaces;
+		FaceCounts.AddZeroed(Input.Sections.Num());
+		Fragments.AddZeroed(Input.Sections.Num());
+		FragmentFaces.AddZeroed(Input.Sections.Num());
+		for (INT Face = 0; Face < Triangles.Num(); ++Face)
+		{
+			FStaticMeshTriangle& Triangle = Triangles(Face);
+			const INT Section = Triangle.MaterialIndex;
+			const TArray<FFragmentRange>& Ranges = Input.Sections(Section).Fragments;
+			INT& Fragment = Fragments(Section);
+			INT& Used = FragmentFaces(Section);
+			while (Fragment < Ranges.Num() && Used >= Ranges(Fragment).NumPrimitives)
+			{
+				++Fragment;
+				Used = 0;
+			}
+			if (Fragment >= Ranges.Num())
+			{
+				Warn.Logf(NAME_Error, TEXT("Section %d exceeded its fragment ranges in %s"), Section, *Input.Filename);
+				return FALSE;
+			}
+			Triangle.FragmentIndex = Fragment;
+			++Used;
+			++FaceCounts(Section);
+		}
+		for (INT Section = 0; Section < Input.Sections.Num(); ++Section)
+		{
+			if (UINT(FaceCounts(Section)) != Input.Sections(Section).NumTriangles)
+			{
+				Warn.Logf(NAME_Error, TEXT("Section %d triangle count changed in %s"), Section, *Input.Filename);
+				return FALSE;
+			}
+		}
+
+		FStaticMeshRenderData* Lod = new(Mesh.LODModels) FStaticMeshRenderData;
+		Lod->Elements = Input.Sections;
+		Lod->RawTriangles.Lock(LOCK_READ_WRITE);
+		appMemcpy(Lod->RawTriangles.Realloc(Triangles.Num()), Triangles.GetTypedData(),
+			Triangles.Num() * sizeof(FStaticMeshTriangle));
+		Lod->RawTriangles.Unlock();
+		FStaticMeshLODInfo& Info = Mesh.LODInfo(Mesh.LODInfo.AddItem(FStaticMeshLODInfo()));
+		for (INT Element = 0; Element < Lod->Elements.Num(); ++Element)
+		{
+			const FStaticMeshElement& Section = Lod->Elements(Element);
+			FStaticMeshLODElement& Settings = Info.Elements(Info.Elements.AddZeroed());
+			Settings.Material = Section.Material;
+			Settings.bEnableCollision = Section.EnableCollision;
+			Settings.bEnableShadowCasting = Section.bEnableShadowCasting;
+		}
+		for (INT Shape = 0; Shape < Colliders.Num(); ++Shape)
+		{
+			const auto ShapeCount = [&Mesh]()
+			{
+				if (!Mesh.BodySetup)
+				{
+					return 0;
+				}
+				const FKAggregateGeom& Agg = Mesh.BodySetup->AggGeom;
+				return Agg.ConvexElems.Num() + Agg.BoxElems.Num() + Agg.SphereElems.Num();
+			};
+			const INT Before = ShapeCount();
+			if (!MatchesCollision(FString(UTF8_TO_TCHAR(Node.name.data)), *Colliders(Shape))
+				|| !AddCollision(Mesh, *Colliders(Shape), TRUE) || ShapeCount() != Before + 1)
+			{
+				Warn.Logf(NAME_Error, TEXT("Invalid or duplicate collision shape %s in %s"),
+					UTF8_TO_TCHAR(Colliders(Shape)->name.data), *Input.Filename);
+				return FALSE;
+			}
+		}
+	}
+	if (!Mesh.BuildEditableRenderData(&Authored))
+		return FALSE;
+	for (INT Index = 0; Index < Sources.Num(); ++Index)
+	{
+		const FStaticMeshRenderData& Lod = Mesh.LODModels(Index);
+		if (Lod.VertexBuffer.GetNumTexCoords() != UINT(Sources(Index).UVChannels))
+		{
+			Warn.Logf(NAME_Error, TEXT("Retail Build could not represent the vertex data in %s"), *Sources(Index).Filename);
+			return FALSE;
+		}
+		for (INT Section = 0; Section < Lod.Elements.Num(); ++Section)
+		{
+			if (Lod.Elements(Section).NumTriangles != Sources(Index).Sections(Section).NumTriangles)
+			{
+				Warn.Logf(NAME_Error, TEXT("Retail Build removed triangles from section %d in %s"),
+					Section, *Sources(Index).Filename);
+				return FALSE;
+			}
+		}
+	}
+	return TRUE;
+}
+#endif
 
 }
 
