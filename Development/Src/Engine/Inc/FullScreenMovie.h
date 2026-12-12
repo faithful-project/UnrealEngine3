@@ -95,7 +95,11 @@ public:
 	 * @param InStartOfRenderingMovieFrame
 	 * @param InEndOfRenderingMovieFrame
 	 */
+#if UE3_RETAIL_TD
+	virtual void GameThreadPlayMovie(EMovieMode InMovieMode, const TCHAR* MovieFilename, INT StartFrame=0, UBOOL bIsSkippable=FALSE) = 0;
+#else
 	virtual void GameThreadPlayMovie(EMovieMode InMovieMode, const TCHAR* MovieFilename, INT StartFrame=0, INT InStartOfRenderingMovieFrame=-1, INT InEndOfRenderingMovieFrame=-1) =0;
+#endif
 
 	/**
 	* Stops the currently playing movie
@@ -111,6 +115,10 @@ public:
 	* with GameThreadPlayMovie or it may never return)
 	*/
 	virtual void GameThreadWaitForMovie() = 0;
+#if UE3_RETAIL_TD
+	virtual void GameThreadBeginLoadingMovie() {}
+	virtual void GameThreadAllowMovieSkip() {}
+#endif
 
 	/**
 	* Checks to see if the movie has finished playing. Will return immediately
@@ -193,7 +201,11 @@ public:
 	 * @param bIsWrapped TRUE if the text should be wrapped at WrapWidth
 	 * @param WrapWidth Number of pixels before text should wrap
 	 */
+#if UE3_RETAIL_TD
+	virtual void GameThreadAddOverlay(UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, UBOOL bIsCentered, UBOOL bIsWrapped, FLOAT WrapWidth, const FLinearColor* TextColor = NULL )
+#else
 	virtual void GameThreadAddOverlay(UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, UBOOL bIsCentered, UBOOL bIsWrapped, FLOAT WrapWidth )
+#endif
 	{}
 
 	/**
@@ -208,5 +220,8 @@ Extern vars
 
 /** global for full screen movie player - see appInitFullScreenMoviePlayer */
 extern FFullScreenMovieSupport* GFullScreenMovie;
+#if UE3_RETAIL_TD
+	extern UBOOL GAllowViewportMessagesDuringMovie;
+#endif
 
 #endif //_FULLSCREENMOVIE_H_

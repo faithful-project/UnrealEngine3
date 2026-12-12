@@ -3,9 +3,12 @@
 =============================================================================*/
 
 #include "EnginePrivate.h" 
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "UnSubtitleManager.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+#endif
 
 #if XBOX
 #include "XAudio2Device.h"
@@ -102,7 +105,7 @@ FString USoundCue::GetDesc( void )
 
 	// Display group
 	Description += TEXT( " [" );
-	Description += *SoundClass.ToString();
+	Description += *GetSoundGroupName().ToString();
 	Description += TEXT( "]" );
 
 	return Description;
@@ -117,7 +120,7 @@ FString USoundCue::GetDetailedDescription( INT InIndex )
 	switch( InIndex )
 	{
 	case 0:
-		Description = *SoundClass.ToString();
+		Description = *GetSoundGroupName().ToString();
 		break;
 	case 3:
 		if( GetCueDuration() < INDEFINITELY_LOOPING_DURATION )
@@ -211,10 +214,12 @@ void USoundCue::Serialize( FArchive& Ar )
 		EditorData.Empty();
 	}
 
+#if !UE3_RETAIL_TD
 	if( Ar.Ver() < VER_DEPRECATE_SOUND_RANGES )
 	{
 		SoundClass = SoundGroup_DEPRECATED;
 	}
+#endif
 }
 
 /**
@@ -240,10 +245,13 @@ void USoundCue::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLargeE
 */
 void USoundCue::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
+#if !UE3_RETAIL_TD
 	Fixup();
+#endif
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 }
 
+#if !UE3_RETAIL_TD
 /** 
 * Populate the enum using the serialised fname
 */
@@ -260,10 +268,11 @@ void USoundCue::Fixup( void )
 		else
 		{
 			SoundClassName = 0;
-			SoundClass = NAME_Master;
+			SoundClass = FName( TEXT( "Master" ) );
 		}
 	}
 }
+#endif
 
 /*-----------------------------------------------------------------------------
 	USoundNode implementation.
@@ -388,6 +397,7 @@ FLOAT USoundNode::GetDuration( void )
 	return MaxDuration;
 }
 
+#if !UE3_RETAIL_TD
 /** 
  * Check whether to apply the radio filter
  */
@@ -406,6 +416,7 @@ UBOOL USoundNode::ApplyRadioFilter( UAudioDevice* AudioDevice, UAudioComponent* 
 
 	return( AudioComponent->bApplyRadioFilter );
 }
+#endif
 
 /**
  * Called when a property value from a member struct or array has been changed in the editor.
@@ -426,7 +437,7 @@ void USoundNode::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEv
  *
  * @return Attenuation value (between 0.0 and 1.0)
  */
-static FLOAT AttenuationEval(const BYTE DistanceModel, const FLOAT Distance, const FLOAT UsedMinRadius, const FLOAT UsedMaxRadius, const FLOAT dBAttenuationAtMax)
+FLOAT EvaluateSoundAttenuation(const BYTE DistanceModel, const FLOAT Distance, const FLOAT UsedMinRadius, const FLOAT UsedMaxRadius, const FLOAT dBAttenuationAtMax)
 {
 	FLOAT Constant;
 
@@ -480,7 +491,9 @@ static FLOAT AttenuationEval(const BYTE DistanceModel, const FLOAT Distance, con
 		}
 		else if( DistanceModel == ATTENUATION_NaturalSound )
 		{
+#if !UE3_RETAIL_TD
 			check( dBAttenuationAtMax <= 0.0f );
+#endif
 			FLOAT DistanceInsideMinMax = ( Distance - UsedMinRadius ) / ( UsedMaxRadius - UsedMinRadius );
 			return appPow( 10.0f, ( DistanceInsideMinMax * dBAttenuationAtMax ) / 20.0f );
 		}
@@ -493,7 +506,7 @@ static FLOAT AttenuationEval(const BYTE DistanceModel, const FLOAT Distance, con
  */
 void USoundNode::CalculateAttenuatedVolume( UAudioComponent* AudioComponent, const BYTE DistanceModel, const FLOAT Distance, const FLOAT UsedMinRadius, const FLOAT UsedMaxRadius, const FLOAT dBAttenuationAtMax )
 {
-	AudioComponent->CurrentVolume *= AttenuationEval(DistanceModel, Distance, UsedMinRadius, UsedMaxRadius, dBAttenuationAtMax);
+	AudioComponent->CurrentVolume *= EvaluateSoundAttenuation(DistanceModel, Distance, UsedMinRadius, UsedMaxRadius, dBAttenuationAtMax);
 }
 
 /**
@@ -533,7 +546,11 @@ IMPLEMENT_CLASS( USoundNode );
 void USoundNodeMixer::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
 	// A mixer cannot use seamless looping as it waits for the longest one to finish before it "finishes".
+#if UE3_RETAIL_TD
+	AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 	AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 	for( INT ChildNodeIndex = 0; ChildNodeIndex < ChildNodes.Num(); ChildNodeIndex++ )
 	{
@@ -652,7 +669,11 @@ FLOAT USoundNodeDistanceCrossFade::MaxAudibleDistance( FLOAT CurrentMaxDistance 
 void USoundNodeDistanceCrossFade::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
 	// A "mixer type" cannot use seamless looping as it waits for the longest path to finish before it "finishes".
+#if UE3_RETAIL_TD
+	AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 	AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 	for( INT ChildNodeIndex = 0; ChildNodeIndex < ChildNodes.Num(); ChildNodeIndex++ )
 	{
@@ -676,12 +697,15 @@ void USoundNodeDistanceCrossFade::ParseNodes( UAudioDevice* AudioDevice, USoundN
 			FLOAT VolumeToSet = 1.0f;
 			//debugf( TEXT("  USoundNodeDistanceCrossFade.  Distance: %f ChildNodeIndex: %d CurrLoc: %s  ListenerLoc: %s"), Distance, ChildNodeIndex, *AudioComponent->CurrentLocation.ToString(), *AudioComponent->Listener->Location.ToString() );
 
+#if !UE3_RETAIL_TD
 			// Ignore distance calculations for preview components as they are undefined
 			if( AudioComponent->bPreviewComponent )
 			{
 				VolumeToSet = CrossFadeInput( ChildNodeIndex ).Volume;
 			}
-			else if( ( Distance >= FadeInDistanceMin ) && ( Distance <= FadeInDistanceMax ) )
+			else
+#endif
+			if( ( Distance >= FadeInDistanceMin ) && ( Distance <= FadeInDistanceMax ) )
 			{
 				VolumeToSet = CrossFadeInput( ChildNodeIndex ).Volume * ( 0.0f + ( Distance - FadeInDistanceMin ) / ( FadeInDistanceMax - FadeInDistanceMin ) );
 				//debugf( TEXT("     FadeIn.  Distance: %f,  VolumeToSet: %f"), Distance, VolumeToSet );
@@ -779,7 +803,7 @@ INT USoundNodeWave::GetResourceSize( void )
 #if _WINDOWS
 	if( DecompressionType == DTYPE_Native )
 	{
-		ResourceSize += RawPCMDataSize; 
+		ResourceSize += GetSampleDataSize(); 
 	}
 	else
 	{
@@ -811,9 +835,9 @@ INT USoundNodeWave::GetResourceSize( void )
 		}
 	}
 #elif ANDROID || NGP
-	if( RawPCMDataSize != 0 )
+	if( GetSampleDataSize() != 0 )
 	{
-		ResourceSize += RawPCMDataSize;
+		ResourceSize += GetSampleDataSize();
 	}
 	else
 	{
@@ -838,7 +862,7 @@ INT USoundNodeWave::GetResourceSize( UE3::EPlatformType Platform )
 	{
 		if( DecompressionType == DTYPE_Native )
 		{
-			ResourceSize += RawPCMDataSize; 
+			ResourceSize += GetSampleDataSize(); 
 		}
 		else
 		{
@@ -853,6 +877,7 @@ INT USoundNodeWave::GetResourceSize( UE3::EPlatformType Platform )
 	{
 		ResourceSize += CompressedXbox360Data.GetBulkDataSize();
 	}
+#if !UE3_RETAIL_TD
 	else if( ( Platform & UE3::PLATFORM_WiiU ) != 0 )
 	{
 		ResourceSize += CompressedWiiUData.GetBulkDataSize();
@@ -865,6 +890,7 @@ INT USoundNodeWave::GetResourceSize( UE3::EPlatformType Platform )
 	{
 		ResourceSize += CompressedFlashData.GetBulkDataSize();
 	}
+#endif
 
 	return ResourceSize;
 }
@@ -956,6 +982,9 @@ FString USoundNodeWave::GetDetailedDescription( INT InIndex )
 	case 6:
 		Description = FString::Printf( TEXT( "%.2f Kb PS3" ), CompressedPS3Data.GetBulkDataSize() / 1024.0f );
 		break;
+#if UE3_RETAIL_TD
+	case 7:
+#else
 	case 7:
 		Description = FString::Printf( TEXT( "%.2f Kb ADPCM" ), CompressedWiiUData.GetBulkDataSize() / 1024.0f );
 		break;
@@ -966,6 +995,7 @@ FString USoundNodeWave::GetDetailedDescription( INT InIndex )
 		Description = FString::Printf( TEXT( "%.2f Kb MP3" ), CompressedFlashData.GetBulkDataSize() / 1024.0f );
 		break;
 	case 10:
+#endif
 		if( Subtitles.Num() > 0 )
 		{
 			Description = FString::Printf( TEXT( "\"%s\"" ), *Subtitles( 0 ).Text );
@@ -988,6 +1018,12 @@ void USoundNodeWave::Serialize( FArchive& Ar )
 	CompressedPCData.Serialize( Ar, this );
 	CompressedXbox360Data.Serialize( Ar, this );
 	CompressedPS3Data.Serialize( Ar, this );
+#if UE3_RETAIL_TD
+	if (Ar.Ver() < VER_RETAIL_PS3_SOUND_FORMAT)
+	{
+		CompressedPS3Data.RemoveBulkData();
+	}
+#else
 	if( Ar.Ver() >= VER_WIIU_COMPRESSED_SOUNDS )
 	{
 		CompressedWiiUData.Serialize( Ar, this );
@@ -1038,6 +1074,7 @@ void USoundNodeWave::Serialize( FArchive& Ar )
 			RawData.RemoveBulkData();
 		}
 	}
+#endif
 }
 
 /**
@@ -1050,6 +1087,11 @@ void USoundNodeWave::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripL
 {
 	Super::StripData(PlatformsToKeep, bStripLargeEditorData); 
 
+#if UE3_RETAIL_TD
+	RawData.RemoveBulkData();
+	ChannelOffsets.Empty();
+	ChannelSizes.Empty();
+#else
 #if WITH_EDITORONLY_DATA
 	// some platforms use the raw data, so only toss the data
 	// if we aren't keeping those platforms, unless bStripLargeEditorData is passed in,
@@ -1096,6 +1138,7 @@ void USoundNodeWave::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripL
 		ChannelSizes.Empty();
 	}
 #endif // WITH_EDITORONLY_DATA
+#endif
 }
 
 /** 
@@ -1109,9 +1152,11 @@ void appSoundNodeRemoveBulkData()
 		SoundNodeWave->CompressedPS3Data.RemoveBulkData();
 		SoundNodeWave->CompressedPCData.RemoveBulkData();
 		SoundNodeWave->CompressedXbox360Data.RemoveBulkData();
+#if !UE3_RETAIL_TD
 		SoundNodeWave->CompressedWiiUData.RemoveBulkData();
 		SoundNodeWave->CompressedIPhoneData.RemoveBulkData();
 		SoundNodeWave->CompressedFlashData.RemoveBulkData();
+#endif
 	}
 }
 
@@ -1121,6 +1166,7 @@ void appSoundNodeRemoveBulkData()
  * This function is being called after all objects referenced by this object have been serialized.
  */
 extern INT Localization_GetLanguageExtensionIndex( const TCHAR* Ext );
+#if !UE3_RETAIL_TD
 /** 
  *	For now, we will assume *all* subtitles get packed w/ the same languages.
  *	So on the first load, we will find the correct loc'd subtitle and set this 
@@ -1129,10 +1175,13 @@ extern INT Localization_GetLanguageExtensionIndex( const TCHAR* Ext );
 static INT GLanguageExtensionIndex = -1;
 static INT GINTLanguageIndex = -1;
 
+#endif
+
 void USoundNodeWave::PostLoad( void )
 {
 	Super::PostLoad();
 
+#if !UE3_RETAIL_TD
 	// Only the cooked version will have the LocalizedSubtitles array filled in...
 	if( LocalizedSubtitles.Num() > 0 )
 	{
@@ -1200,6 +1249,8 @@ void USoundNodeWave::PostLoad( void )
 		}
 	}
 
+#endif
+
 	// We don't precache default objects and we don't precache in the Editor as the latter will
 	// most likely cause us to run out of memory.
 	if( !GIsEditor && !IsTemplate( RF_ClassDefaultObject ) && GEngine && GEngine->Client )
@@ -1218,13 +1269,17 @@ void USoundNodeWave::PostLoad( void )
 		// remove bulk data if no AudioDevice is used and no sounds were initialized
 		else if( GIsGame )
 		{
+#if !UE3_RETAIL_TD
 			RawData.RemoveBulkData();
+#endif
 			CompressedPS3Data.RemoveBulkData();
 			CompressedPCData.RemoveBulkData();
 			CompressedXbox360Data.RemoveBulkData();
+#if !UE3_RETAIL_TD
 			CompressedWiiUData.RemoveBulkData();
 			CompressedIPhoneData.RemoveBulkData();
 			CompressedFlashData.RemoveBulkData();
+#endif
 		}
 	}
 
@@ -1268,6 +1323,9 @@ void USoundNodeWave::RemoveAudioResource( void )
  */
 UBOOL USoundNodeWave::IsLocalizedResource( void )
 {
+#if UE3_RETAIL_TD
+	return Super::IsLocalizedResource() || Subtitles.Num() > 0 || bAlwaysLocalise;
+#else
 	FString FullPathName;
 	UBOOL bIsLocalised = FALSE;
 
@@ -1295,6 +1353,7 @@ UBOOL USoundNodeWave::IsLocalizedResource( void )
 	}
 
 	return( Super::IsLocalizedResource() || Subtitles.Num() > 0 || bIsLocalised );
+#endif
 }
 
 /** 
@@ -1355,9 +1414,11 @@ void USoundNodeWave::PostEditChangeProperty(FPropertyChangedEvent& PropertyChang
 		CompressedPCData.RemoveBulkData();
 		CompressedXbox360Data.RemoveBulkData();
 		CompressedPS3Data.RemoveBulkData();
+#if !UE3_RETAIL_TD
 		CompressedWiiUData.RemoveBulkData();
 		CompressedIPhoneData.RemoveBulkData();
 		CompressedFlashData.RemoveBulkData();
+#endif
 
 		NumChannels = 0;
 
@@ -1442,6 +1503,13 @@ FWaveInstance* USoundNodeWave::HandleStart( UAudioComponent* AudioComponent, QWO
 	WaveInstance->ParentGUID = ParentGUID;
 	AudioComponent->WaveInstances.AddItem( WaveInstance );
 
+#if UE3_RETAIL_TD
+	if (!AudioComponent->bSuppressSubtitles && !bSuppressSubtitles)
+	{
+		FSubtitleManager::GetSubtitleManager()->QueueSubtitles(
+			(PTRINT)WaveInstance, AudioComponent->SubtitlePriority, bManualWordWrap, FALSE, Duration, Subtitles);
+	}
+#else
 	// Add in the subtitle if they exist
 	const UBOOL bInterceptSubtitles = OBJ_DELEGATE_IS_SET( AudioComponent, OnQueueSubtitles );
 	if( !AudioComponent->bSuppressSubtitles || bInterceptSubtitles )
@@ -1461,6 +1529,7 @@ FWaveInstance* USoundNodeWave::HandleStart( UAudioComponent* AudioComponent, QWO
 			}
 		}
 	}
+#endif
 
 	return( WaveInstance );
 }
@@ -1485,21 +1554,36 @@ void USoundNodeWave::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, 
 	FWaveInstance* WaveInstance = FindWaveInstance( AudioComponent, ParentGUID );
 
 
+
 	// Create a new WaveInstance if this SoundNodeWave doesn't already have one associated with it.
 	if( WaveInstance == NULL )
 	{
+#if !UE3_RETAIL_TD
 		if( !AudioComponent->bRadioFilterSelected )
 		{
 			ApplyRadioFilter( AudioDevice, AudioComponent );
 			AudioComponent->bRadioFilterSelected = TRUE;
 		}
-
+#endif
 		WaveInstance = HandleStart( AudioComponent, ParentGUID );
 	}
 
 	// Check for finished paths.
 	if( !WaveInstance->bIsFinished )
 	{
+#if UE3_RETAIL_TD
+		WaveInstance->Volume = AudioComponent->CurrentVolumeMultiplier * AudioComponent->CurrentVolume;
+		WaveInstance->PlayPriority = AudioComponent->CurrentVolume + (AudioComponent->bAlwaysPlay ? 1.0f : 0.0f);
+		WaveInstance->Pitch = AudioComponent->CurrentPitch * AudioComponent->CurrentPitchMultiplier;
+		WaveInstance->HighFrequencyGain = AudioComponent->CurrentHighFrequencyGain * AudioComponent->CurrentHighFrequencyGainMultiplier;
+		WaveInstance->VoiceCenterChannelVolume = AudioComponent->CurrentVoiceCenterChannelVolume;
+		WaveInstance->RadioFilterVolume = AudioComponent->CurrentVoiceRadioVolume;
+		WaveInstance->bEQFilterApplied = AudioComponent->bApplyEffects;
+		WaveInstance->bAlwaysPlay = AudioComponent->bAlwaysPlay;
+		WaveInstance->bIsUISound = AudioComponent->bIsUISound;
+		WaveInstance->bIsMusic = AudioComponent->bIsMusic;
+		WaveInstance->bReverb = !AudioComponent->bNoReverb;
+#else
 		// Propagate properties and add WaveInstance to outgoing array of FWaveInstances.
 		WaveInstance->Volume = AudioComponent->CurrentVolume;
 		WaveInstance->VolumeMultiplier = AudioComponent->CurrentVolumeMultiplier;
@@ -1521,6 +1605,7 @@ void USoundNodeWave::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, 
 		WaveInstance->bIsMusic = AudioComponent->bIsMusic;
 		WaveInstance->bReverb = AudioComponent->bReverb;
 		WaveInstance->bCenterChannelOnly = AudioComponent->bCenterChannelOnly;
+#endif
 
 		WaveInstance->Location = AudioComponent->CurrentLocation;
 		WaveInstance->bIsStarted = TRUE;
@@ -1530,13 +1615,21 @@ void USoundNodeWave::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, 
 		WaveInstance->NotifyBufferFinishedHook = AudioComponent->CurrentNotifyBufferFinishedHook;
 
 		WaveInstance->LoopingMode = LOOP_Never;
+#if UE3_RETAIL_TD
+		if (AudioComponent->CurrentUseSeamlessLooping)
+#else
 		if( AudioComponent->CurrentNotifyOnLoop )
+#endif
 		{
 			WaveInstance->LoopingMode = LOOP_WithNotification;
 		}
 
 		// Don't add wave instances that are not going to be played at this point.
+#if UE3_RETAIL_TD
+		if (AudioComponent->bUberAlwaysPlay || WaveInstance->Volume > KINDA_SMALL_NUMBER)
+#else
 		if( WaveInstance->PlayPriority > KINDA_SMALL_NUMBER )
+#endif
 		{
 			WaveInstances.AddItem( WaveInstance );
 		}
@@ -1544,11 +1637,13 @@ void USoundNodeWave::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, 
 		// We're still alive.
 		AudioComponent->bFinished = FALSE;
 
+#if !UE3_RETAIL_TD
 		// Sanity check
 		if( NumChannels > 2 && WaveInstance->bUseSpatialization )
 		{
 			debugf( NAME_Warning, TEXT( "Spatialisation on stereo and multichannel sounds is not supported (%s)" ), *GetName() );
 		}
+#endif
 	}
 }
 
@@ -1567,8 +1662,39 @@ FString USoundNodeWave::GetUniqueString( void )
 	return( Unique );
 }
 
+#if UE3_RETAIL_TD
+static_assert(sizeof(USoundNode) == 0x4c);
+static_assert(sizeof(USoundNodeWave) == 0x18c);
+static_assert(offsetof(USoundNodeWave, CompressionQuality) == 0x4c);
+static_assert(offsetof(USoundNodeWave, SpokenText) == 0x58);
+static_assert(offsetof(USoundNodeWave, SampleDataSize) == 0x78);
+static_assert(offsetof(USoundNodeWave, ChannelOffsets) == 0x7c);
+static_assert(offsetof(USoundNodeWave, ChannelSizes) == 0x88);
+static_assert(offsetof(USoundNodeWave, RawData) == 0x94);
+static_assert(offsetof(USoundNodeWave, RawPCMData) == 0xc4);
+static_assert(offsetof(USoundNodeWave, VorbisDecompressor) == 0xc8);
+static_assert(offsetof(USoundNodeWave, PCMData) == 0xcc);
+static_assert(offsetof(USoundNodeWave, CompressedPCData) == 0xd8);
+static_assert(offsetof(USoundNodeWave, CompressedXbox360Data) == 0x108);
+static_assert(offsetof(USoundNodeWave, CompressedPS3Data) == 0x138);
+static_assert(offsetof(USoundNodeWave, ResourceData) == 0x170);
+static_assert(offsetof(USoundNodeWave, Subtitles) == 0x174);
+static_assert(offsetof(USoundNodeWave, Comment) == 0x180);
+#endif
+
 IMPLEMENT_CLASS( USoundNodeWave );
 
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassSoundNodeWave()
+{
+	return USoundNodeWave::StaticClass();
+}
+}
+#endif
+
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	USoundNodeWaveStreaming implementation.
 -----------------------------------------------------------------------------*/
@@ -1628,9 +1754,80 @@ FString USoundNodeWaveStreaming::GetUniqueString( void )
 
 IMPLEMENT_CLASS( USoundNodeWaveStreaming );
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	USoundNodeAttenuation implementation.
 -----------------------------------------------------------------------------*/
+
+#if UE3_RETAIL_TD
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(USoundNodeAttenuation) == 0xc8);
+static_assert(offsetof(USoundNodeAttenuation, DistanceModel) == 0x4c);
+static_assert(offsetof(USoundNodeAttenuation, MinRadius) == 0x50);
+static_assert(offsetof(USoundNodeAttenuation, MaxRadius) == 0x6c);
+static_assert(offsetof(USoundNodeAttenuation, dBAttenuationAtMax) == 0x88);
+static_assert(offsetof(USoundNodeAttenuation, LPFMinRadius) == 0x8c);
+static_assert(offsetof(USoundNodeAttenuation, LPFMaxRadius) == 0xa8);
+#endif
+
+FLOAT USoundNodeAttenuation::MaxAudibleDistance(FLOAT CurrentMaxDistance)
+{
+	constexpr FLOAT MaxDistanceSampleTime = 0.9f;
+	return Max(CurrentMaxDistance, MaxRadius.GetValue(MaxDistanceSampleTime));
+}
+
+void USoundNodeAttenuation::ParseNodes(UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex,
+	UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances)
+{
+	if (AudioComponent->bAllowSpatialization)
+	{
+		RETRIEVE_SOUNDNODE_PAYLOAD(sizeof(FRadiusPayload));
+		DECLARE_SOUNDNODE_ELEMENT(FRadiusPayload, Radii);
+		if (*RequiresInitialization)
+		{
+			Radii.VolumeMin = MinRadius.GetValue(0.0f, AudioComponent);
+			Radii.VolumeMax = MaxRadius.GetValue(0.0f, AudioComponent);
+			Radii.LowPassMin = LPFMinRadius.GetValue(0.0f, AudioComponent);
+			Radii.LowPassMax = LPFMaxRadius.GetValue(0.0f, AudioComponent);
+			*RequiresInitialization = FALSE;
+		}
+
+		const FLOAT Distance = FDist(AudioComponent->Listener->Location, AudioComponent->CurrentLocation);
+		if (bAttenuate)
+		{
+			if (Distance >= Radii.VolumeMax)
+			{
+				AudioComponent->CurrentVolume = 0.0f;
+			}
+			else if (Distance > Radii.VolumeMin)
+			{
+				CalculateAttenuatedVolume(AudioComponent, DistanceModel, Distance,
+					Radii.VolumeMin, Radii.VolumeMax, dBAttenuationAtMax);
+			}
+		}
+		if (bAttenuateWithLowPassFilter)
+		{
+			if (Distance >= Radii.LowPassMax)
+			{
+				AudioComponent->CurrentHighFrequencyGain = 0.0f;
+			}
+			else if (Distance > Radii.LowPassMin)
+			{
+				AudioComponent->CurrentHighFrequencyGain *= EvaluateSoundAttenuation(
+					ATTENUATION_Linear, Distance, Radii.LowPassMin, Radii.LowPassMax, 0.0f);
+			}
+		}
+		AudioComponent->CurrentUseSpatialization |= bSpatialize;
+	}
+	else
+	{
+		AudioComponent->CurrentUseSpatialization = FALSE;
+	}
+
+	Super::ParseNodes(AudioDevice, Parent, ChildIndex, AudioComponent, WaveInstances);
+}
+#else
 
 /** 
  *  Calculate distance between AudioComponent->CurrentLocation and AudioComponent->Listener->Location using given metric space.
@@ -1688,7 +1885,9 @@ void USoundNodeAttenuation::ParseNodes( UAudioDevice* AudioDevice, USoundNode* P
 		}
 
 		AudioComponent->CurrentUseSpatialization |= bSpatialize;
+#if !UE3_RETAIL_TD
 		AudioComponent->OmniRadius = OmniRadius;
+#endif
 	}
 	else
 	{
@@ -1721,7 +1920,17 @@ FString USoundNodeAttenuation::GetUniqueString( void )
 	return( Unique );
 }
 
+#endif
+
 IMPLEMENT_CLASS( USoundNodeAttenuation );
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassSoundNode() { return USoundNode::StaticClass(); }
+UClass* StaticClassSoundNodeAttenuation() { return USoundNodeAttenuation::StaticClass(); }
+}
+#endif
 
 /*-----------------------------------------------------------------------------
 	USoundNodeLooping implementation.
@@ -1730,6 +1939,7 @@ IMPLEMENT_CLASS( USoundNodeAttenuation );
 // Value used to indicate that loop has finished.
 #define LOOP_FINISHED 0
 
+#if !UE3_RETAIL_TD
 void USoundNodeLooping::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -1745,6 +1955,7 @@ void USoundNodeLooping::Serialize( FArchive& Ar )
 	}
 #endif
 }
+#endif
 
 void USoundNodeLooping::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
@@ -1754,7 +1965,11 @@ void USoundNodeLooping::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Paren
 		
 	if( *RequiresInitialization )
 	{
+#if UE3_RETAIL_TD
+		UsedLoopCount = appTrunc(LoopCount.GetValue(0.f, AudioComponent));
+#else
 		UsedLoopCount = appTrunc( LoopCountMax + ( ( LoopCountMin - LoopCountMax ) * appSRand() ) );
+#endif
 		FinishedCount = 0;
 
 		*RequiresInitialization = 0;
@@ -1763,7 +1978,11 @@ void USoundNodeLooping::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Paren
 	if( bLoopIndefinitely || UsedLoopCount > LOOP_FINISHED )
 	{
 		AudioComponent->CurrentNotifyBufferFinishedHook = this;
+#if UE3_RETAIL_TD
+		AudioComponent->CurrentUseSeamlessLooping = TRUE;
+#else
 		AudioComponent->CurrentNotifyOnLoop = TRUE;
+#endif
 	}
 	
 	Super::ParseNodes( AudioDevice, Parent, ChildIndex, AudioComponent, WaveInstances );
@@ -1897,6 +2116,10 @@ FLOAT USoundNodeLooping::GetDuration( void )
 
 	// Return these multiplied together after taking into account that a loop count of 0 means it still is 
 	// being played at least once.
+#if UE3_RETAIL_TD
+	FLOAT LoopCountMin, LoopCountMax;
+	LoopCount.GetOutRange(LoopCountMin, LoopCountMax);
+#endif
 	return( ChildDuration * ( LoopCountMax + 1 ) );
 }
 
@@ -1913,6 +2136,10 @@ FString USoundNodeLooping::GetUniqueString( void )
 	}
 	else
 	{
+#if UE3_RETAIL_TD
+		FLOAT LoopCountMin, LoopCountMax;
+		LoopCount.GetOutRange(LoopCountMin, LoopCountMax);
+#endif
 		Unique += FString::Printf( TEXT( " %g %g" ), LoopCountMin, LoopCountMax );
 	}
 
@@ -1926,6 +2153,7 @@ IMPLEMENT_CLASS( USoundNodeLooping );
 	USoundNodeOscillator implementation.
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_TD
 void USoundNodeOscillator::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -1947,6 +2175,7 @@ void USoundNodeOscillator::Serialize( FArchive& Ar )
 	}
 #endif
 }
+#endif
 
 void USoundNodeOscillator::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
@@ -1958,10 +2187,17 @@ void USoundNodeOscillator::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Pa
 
 	if( *RequiresInitialization )
 	{
+#if UE3_RETAIL_TD
+		UsedAmplitude = Amplitude.GetValue(0.f, AudioComponent);
+		UsedFrequency = Frequency.GetValue(0.f, AudioComponent);
+		UsedOffset = Offset.GetValue(0.f, AudioComponent);
+		UsedCenter = Center.GetValue(0.f, AudioComponent);
+#else
 		UsedAmplitude = AmplitudeMax + ( ( AmplitudeMin - AmplitudeMax ) * appSRand() );
 		UsedFrequency = FrequencyMax + ( ( FrequencyMin - FrequencyMax ) * appSRand() );
 		UsedOffset = OffsetMax + ( ( OffsetMin - OffsetMax ) * appSRand() );
 		UsedCenter = CenterMax + ( ( CenterMin - CenterMax ) * appSRand() );
+#endif
 
 		*RequiresInitialization = 0;
 	}
@@ -1999,6 +2235,7 @@ IMPLEMENT_CLASS( USoundNodeOscillator );
 	USoundNodeModulator implementation.
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_TD
 void USoundNodeModulator::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -2016,6 +2253,7 @@ void USoundNodeModulator::Serialize( FArchive& Ar )
 	}
 #endif
 }
+#endif
 
 void USoundNodeModulator::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
@@ -2025,8 +2263,13 @@ void USoundNodeModulator::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Par
 
 	if( *RequiresInitialization )
 	{
+#if UE3_RETAIL_TD
+		UsedVolumeModulation = VolumeModulation.GetValue(0.f, AudioComponent);
+		UsedPitchModulation = PitchModulation.GetValue(0.f, AudioComponent);
+#else
 		UsedVolumeModulation = VolumeMax + ( ( VolumeMin - VolumeMax ) * appSRand() );
 		UsedPitchModulation = PitchMax + ( ( PitchMin - PitchMax ) * appSRand() );
+#endif
 
 		*RequiresInitialization = 0;
 	}
@@ -2044,6 +2287,11 @@ FString USoundNodeModulator::GetUniqueString( void )
 {
 	FString Unique = TEXT( "Modulator" );
 
+#if UE3_RETAIL_TD
+	FLOAT VolumeMin, VolumeMax, PitchMin, PitchMax;
+	VolumeModulation.GetOutRange(VolumeMin, VolumeMax);
+	PitchModulation.GetOutRange(PitchMin, PitchMax);
+#endif
 	Unique += FString::Printf( TEXT( " %g %g %g %g" ), VolumeMin, VolumeMax, PitchMin, PitchMax );
 
 	Unique += TEXT( "/" );
@@ -2095,6 +2343,201 @@ IMPLEMENT_CLASS( USoundNodeModulatorContinuous );
 	USoundNodeAmbient implementation.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_TD
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(USoundNodeAmbient) == 0x100);
+static_assert(offsetof(USoundNodeAmbient, MinRadius) == 0x50);
+static_assert(offsetof(USoundNodeAmbient, MaxRadius) == 0x6c);
+static_assert(offsetof(USoundNodeAmbient, LPFMaxRadius) == 0xa4);
+static_assert(offsetof(USoundNodeAmbient, Wave) == 0xc4);
+static_assert(offsetof(USoundNodeAmbient, VolumeModulation) == 0xc8);
+static_assert(offsetof(USoundNodeAmbient, PitchModulation) == 0xe4);
+static_assert(sizeof(USoundNodeAmbientNonLoop) == 0x128);
+static_assert(offsetof(USoundNodeAmbientNonLoop, DelayTime) == 0x100);
+static_assert(offsetof(USoundNodeAmbientNonLoop, SoundSlots) == 0x11c);
+static_assert(sizeof(FAmbientSoundSlot) == 0x10);
+#endif
+
+FLOAT USoundNodeAmbient::MaxAudibleDistance(FLOAT CurrentMaxDistance)
+{
+	constexpr FLOAT MaxDistanceSampleTime = 0.9f;
+	return Max(CurrentMaxDistance, MaxRadius.GetValue(MaxDistanceSampleTime));
+}
+
+void USoundNodeAmbient::SampleAmbient(FAmbientPayload& State, UAudioComponent* AudioComponent)
+{
+	State.VolumeMin = MinRadius.GetValue(0.0f, AudioComponent);
+	State.VolumeMax = MaxRadius.GetValue(0.0f, AudioComponent);
+	State.LowPassMin = LPFMinRadius.GetValue(0.0f, AudioComponent);
+	State.LowPassMax = LPFMaxRadius.GetValue(0.0f, AudioComponent);
+	State.Volume = VolumeModulation.GetValue(0.0f, AudioComponent);
+	State.Pitch = PitchModulation.GetValue(0.0f, AudioComponent);
+}
+
+void USoundNodeAmbient::ApplyAmbient(UAudioComponent* AudioComponent, const FAmbientPayload& State,
+	UBOOL bAccumulateLowPass)
+{
+	if (bAttenuate || bAttenuateWithLowPassFilter)
+	{
+		const FLOAT Distance = FDist(AudioComponent->CurrentLocation, AudioComponent->Listener->Location);
+		if (bAttenuate)
+		{
+			if (Distance >= State.VolumeMax)
+			{
+				AudioComponent->CurrentVolume = 0.0f;
+			}
+			else if (Distance > State.VolumeMin)
+			{
+				CalculateAttenuatedVolume(AudioComponent, ATTENUATION_Linear, Distance,
+					State.VolumeMin, State.VolumeMax, 0.0f);
+			}
+		}
+		if (bAttenuateWithLowPassFilter)
+		{
+			if (Distance >= State.LowPassMax)
+			{
+				AudioComponent->CurrentHighFrequencyGain = 0.0f;
+			}
+			else if (Distance > State.LowPassMin)
+			{
+				const FLOAT Gain = EvaluateSoundAttenuation(ATTENUATION_Linear, Distance,
+					State.LowPassMin, State.LowPassMax, 0.0f);
+				AudioComponent->CurrentHighFrequencyGain = bAccumulateLowPass
+					? AudioComponent->CurrentHighFrequencyGain * Gain : Gain;
+			}
+		}
+	}
+	AudioComponent->CurrentUseSpatialization |= bSpatialize;
+	AudioComponent->CurrentVolume *= State.Volume;
+	AudioComponent->CurrentPitch *= State.Pitch;
+}
+
+void USoundNodeAmbient::ParseNodes(UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex,
+	UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances)
+{
+	RETRIEVE_SOUNDNODE_PAYLOAD(sizeof(FAmbientPayload));
+	DECLARE_SOUNDNODE_ELEMENT(FAmbientPayload, State);
+	if (*RequiresInitialization)
+	{
+		SampleAmbient(State, AudioComponent);
+		*RequiresInitialization = FALSE;
+	}
+
+	ApplyAmbient(AudioComponent, State, TRUE);
+	AudioComponent->CurrentNotifyBufferFinishedHook = this;
+	if (Wave)
+	{
+		const INT PreviousNum = WaveInstances.Num();
+		Wave->ParseNodes(AudioDevice, this, 0, AudioComponent, WaveInstances);
+		for (INT Index = PreviousNum; Index < WaveInstances.Num(); ++Index)
+		{
+			WaveInstances(Index)->LoopingMode = LOOP_Forever;
+		}
+	}
+}
+
+void USoundNodeAmbient::GetNodes(UAudioComponent* AudioComponent, TArray<USoundNode*>& SoundNodes)
+{
+	SoundNodes.AddItem(this);
+	if (Wave)
+	{
+		Wave->GetNodes(AudioComponent, SoundNodes);
+	}
+}
+
+void USoundNodeAmbient::GetAllNodes(TArray<USoundNode*>& SoundNodes)
+{
+	SoundNodes.AddItem(this);
+	if (Wave)
+	{
+		Wave->GetAllNodes(SoundNodes);
+	}
+}
+
+UBOOL USoundNodeAmbient::NotifyWaveInstanceFinished(FWaveInstance* WaveInstance)
+{
+	WaveInstance->bIsFinished = FALSE;
+	return FALSE;
+}
+
+void USoundNodeAmbientNonLoop::ScheduleNext(UAudioComponent* AudioComponent, FNonLoopPayload& State)
+{
+	State.NextSoundTime = AudioComponent->PlaybackTime + DelayTime.GetValue(0.0f, AudioComponent);
+	State.SlotIndex = PickNextSlot();
+}
+
+void USoundNodeAmbientNonLoop::ParseNodes(UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex,
+	UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances)
+{
+	RETRIEVE_SOUNDNODE_PAYLOAD(sizeof(FNonLoopPayload));
+	DECLARE_SOUNDNODE_ELEMENT(FNonLoopPayload, State);
+	if (*RequiresInitialization)
+	{
+		SampleAmbient(State.Ambient, AudioComponent);
+		ScheduleNext(AudioComponent, State);
+		*RequiresInitialization = FALSE;
+	}
+
+	ApplyAmbient(AudioComponent, State.Ambient, FALSE);
+	const FAmbientSoundSlot* Slot = SoundSlots.IsValidIndex(State.SlotIndex) ? &SoundSlots(State.SlotIndex) : NULL;
+	if (Slot)
+	{
+		AudioComponent->CurrentVolume *= Slot->VolumeScale;
+		AudioComponent->CurrentPitch *= Slot->PitchScale;
+	}
+	AudioComponent->bFinished = FALSE;
+	AudioComponent->CurrentNotifyBufferFinishedHook = this;
+
+	if (Slot && AudioComponent->PlaybackTime >= State.NextSoundTime)
+	{
+		if (Slot->Wave)
+		{
+			Slot->Wave->ParseNodes(AudioDevice, this, State.SlotIndex, AudioComponent, WaveInstances);
+		}
+		else
+		{
+			ScheduleNext(AudioComponent, State);
+		}
+	}
+}
+
+UBOOL USoundNodeAmbientNonLoop::NotifyWaveInstanceFinished(FWaveInstance* WaveInstance)
+{
+	UAudioComponent* AudioComponent = WaveInstance->AudioComponent;
+	RETRIEVE_SOUNDNODE_PAYLOAD(sizeof(FNonLoopPayload));
+	DECLARE_SOUNDNODE_ELEMENT(FNonLoopPayload, State);
+
+	SampleAmbient(State.Ambient, AudioComponent);
+	State.NextSoundTime = AudioComponent->PlaybackTime + DelayTime.GetValue(0.0f, AudioComponent);
+	WaveInstance->bIsFinished = FALSE;
+	State.SlotIndex = PickNextSlot();
+	return FALSE;
+}
+
+void USoundNodeAmbientNonLoop::GetNodes(UAudioComponent* AudioComponent, TArray<USoundNode*>& SoundNodes)
+{
+	SoundNodes.AddItem(this);
+	for (INT Index = 0; Index < SoundSlots.Num(); ++Index)
+	{
+		if (USoundNodeWave* SlotWave = SoundSlots(Index).Wave)
+		{
+			SlotWave->GetNodes(AudioComponent, SoundNodes);
+		}
+	}
+}
+
+void USoundNodeAmbientNonLoop::GetAllNodes(TArray<USoundNode*>& SoundNodes)
+{
+	SoundNodes.AddItem(this);
+	for (INT Index = 0; Index < SoundSlots.Num(); ++Index)
+	{
+		if (USoundNodeWave* SlotWave = SoundSlots(Index).Wave)
+		{
+			SlotWave->GetAllNodes(SoundNodes);
+		}
+	}
+}
+#else
 void USoundNodeAmbient::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
 	RETRIEVE_SOUNDNODE_PAYLOAD( sizeof( FLOAT ) + sizeof( FLOAT ) );
@@ -2207,6 +2650,7 @@ FString USoundNodeAmbient::GetUniqueString( void )
 	Unique += TEXT( "/" );
 	return( Unique );
 }
+#endif
 
 IMPLEMENT_CLASS( USoundNodeAmbient );
 
@@ -2214,6 +2658,7 @@ IMPLEMENT_CLASS( USoundNodeAmbient );
 	USoundNodeAmbientNonLoop implementation.
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_TD
 void USoundNodeAmbientNonLoop::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -2330,6 +2775,7 @@ UBOOL USoundNodeAmbientNonLoop::NotifyWaveInstanceFinished( FWaveInstance* WaveI
 
 	return( FALSE );
 }
+#endif
 
 INT USoundNodeAmbientNonLoop::PickNextSlot( void )
 {
@@ -2364,6 +2810,7 @@ INT USoundNodeAmbientNonLoop::PickNextSlot( void )
 	return SoundSlots.Num() - 1;
 }
 
+#if !UE3_RETAIL_TD
 /** 
  * Used to create a unique string to identify unique nodes
  */
@@ -2376,8 +2823,17 @@ FString USoundNodeAmbientNonLoop::GetUniqueString( void )
 	Unique += TEXT( "/" );
 	return( Unique );
 }
+#endif
 
 IMPLEMENT_CLASS( USoundNodeAmbientNonLoop );
+
+#if UE3_RETAIL_TD && defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace UE3::RetailEngine
+{
+UClass* StaticClassSoundNodeAmbient() { return USoundNodeAmbient::StaticClass(); }
+UClass* StaticClassSoundNodeAmbientNonLoop() { return USoundNodeAmbientNonLoop::StaticClass(); }
+}
+#endif
 
 /*-----------------------------------------------------------------------------
 	USoundNodeAmbientNonLoopToggle implementation
@@ -2424,7 +2880,6 @@ IMPLEMENT_CLASS( USoundNodeAmbientNonLoopToggle );
  */	
 FLOAT USoundNodeWaveParam::GetDuration( void )
 {
-	debugfSuppressed( NAME_DevAudioVerbose, TEXT( "Set the duration of the owning sound cue. There is no way to calculate it from here." ) );
 	return( 0.0f );
 }
 
@@ -2513,6 +2968,7 @@ void USoundNodeRandom::FixHasBeenUsedArray()
 /**
  * Called after object and all its dependencies have been serialized.
  */
+#if !UE3_RETAIL_TD
 void USoundNodeRandom::PostLoad()
 {
 	Super::PostLoad();
@@ -2524,6 +2980,7 @@ void USoundNodeRandom::PostLoad()
 		}
 	}
 }
+#endif
 
 void USoundNodeRandom::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent, INT ChildIndex, UAudioComponent* AudioComponent, TArray<FWaveInstance*>& WaveInstances )
 {
@@ -2531,7 +2988,11 @@ void USoundNodeRandom::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent
 	DECLARE_SOUNDNODE_ELEMENT( INT, NodeIndex );
 
 	// A random sound node cannot use seamless looping as it might switch to another wave the next iteration.
+#if UE3_RETAIL_TD
+	AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 	AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 	if( bRandomizeWithoutReplacement == TRUE )
 	{
@@ -2681,6 +3142,7 @@ IMPLEMENT_CLASS( USoundNodeRandom );
          USoundNodeDelay implementation.
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_TD
 void USoundNodeDelay::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -2696,6 +3158,7 @@ void USoundNodeDelay::Serialize( FArchive& Ar )
 	}
 #endif
 }
+#endif
 
 /**
  * The SoundNodeDelay will delay randomly from min to max seconds.
@@ -2711,18 +3174,31 @@ void USoundNodeDelay::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent,
 	DECLARE_SOUNDNODE_ELEMENT( FLOAT, StartOfDelay );
 
 	// A delay node cannot use seamless looping as it introduces a delay.
+#if UE3_RETAIL_TD
+	AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 	AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 	// Check to see if this is the first time through.
 	if( *RequiresInitialization )
 	{
+#if UE3_RETAIL_TD
+		ActualDelay = DelayDuration.GetValue(0.f, AudioComponent);
+		StartOfDelay = GWorld->GetTimeSeconds();
+#else
 		ActualDelay	= DelayMax + ( ( DelayMin - DelayMax ) * appSRand() );
 		StartOfDelay = AudioComponent->PlaybackTime;
+#endif
 
 		*RequiresInitialization = FALSE;
 	}
 
-	FLOAT TimeSpentWaiting = AudioComponent->PlaybackTime - StartOfDelay;
+#if UE3_RETAIL_TD
+	const FLOAT TimeSpentWaiting = GWorld->GetTimeSeconds() - StartOfDelay;
+#else
+	const FLOAT TimeSpentWaiting = AudioComponent->PlaybackTime - StartOfDelay;
+#endif
 
 	// If we have not waited long enough then just keep waiting.
 	if( TimeSpentWaiting < ActualDelay )
@@ -2752,6 +3228,10 @@ FLOAT USoundNodeDelay::GetDuration( void )
 	}
 
 	// And return the two together.
+#if UE3_RETAIL_TD
+	FLOAT DelayMin, DelayMax;
+	DelayDuration.GetOutRange(DelayMin, DelayMax);
+#endif
 	return( ChildDuration + DelayMax );
 }
 
@@ -2762,6 +3242,10 @@ FString USoundNodeDelay::GetUniqueString( void )
 {
 	FString Unique = TEXT( "Delay" );
 
+#if UE3_RETAIL_TD
+	FLOAT DelayMin, DelayMax;
+	DelayDuration.GetOutRange(DelayMin, DelayMax);
+#endif
 	Unique += FString::Printf( TEXT( " %g %g" ), DelayMin, DelayMax );
 
 	Unique += TEXT( "/" );
@@ -2877,7 +3361,11 @@ void USoundNodeConcatenator::ParseNodes( UAudioDevice* AudioDevice, USoundNode* 
 	if( NodeIndex < ChildNodes.Num() )
 	{
 		// A concatenator cannot use seamless looping as it will switch to another wave once the current one is finished.
+#if UE3_RETAIL_TD
+		AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 		AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 		// Don't set notification hook for the last entry so hooks higher up the chain get called.
 		if( NodeIndex < ChildNodes.Num() - 1 )
@@ -2936,6 +3424,8 @@ FString USoundNodeConcatenator::GetUniqueString( void )
 }
 
 IMPLEMENT_CLASS( USoundNodeConcatenator );
+
+#if !UE3_RETAIL_TD
 
 /*-----------------------------------------------------------------------------
          USoundNodeConcatenatorRadio implementation.
@@ -3120,6 +3610,7 @@ FString USoundNodeConcatenatorRadio::GetUniqueString( void )
 }
 
 IMPLEMENT_CLASS( USoundNodeConcatenatorRadio );
+#endif
 
 /*-----------------------------------------------------------------------------
        USoundNodeMature implementation.
@@ -3233,7 +3724,11 @@ void USoundNodeMature::ParseNodes( UAudioDevice* AudioDevice, USoundNode* Parent
 	DECLARE_SOUNDNODE_ELEMENT( INT, NodeIndex );
 
 	// A random sound node cannot use seamless looping as it might switch to another wave the next iteration.
+#if UE3_RETAIL_TD
+	AudioComponent->CurrentUseSeamlessLooping = FALSE;
+#else
 	AudioComponent->CurrentNotifyOnLoop = FALSE;
+#endif
 
 	// Pick a random child node and save the index.
 	if( *RequiresInitialization )
@@ -3355,6 +3850,7 @@ void USoundNodeMature::PostLoad()
 
 IMPLEMENT_CLASS( USoundNodeMature );
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 USoundNodeEnveloper implementation.
 -----------------------------------------------------------------------------*/
@@ -3445,6 +3941,7 @@ void USoundNodeEnveloper::PostEditChangeProperty( struct FPropertyChangedEvent& 
 }
 
 IMPLEMENT_CLASS( USoundNodeEnveloper );
+#endif
 
 /*-----------------------------------------------------------------------------
 	USoundCue implementation.
@@ -3478,6 +3975,7 @@ UBOOL USoundCue::IsAudible( const FVector &SourceLocation, const FVector &Listen
 	// for now, check max audible distance, and also if looping
 	CalculateMaxAudibleDistance();
 
+#if !UE3_RETAIL_TD
 	AAmbientSoundSpline * AmbientSoundSpline = Cast<AAmbientSoundSpline>(SourceActor);
 	if(NULL != AmbientSoundSpline)
 	{
@@ -3498,6 +3996,8 @@ UBOOL USoundCue::IsAudible( const FVector &SourceLocation, const FVector &Listen
 			return (TrueMaxDistanceSq >= MinimalDistanceSquared);
 		}
 	}
+
+#endif
 
 	// Account for any portals
 	FVector ModifiedSourceLocation = GWorld->GetWorldInfo()->RemapLocationThroughPortals( SourceLocation, ListenerLocation );
@@ -3571,7 +4071,69 @@ FLOAT USoundCue::GetCueDuration( void )
 	return( Duration );
 }
 
+#if UE3_RETAIL_TD
+UBOOL USoundCue::RegisterPlayInstance(UAudioComponent* Component, FLOAT RealTimeSeconds)
+{
+	CurrentPlayInstances.Set(Component, RealTimeSeconds);
+	if (CurrentPlayInstances.Num() > MaxConcurrentPlayCount)
+	{
+		TMap<UAudioComponent*, FLOAT>::TIterator First(CurrentPlayInstances);
+		const UBOOL bShouldStop = RealTimeSeconds - First.Value() > TimeToLive
+			|| CurrentPlayInstances.Num() > AbsoluteMaxConcurrentPlayCount;
+		if (bShouldStop)
+		{
+			if (UAudioComponent* OlderComponent = First.Key())
+			{
+				OlderComponent->Stop();
+			}
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+
+void USoundCue::UnregisterPlayInstance(UAudioComponent* Component)
+{
+	if (Component)
+	{
+		CurrentPlayInstances.Remove(Component);
+	}
+	else
+	{
+		TMap<UAudioComponent*, FLOAT>::TIterator First(CurrentPlayInstances);
+		if (First && First.Key())
+		{
+			First.Key()->Stop();
+		}
+	}
+}
+#endif
+
 IMPLEMENT_CLASS( USoundCue );
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace
+{
+const Native* FindSoundCueNative(const TCHAR* Name)
+{
+	static const Native GetCueDuration = static_cast<Native>(&USoundCue::execGetCueDuration);
+	return appStrcmp(Name, TEXT("intUSoundCueexecGetCueDuration")) == 0 ? &GetCueDuration : NULL;
+}
+}
+
+void InitializeRetailSoundCueRegistrant(INT& Lookup)
+{
+	USoundCue::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSoundCueNative);
+}
+
+#if _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(USoundCue) == 0xf8);
+static_assert(offsetof(USoundCue, Duration) == 0x90);
+static_assert(offsetof(USoundCue, TimeToLive) == 0xb4);
+static_assert(offsetof(USoundCue, CurrentPlayInstances) == 0xbc);
+#endif
+#endif
 
 /*-----------------------------------------------------------------------------
 	Parameter-based distributions
@@ -3600,6 +4162,7 @@ DWORD GetTypeHash( const class USoundNodeWave* A )
 
 // end
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
          USoundNodeAttenuationAndGain implementation.
 -----------------------------------------------------------------------------*/
@@ -3622,11 +4185,11 @@ void USoundNodeAttenuationAndGain::ParseNodes( UAudioDevice* AudioDevice, USound
 			{
 				const FLOAT ReverseDistance = RadiusPeak - Distance;
 				const FLOAT ReverseRadiusMax = RadiusPeak - RadiusMin;
-				AudioComponent->CurrentVolume *= MinimalVolume + (1.0f - MinimalVolume) * AttenuationEval(GainDistanceAlgorithm, ReverseDistance, 0.0f, ReverseRadiusMax, dBAttenuationAtMax);
+				AudioComponent->CurrentVolume *= MinimalVolume + (1.0f - MinimalVolume) * EvaluateSoundAttenuation(GainDistanceAlgorithm, ReverseDistance, 0.0f, ReverseRadiusMax, dBAttenuationAtMax);
 			}
 			else if(Distance < RadiusMax)
 			{
-				AudioComponent->CurrentVolume *= AttenuationEval(AttenuateDistanceAlgorithm, Distance, RadiusPeak, RadiusMax, dBAttenuationAtMax);
+				AudioComponent->CurrentVolume *= EvaluateSoundAttenuation(AttenuateDistanceAlgorithm, Distance, RadiusPeak, RadiusMax, dBAttenuationAtMax);
 			}
 			else
 			{
@@ -3765,4 +4328,36 @@ FString USoundNodeDoppler::GetUniqueString( void )
 	Unique += TEXT( "/" );
 	return( Unique );
 }
+#endif
 
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+static_assert(sizeof(USoundNodeMixer) == 0x58);
+static_assert(sizeof(USoundNodeDistanceCrossFade) == 0x58);
+static_assert(sizeof(USoundNodeModulatorContinuous) == 0x84);
+static_assert(sizeof(USoundNodeWaveParam) == 0x54);
+
+UClass* StaticClassSoundNodeMixer() { return USoundNodeMixer::StaticClass(); }
+UClass* StaticClassSoundNodeDistanceCrossFade() { return USoundNodeDistanceCrossFade::StaticClass(); }
+UClass* StaticClassSoundNodeModulatorContinuous() { return USoundNodeModulatorContinuous::StaticClass(); }
+UClass* StaticClassSoundNodeWaveParam() { return USoundNodeWaveParam::StaticClass(); }
+static_assert(sizeof(USoundNodeConcatenator) == 0x58);
+static_assert(sizeof(USoundNodeMature) == 0x4c);
+static_assert(sizeof(UDistributionFloatSoundParameter) == 0x70);
+
+UClass* StaticClassSoundNodeConcatenator() { return USoundNodeConcatenator::StaticClass(); }
+static_assert(sizeof(USoundNodeDelay) == 0x68);
+UClass* StaticClassSoundNodeDelay() { return USoundNodeDelay::StaticClass(); }
+static_assert(sizeof(USoundNodeLooping) == 0x6c);
+UClass* StaticClassSoundNodeLooping() { return USoundNodeLooping::StaticClass(); }
+static_assert(sizeof(USoundNodeModulator) == 0x84);
+UClass* StaticClassSoundNodeModulator() { return USoundNodeModulator::StaticClass(); }
+static_assert(sizeof(USoundNodeOscillator) == 0xc0);
+UClass* StaticClassSoundNodeOscillator() { return USoundNodeOscillator::StaticClass(); }
+static_assert(sizeof(USoundNodeRandom) == 0x6c);
+UClass* StaticClassSoundNodeRandom() { return USoundNodeRandom::StaticClass(); }
+UClass* StaticClassSoundNodeMature() { return USoundNodeMature::StaticClass(); }
+UClass* StaticClassDistributionFloatSoundParameter() { return UDistributionFloatSoundParameter::StaticClass(); }
+}
+#endif

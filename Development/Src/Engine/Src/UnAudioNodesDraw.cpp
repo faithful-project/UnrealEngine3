@@ -4,7 +4,7 @@
 =============================================================================*/
 
 #include "EnginePrivate.h" 
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "UnLinkedObjDrawUtils.h"
 
@@ -261,6 +261,7 @@ FIntPoint USoundNode::GetConnectionLocation( FCanvas* Canvas, INT ConnType, INT 
 #endif // WITH_EDITORONLY_DATA
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Sets up stub editor data for any sound class that doesn't have any
  */
@@ -451,3 +452,4 @@ UBOOL USoundClass::CheckValidConnection( UAudioDevice* AudioDevice, USoundClass*
 	return( TRUE );
 }
 
+#endif

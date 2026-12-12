@@ -6,6 +6,8 @@
 #ifndef _UNAUDIO_H_
 #define _UNAUDIO_H_
 
+FLOAT EvaluateSoundAttenuation(BYTE DistanceModel, FLOAT Distance, FLOAT MinRadius, FLOAT MaxRadius, FLOAT dBAttenuationAtMax);
+
 /** 
  * Maximum number of channels that can be set using the ini setting
  */
@@ -125,8 +127,7 @@ public:
 		Playing( FALSE ),
 		Paused( FALSE ),
 		bReverbApplied( FALSE ),
-		StereoBleed( 0.0f ),
-		LFEBleed( 0.5f ),
+		bUseEqualizer( FALSE ),
 		HighFrequencyGain( 1.0f ),
 		LastUpdate( 0 )
 	{
@@ -207,26 +208,13 @@ public:
 	}
 
 	/**
-	 * Set the bReverbApplied variable
-	 */
-	UBOOL SetReverbApplied( UBOOL bHardwareAvailable );
-
-	/**
-	 * Set the StereoBleed variable
-	 */
-	FLOAT SetStereoBleed( void );
-
-	/**
-	 * Set the LFEBleed variable
-	 */
-	FLOAT SetLFEBleed( void );
-
-	/**
 	 * Set the HighFrequencyGain value
 	 */
 	void SetHighFrequencyGain( void );
 
 protected:
+	void UpdateEffects();
+
 	// Variables.	
 	UAudioDevice*		AudioDevice;
 	FWaveInstance*		WaveInstance;
@@ -237,10 +225,7 @@ protected:
 	UBOOL				Paused;
 	/** Cached sound mode value used to detect when to switch outputs. */
 	UBOOL				bReverbApplied;
-	/** The amount of stereo sounds to bleed to the rear speakers */
-	FLOAT				StereoBleed;
-	/** The amount of a sound to bleed to the LFE speaker */
-	FLOAT				LFEBleed;
+	UBOOL				bUseEqualizer;
 	/** Low pass filter setting */
 	FLOAT				HighFrequencyGain;
 
@@ -322,8 +307,12 @@ public:
 };
 
 #if WITH_TTS
+/*-----------------------------------------------------------------------------
+	FTextToSpeech.
+-----------------------------------------------------------------------------*/
+
 #include "FliteSpeech.h"
-#endif
+#endif // WITH TTS
 
 /*-----------------------------------------------------------------------------
 	USoundNode helper macros. 

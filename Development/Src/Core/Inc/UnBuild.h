@@ -262,16 +262,26 @@
  *    remove/rename the FaceFX directory ( Development\External\FaceFX )
  *
  **/
-#ifndef WITH_FACEFX
-#define WITH_FACEFX (!UE3_LEAN_AND_MEAN)
+#ifndef UE3_RETAIL_OPEN_FACEFX
+#define UE3_RETAIL_OPEN_FACEFX 0
 #endif
+
+#ifndef WITH_FACEFX
+#define WITH_FACEFX (UE3_RETAIL_OPEN_FACEFX || !UE3_LEAN_AND_MEAN)
+#endif
+
+#if UE3_RETAIL_OPEN_FACEFX && !WITH_FACEFX
+#error The retail FaceFX provider requires WITH_FACEFX.
+#endif
+
+#define WITH_FACEFX_SDK (WITH_FACEFX && !UE3_RETAIL_OPEN_FACEFX)
 
 
 /**
  * Whether to use the FaceFX Editor integration via FaceFX Studio.
  **/
 #ifndef WITH_FACEFX_STUDIO
-#define WITH_FACEFX_STUDIO WITH_FACEFX
+#define WITH_FACEFX_STUDIO WITH_FACEFX_SDK
 #endif
 
 
@@ -289,10 +299,12 @@
 
 
 /** 
- * Whether to include support for Fonix's TTS
+ * Whether to include text-to-speech synthesis
  */
 #ifndef WITH_TTS
-#if PS3 || _WIN64
+#if defined(UE3_RETAIL_TD)
+#define WITH_TTS 1
+#elif PS3 || _WIN64
 //@todo win64: enable once there is a 64 bit version
 #define WITH_TTS 0
 #else
@@ -539,7 +551,7 @@
  *
  */
 #ifndef WITH_EASYHOOK
-#define WITH_EASYHOOK ( _WINDOWS )
+#define WITH_EASYHOOK ( _WINDOWS && !UE3_RETAIL_TD )
 #endif
 
 /**
@@ -587,10 +599,9 @@
  */
 //@script patcher
 #ifndef SUPPORTS_SCRIPTPATCH_CREATION
-	#if CONSOLE
-		#define SUPPORTS_SCRIPTPATCH_CREATION 0
+	#if UE3_RETAIL_TD && !CONSOLE
+		#define SUPPORTS_SCRIPTPATCH_CREATION 1
 	#else
-		// this should only be enabled when actually creating script patches, as it has a slight performance impact
 		#define SUPPORTS_SCRIPTPATCH_CREATION 0
 	#endif
 #endif
@@ -688,7 +699,7 @@
  * See https://udn.epicgames.com/Three/MassiveLOD for information on the feature
  */
 #ifndef USE_MASSIVE_LOD
-#define USE_MASSIVE_LOD 1
+#define USE_MASSIVE_LOD (!UE3_RETAIL_TD)
 #endif
 
 /** Should be set to 0 in cases where hardware instancing is not needed, as it slows down non-instanced rendering slightly on Xenon. */
@@ -713,7 +724,7 @@
  * to run with the same configuration on client and server.
  */
 #ifndef USE_NETWORK_PROFILER
-#define USE_NETWORK_PROFILER  (USE_PROFILING_TOOLS && WITH_UE3_NETWORKING && (!FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE))
+#define USE_NETWORK_PROFILER  (!UE3_RETAIL_TD && USE_PROFILING_TOOLS && WITH_UE3_NETWORKING && (!FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE))
 #endif
 
 /**

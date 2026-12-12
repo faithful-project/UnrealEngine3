@@ -7,7 +7,7 @@
 #include "UnFaceFXSupport.h"
 #include "EngineAnimClasses.h"
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 
 #include "FxArchiveStoreNull.h"
 
@@ -17,7 +17,84 @@ using namespace Face;
 
 IMPLEMENT_CLASS(UFaceFXAsset);
 
-#if WITH_FACEFX
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+
+static_assert(sizeof(UFaceFXAsset) == 0x84);
+static_assert(offsetof(UFaceFXAsset, FaceFXActor) == 0x40);
+static_assert(offsetof(UFaceFXAsset, MountedFaceFXAnimSets) == 0x68);
+static_assert(offsetof(UFaceFXAsset, ReferencedSoundCues) == 0x74);
+
+namespace
+{
+const Native* FindFaceFXAssetNative(const TCHAR* Name)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Function;
+	} Functions[] = {
+		{ TEXT("intUFaceFXAssetexecUnmountFaceFXAnimSet"), static_cast<Native>(&UFaceFXAsset::execUnmountFaceFXAnimSet) },
+		{ TEXT("intUFaceFXAssetexecMountFaceFXAnimSet"), static_cast<Native>(&UFaceFXAsset::execMountFaceFXAnimSet) },
+	};
+	for (const auto& Entry : Functions)
+	{
+		if (appStrcmp(Name, Entry.Name) == 0)
+		{
+			return &Entry.Function;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailFaceFXAssetRegistrant(INT& Lookup)
+{
+	UFaceFXAsset::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindFaceFXAssetNative);
+}
+#endif
+
+#if UE3_RETAIL_OPEN_FACEFX
+#include "UnRetailFaceFX.h"
+
+const UE3::FaceFX::FActor* UE3::FaceFX::GetRetailActor(const UFaceFXAsset& Asset)
+{
+	return static_cast<const FActor*>(Asset.FaceFXActor);
+}
+
+void UE3::FaceFX::InvalidateBoneLinks(UFaceFXAsset& Asset)
+{
+	if (FActor* Actor = static_cast<FActor*>(Asset.FaceFXActor))
+	{
+		++Actor->BoneLinkRevision;
+	}
+}
+
+const UE3::FaceFX::FAnim* UE3::FaceFX::FindRetailAnim(const UFaceFXAsset& Asset, const FActor& Actor, std::string_view Group,
+	std::string_view Name, UFaceFXAnimSet*& AnimSet)
+{
+	AnimSet = NULL;
+	if (Actor.Group.Name == Group)
+	{
+		return Actor.Group.FindAnim(Name);
+	}
+	for (INT Index = 0; Index < Asset.MountedFaceFXAnimSets.Num(); ++Index)
+	{
+		UFaceFXAnimSet* Mounted = Asset.MountedFaceFXAnimSets(Index);
+		const FAnimSet* Set = GetRetailAnimSet(*Mounted);
+		if (Set && Set->Group.Name == Group)
+		{
+			AnimSet = Mounted;
+			return Set->Group.FindAnim(Name);
+		}
+	}
+	return nullptr;
+}
+#endif
+
+
+#if WITH_FACEFX_SDK
 /** Map of all the FaceFXAssets to which a FaceFXAnimSet is mounted. */
 extern TMultiMap<UFaceFXAnimSet*, UFaceFXAsset*> GFaceFXAnimSetToAssetMap;
 
@@ -27,7 +104,28 @@ extern TMultiMap<UFaceFXAsset*, UFaceFXAnimSet*> GFaceFXAssetToAnimSetMap;
 
 void UFaceFXAsset::MountFaceFXAnimSet( UFaceFXAnimSet* AnimSet )
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	using namespace UE3::FaceFX;
+	const FActor* Actor = GetRetailActor(*this);
+	const FAnimSet* Set = AnimSet == NULL ? nullptr : GetRetailAnimSet(*AnimSet);
+	if (Actor == nullptr || Set == nullptr)
+	{
+		return;
+	}
+	if (Actor->Group.Name == Set->Group.Name)
+	{
+		return;
+	}
+	for (INT Index = 0; Index < MountedFaceFXAnimSets.Num(); ++Index)
+	{
+		const FAnimSet* Mounted = GetRetailAnimSet(*MountedFaceFXAnimSets(Index));
+		if (Mounted && Mounted->Group.Name == Set->Group.Name)
+		{
+			return;
+		}
+	}
+	MountedFaceFXAnimSets.AddItem(AnimSet);
+#elif WITH_FACEFX_SDK
 #if LOG_FACEFX_PERF
 	DWORD StartMount = appCycles();
 #endif
@@ -67,7 +165,9 @@ void UFaceFXAsset::MountFaceFXAnimSet( UFaceFXAnimSet* AnimSet )
 
 void UFaceFXAsset::UnmountFaceFXAnimSet( UFaceFXAnimSet* AnimSet )
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	MountedFaceFXAnimSets.RemoveItem(AnimSet);
+#elif WITH_FACEFX_SDK
 #if LOG_FACEFX_PERF
 	DWORD StartUnmount = appCycles();
 #endif
@@ -111,7 +211,7 @@ void UFaceFXAsset::CreateFxActor( USkeletalMesh* SkelMesh )
 #if WITH_EDITORONLY_DATA
 	DefaultSkelMesh = SkelMesh;
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	if( DefaultSkelMesh && !FaceFXActor )
 	{
 		FxName ActorName(TCHAR_TO_ANSI(*GetName()));
@@ -134,7 +234,7 @@ void UFaceFXAsset::CreateFxActor( USkeletalMesh* SkelMesh )
 #endif // WITH_EDITORONLY_DATA
 }
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 class FxActor* UFaceFXAsset::GetFxActor( void )
 {
 	if( !FaceFXActor )
@@ -148,7 +248,7 @@ class FxActor* UFaceFXAsset::GetFxActor( void )
 void UFaceFXAsset::FixupReferencedSoundCues()
 {
 #if WITH_EDITORONLY_DATA
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	NumLoadErrors = 0;
 	FxActor* Actor = GetFxActor();
 	if( Actor )
@@ -365,7 +465,7 @@ FString UFaceFXAsset::GetDesc()
 	INT NumAnimGroups = 0;
 	INT NumAnims = 0;
 	FString ActorName;
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	FxActor* Actor = GetFxActor();
 	if( Actor )
 	{
@@ -405,7 +505,10 @@ void UFaceFXAsset::PostLoad()
 void UFaceFXAsset::FinishDestroy()
 {
 	// Clean up FaceFX stuff when the asset gets garbage collected.
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	delete static_cast<UE3::FaceFX::FActor*>(FaceFXActor);
+	FaceFXActor = NULL;
+#elif WITH_FACEFX_SDK
 	// Clean up GFaceFXAnimSetToAssetMap of any refs to this Asset.
 	// We don't need to explicitly unmount AnimSets here - we just update the map so we dont have pointer to bogus Assets.
 	TArray<UFaceFXAnimSet*> OutAnimSets;
@@ -437,7 +540,16 @@ void UFaceFXAsset::Serialize(FArchive& Ar)
 {
 	Super::Serialize(Ar);
 
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	if (Ar.IsLoading())
+	{
+		MountedFaceFXAnimSets.Empty();
+	}
+	using namespace UE3::FaceFX;
+	SerializeRetailFaceFX<FActor>(*this, Ar, RawFaceFXActorBytes, RawFaceFXSessionBytes, FaceFXActor, NumLoadErrors, ReadActor);
+#else
+
+#if WITH_FACEFX_SDK
 	FxActor* Actor = GetFxActor();
 #endif
 
@@ -446,7 +558,7 @@ void UFaceFXAsset::Serialize(FArchive& Ar)
 	{
 		RawFaceFXActorBytes.Empty();
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
         if( Actor )
 		{
 			FxArchive::FxArchiveByteOrder ByteOrder = FxArchive::ABO_LittleEndian;
@@ -483,7 +595,7 @@ void UFaceFXAsset::Serialize(FArchive& Ar)
 		Ar << RawFaceFXActorBytes;
 		Ar << RawFaceFXSessionBytes;
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 		if( Actor )
 		{
 			FxActor::RemoveActor(Actor);
@@ -552,6 +664,7 @@ void UFaceFXAsset::Serialize(FArchive& Ar)
 		//Ar << RawFaceFXActorBytes;
 		//Ar << RawFaceFXSessionBytes;
 	}
+#endif
 }
 
 /**
@@ -580,7 +693,30 @@ void UFaceFXAsset::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLar
  */
 void UFaceFXAsset::GetSequenceNames(UBOOL bExcludeMountedGroups, TArray<FString>& OutNames)
 {
-#if WITH_FACEFX
+#if UE3_RETAIL_OPEN_FACEFX
+	using namespace UE3::FaceFX;
+	const auto AddNames = [&](const UE3::FaceFX::FAnimGroup& Group)
+	{
+		for (const FAnim& Anim : Group.Anims)
+		{
+			OutNames.AddItem(FString::Printf(TEXT("%s.%s"), ANSI_TO_TCHAR(Group.Name.c_str()), ANSI_TO_TCHAR(Anim.Name.c_str())));
+		}
+	};
+	if (const FActor* Actor = GetRetailActor(*this))
+	{
+		AddNames(Actor->Group);
+	}
+	if (!bExcludeMountedGroups)
+	{
+		for (INT Index = 0; Index < MountedFaceFXAnimSets.Num(); ++Index)
+		{
+			if (const FAnimSet* AnimSet = GetRetailAnimSet(*MountedFaceFXAnimSets(Index)))
+			{
+				AddNames(AnimSet->Group);
+			}
+		}
+	}
+#elif WITH_FACEFX_SDK
 	FxActor* fActor = GetFxActor();
 	check(fActor);
 
@@ -614,13 +750,13 @@ void UFaceFXAsset::GetSequenceNames(UBOOL bExcludeMountedGroups, TArray<FString>
  */
 INT UFaceFXAsset::GetResourceSize()
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	UINT ResourceSize = 0;
 	if ( !GExclusiveResourceSizeMode )
 	{
 		FArchiveCountMem CountBytesSize( this );
 		CountBytesSize << RawFaceFXActorBytes;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 		CountBytesSize << ReferencedSoundCues;
 #endif // WITH_EDITORONLY_DATA
 		ResourceSize += CountBytesSize.GetNum();

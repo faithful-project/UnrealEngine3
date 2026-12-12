@@ -70,6 +70,12 @@ protected:
 	 */
 	void ListSoundClasses( FOutputDevice& Ar );
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void InitSoundGroups();
+	void ParseSoundGroups();
+	void RecurseIntoSoundGroups(FSoundGroup& Parent);
+	void UpdateSoundGroupState();
+#else
 	/**
 	 * Parses the sound classes and propagates multiplicative properties down the tree.
 	 */
@@ -99,6 +105,8 @@ protected:
 	 * @param InSoundClassName	The name of the sound class to apply the adjuster to.  Also applies to all children of this class
 	 */
 	void RecursiveApplyAdjuster( const struct FSoundClassAdjuster& InAdjuster, const class FName& InSoundClassName );
+
+#endif
 
 	/**
 	 * Works out the interp value between source and end
@@ -151,6 +159,7 @@ protected:
 	/** Internal */
 	void SortWaveInstances( INT MaxChannels );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
 	 * Internal helper function used by ParseSoundClasses to traverse the tree.
 	 *
@@ -158,6 +167,8 @@ protected:
 	 * @param ParentProperties		Propagated properties of parent node
 	 */
 	void RecurseIntoSoundClasses( class USoundClass* CurrentClass, FSoundClassProperties* ParentProperties );
+
+#endif
 
 public:
 	/**
@@ -213,6 +224,11 @@ public:
 	/**
 	 * Sets the listener's location and orientation for the viewport
 	 */
+#if UE3_RETAIL_TD
+	void SetListener(INT ViewportIndex, const FVector& Location, const FVector& Up, const FVector& Right,
+		const FVector& Front, const FVector& Velocity);
+	void SetReverbSettings(const FReverbSettings& ReverbSettings);
+#else
 	void SetListener( INT ViewportIndex, INT MaxViewportIndex, const FVector& Location, const FVector& Up, const FVector& Right, const FVector& Front, UBOOL bUpdateVelocity );
 
 	/**
@@ -223,6 +239,7 @@ public:
 	 * @param	InteriorSettings	The interior settings to use.
 	 */
 	void SetAudioSettings( INT VolumeIndex, const FReverbSettings& ReverbSettings, const FInteriorSettings& InteriorSettings );
+#endif
 
 	/**
 	 * Creates an audio component to handle playing a sound cue
@@ -244,6 +261,12 @@ public:
 	 */
 	EDebugState GetMixDebugState( void );
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void SetSoundMode(ESoundMode NewMode, FLOAT FadeTime);
+	void FadeSoundGroups(ESoundMode Mode, FLOAT FadeTime);
+	UBOOL IsSoundGroupDescendant(const FName& SoundGroup, const FName& ParentGroup) const;
+	const FSoundGroupProperties* GetCurrentSoundGroup(FName SoundGroup) const;
+#else
 	/**
 	 * Set up the sound class hierarchy
 	 */
@@ -254,11 +277,14 @@ public:
 	 */
 	void InitSoundModes( void );
 
+#endif
+
 	/** 
 	 * Gets a summary of loaded sound collated by class
 	 */
 	void GetSoundClassInfo( TMap<FName, FAudioClassInfo>& AudioClassInfos );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
 	 * Returns the base sound class tree 
 	 *
@@ -275,6 +301,8 @@ public:
 	 */
 	FSoundClassProperties* GetCurrentSoundClass( FName SoundClassName );
 
+#endif
+
 	/**
 	 * Updates sound class volumes
 	 */
@@ -285,6 +313,7 @@ public:
 	 */
 	UBOOL LocationIsAudible( FVector Location, FLOAT MaxDistance );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
 	 * Gets the name of a sound class given a MenuID
 	 */
@@ -309,6 +338,8 @@ public:
 	 * Removes a sound mode
 	 */
 	void RemoveMode( USoundMode* SoundMode );
+
+#endif
 
 	/**
 	 * Creates a soundcue and PCM data for a the text in SpokenText

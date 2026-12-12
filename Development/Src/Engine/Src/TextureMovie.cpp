@@ -11,6 +11,60 @@ UTextureMovie
 
 IMPLEMENT_CLASS(UTextureMovie);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+
+static_assert(sizeof(UTextureMovie) == 0x104);
+
+namespace
+{
+	const Native* FindTextureMovieNative(const TCHAR* Name)
+	{
+		static const struct { const TCHAR* Name; Native Callback; } Bindings[] = {
+			{ TEXT("intUTextureMovieexecStop"), static_cast<Native>(&UTextureMovie::execStop) },
+			{ TEXT("intUTextureMovieexecPause"), static_cast<Native>(&UTextureMovie::execPause) },
+			{ TEXT("intUTextureMovieexecPlay"), static_cast<Native>(&UTextureMovie::execPlay) }
+		};
+		for (const auto& Binding : Bindings)
+		{
+			if (appStrcmp(Name, Binding.Name) == 0)
+			{
+				return &Binding.Callback;
+			}
+		}
+		return NULL;
+	}
+}
+
+void InitializeRetailTextureMovieRegistrant(INT& Lookup)
+{
+	UTextureMovie::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindTextureMovieNative);
+}
+#endif
+
+namespace
+{
+	void PlayFirstMovieFrame(UCodecMovie* Decoder)
+	{
+#if UE3_RETAIL_TD
+		Decoder->Play(FALSE, TRUE);
+#else
+		Decoder->Play(FALSE, TRUE, TRUE);
+#endif
+	}
+
+	void EnqueueFirstMovieFrame(UCodecMovie* Decoder)
+	{
+		ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
+			MovieTextureFirstFrame,
+			UCodecMovie*, Decoder, Decoder,
+		{
+			PlayFirstMovieFrame(Decoder);
+		});
+	}
+}
+
 /**
 * Called before destroying the object.  This is called immediately upon deciding to destroy the object, to allow the object to begin an
 * asynchronous cleanup process.
@@ -117,6 +171,17 @@ void UTextureMovie::PostEditChangeProperty(FPropertyChangedEvent& PropertyChange
 
 	// this will recreate the FTextureMovieResource
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+
+	if (GIsUCC)
+	{
+		// Commandlets have no texture resource or playback consumer. The real
+		// codec has supplied the saved dimensions/format; release its stream.
+		if (!DecoderClass || !Decoder->IsA(DecoderClass))
+			warnf(NAME_Error, TEXT("Could not open authored movie stream %s"), *GetPathName());
+		Decoder->Close();
+		Decoder = NULL;
+		return;
+	}
     
 	if( AutoPlay )
 	{
@@ -126,12 +191,7 @@ void UTextureMovie::PostEditChangeProperty(FPropertyChangedEvent& PropertyChange
 	else
 	{
 		// begin movie playback so that we have at least one frame from the movie
-		ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
-			PauseCommand,
-			UCodecMovie*,Decoder,Decoder,
-		{
-			Decoder->Play(FALSE,TRUE,TRUE);
-		});
+		EnqueueFirstMovieFrame(Decoder);
 		Paused = TRUE;
 	}
 }
@@ -143,7 +203,7 @@ void UTextureMovie::PostLoad()
 {
 	Super::PostLoad();
 
-	if ( !HasAnyFlags(RF_ClassDefaultObject) && !GIsBuildMachine)  // we won't initialize this on build machines
+	if (!GIsUCC && !GIsBuildMachine && !HasAnyFlags(RF_ClassDefaultObject))
 	{
 		// create the decoder and verify the movie stream
 		InitDecoder();
@@ -173,12 +233,7 @@ void UTextureMovie::PostLoad()
 		else
 		{			
 			// begin movie playback so that we have at least one frame from the movie
-			ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
-				PauseCommand,
-				UCodecMovie*,Decoder,Decoder,
-			{
-				Decoder->Play(FALSE,TRUE,TRUE);
-			});
+			EnqueueFirstMovieFrame(Decoder);
 			Paused = TRUE;
 		}
 	}
@@ -329,6 +384,15 @@ void UTextureMovie::Play()
 {
 	check(Decoder);
 
+#if UE3_RETAIL_TD
+	ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
+		PlayMovieTextureCommand,
+		UCodecMovie*, Decoder, Decoder,
+		UBOOL, Looping, Looping,
+	{
+		Decoder->Play(Looping, FALSE);
+	});
+#else
 	ENQUEUE_UNIQUE_RENDER_COMMAND_THREEPARAMETER(
 		PauseCommand,
 		UCodecMovie*,Decoder,Decoder,
@@ -337,6 +401,7 @@ void UTextureMovie::Play()
 	{
 		Decoder->Play(Looping,FALSE,ResetOnLastFrame);
 	});
+#endif
 
 	Paused = FALSE;
 	Stopped = FALSE;
