@@ -40,9 +40,12 @@ class UParticleModuleSpawnPerUnit;
 class UParticleModuleOrientationAxisLock;
 
 class UParticleLODLevel;
+class UParticleModuleRequired;
 
 class FParticleSystemSceneProxy;
 class FParticleDynamicData;
+struct FDynamicBeam2EmitterReplayData;
+struct FDynamicTrail2EmitterReplayData;
 struct FDynamicBeam2EmitterData;
 struct FDynamicTrail2EmitterData;
 
@@ -127,16 +130,22 @@ public:
 	UParticleLODLevel* CurrentLODLevel;
 	/** The offset to the TypeDate payload in the particle data.		*/
 	INT TypeDataOffset;
+#if !UE3_RETAIL_TD
 	/** The offset to the TypeDate instance payload.					*/
 	INT TypeDataInstanceOffset;
+#endif
 	/** The offset to the SubUV payload in the particle data.			*/
 	INT SubUVDataOffset;
+#if UE3_RETAIL_TD
+	DWORD ReservedPayloadWord;
+#else
 	/** The offset to the dynamic parameter payload in the particle data*/
 	INT DynamicParameterDataOffset;
 	/** The offset to the Orbit module payload in the particle data.	*/
 	INT OrbitModuleOffset;
 	/** The offset to the Camera payload in the particle data.			*/
 	INT CameraPayloadOffset;
+#endif
 	/** The location of the emitter instance							*/
 	FVector Location;
 	/** If TRUE, kill this emitter instance when it is deactivated.		*/
@@ -145,12 +154,14 @@ public:
 	BITFIELD bKillOnCompleted:1;
 	/** Whether this emitter requires sorting as specified by artist.	*/
 	BITFIELD bRequiresSorting:1;
+#if !UE3_RETAIL_TD
 	/** If TRUE, halt spawning for this instance.						*/
 	BITFIELD bHaltSpawning:1;
 	/** If TRUE, the emitter has modules that require loop notification.*/
 	BITFIELD bRequiresLoopNotification:1;
 	/** The sort mode to use for this emitter as specified by artist.	*/
 	INT SortMode;
+#endif
 	/** Pointer to the particle data array.								*/
 	BYTE* ParticleData;
 	/** Pointer to the particle index array.							*/
@@ -200,7 +211,9 @@ public:
 	/** The emitter duration at each LOD level for the instance.		*/
 	TArray<FLOAT> EmitterDurations;
 	/** The emitter's delay for the current loop		*/
+#if !UE3_RETAIL_TD
 	FLOAT CurrentDelay;
+#endif
 
 
 	/** The number of triangles to render								*/
@@ -209,7 +222,9 @@ public:
 
 	/** The material to render this instance with.						*/
 	UMaterialInterface* CurrentMaterial;
-#if !FINAL_RELEASE
+#if UE3_RETAIL_TD
+	DWORD ReservedTailWord;
+#elif !FINAL_RELEASE
 	/** Number of events this emitter has generated... */
 	INT EventCount;
 	INT MaxEventCount;
@@ -245,6 +260,11 @@ public:
 	 *	@return	FLOAT				The EmitterDelay
 	 */
 	virtual FLOAT Tick_EmitterTimeSetup(FLOAT DeltaTime, UParticleLODLevel* CurrentLODLevel);
+#if UE3_RETAIL_TD
+	FLOAT AdvanceEmitterTime(FLOAT DeltaTime, const UParticleModuleRequired& Required, UBOOL bRefreshDurationOnLoop);
+	static void TakeModuleFromGenericDispatch(UParticleLODLevel& LOD, UParticleModule* Module);
+#endif
+
 	/**
 	 *	Tick sub-function that handles spawning of particles
 	 *
@@ -283,7 +303,9 @@ public:
 	 *	@param	DeltaTime			The current time slice
 	 *	@param	CurrentLODLevel		The current LOD level for the instance
 	 */
+#if !UE3_RETAIL_TD
 	virtual void Tick_ModuleFinalUpdate(FLOAT DeltaTime, UParticleLODLevel* CurrentLODLevel);
+#endif
 
 	/**
 	 *	Set the LOD to the given index
@@ -327,9 +349,13 @@ public:
 	 *	@param	InVelocity		OPTIONAL velocity to have the particle inherit.
 	 *
 	 */
+#if !UE3_RETAIL_TD
 	virtual void ForceSpawn(FLOAT DeltaTime, INT InSpawnCount, INT InBurstCount, FVector& InLocation, FVector& InVelocity);
+#endif
 	virtual FLOAT Spawn(FLOAT OldLeftover, FLOAT Rate, FLOAT DeltaTime, INT Burst = 0, FLOAT BurstTime = 0.0f);
+#if !UE3_RETAIL_TD
 	void CheckSpawnCount(UBOOL bIsSubUV, INT InNewCount, INT InMaxCount);
+#endif
 	virtual void PreSpawn(FBaseParticle* Particle);
 	virtual UBOOL HasCompleted();
 	virtual void PostSpawn(FBaseParticle* Particle, FLOAT InterpolationPercentage, FLOAT SpawnTime);
@@ -348,11 +374,13 @@ public:
 	 */
 	virtual void KillParticlesForced(UBOOL bFireEvents = FALSE);
 
+#if !UE3_RETAIL_TD
 	/** Set the HaltSpawning flag */
 	virtual void SetHaltSpawning(UBOOL bInHaltSpawning)
 	{
 		bHaltSpawning = bInHaltSpawning;
 	}
+#endif
 
 	virtual void RemovedFromScene();
 	virtual FBaseParticle* GetParticle(INT Index);
@@ -469,7 +497,9 @@ public:
 	/**
 	 *	Process received events.
 	 */
+#if !UE3_RETAIL_TD
 	virtual void ProcessParticleEvents(FLOAT DeltaTime, UBOOL bSuppressSpawning);
+#endif
 
 	/**
 	 *	Called when the particle system is deactivating...
@@ -735,7 +765,9 @@ struct FParticleMeshEmitterInstance : public FParticleEmitterInstance
 	 *
 	 *	@return	The replay data, or NULL on failure
 	 */
+#if !UE3_RETAIL_TD
 	virtual FDynamicEmitterReplayDataBase* GetReplayData();
+#endif
 
 	/**
 	 *	Retrieve the allocated size of this instance.
@@ -763,7 +795,9 @@ protected:
 	 *
 	 * @return Returns TRUE if successful
 	 */
+#if !UE3_RETAIL_TD
 	virtual UBOOL FillReplayData( FDynamicEmitterReplayDataBase& OutData );
+#endif
 };
 
 #if WITH_NOVODEX
@@ -1003,12 +1037,14 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 	UParticleModuleBeamModifier*	BeamModule_TargetModifier;
 	INT								BeamModule_TargetModifier_Offset;
 
+#if !UE3_RETAIL_TD
 	TArray<UParticleModuleTypeDataBeam2*>	LOD_BeamTypeData;
 	TArray<UParticleModuleBeamSource*>		LOD_BeamModule_Source;
 	TArray<UParticleModuleBeamTarget*>		LOD_BeamModule_Target;
 	TArray<UParticleModuleBeamNoise*>		LOD_BeamModule_Noise;
 	TArray<UParticleModuleBeamModifier*>	LOD_BeamModule_SourceModifier;
 	TArray<UParticleModuleBeamModifier*>	LOD_BeamModule_TargetModifier;
+#endif
 
 	UBOOL							FirstEmission;
 	INT								LastEmittedParticleIndex;
@@ -1094,7 +1130,9 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 	 *	@param	InLODIndex			The index of the LOD to set as current
 	 *	@param	bInFullyProcess		If TRUE, process burst lists, etc.
 	 */
+#if !UE3_RETAIL_TD
 	virtual void SetCurrentLODIndex(INT InLODIndex, UBOOL bInFullyProcess);
+#endif
 
 	virtual void UpdateBoundingBox(FLOAT DeltaTime);
 	virtual UINT RequiredBytes();
@@ -1102,7 +1140,9 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 	virtual void PreSpawn(FBaseParticle* Particle);
 	virtual void KillParticles();
 	void SetupBeamModules();
+#if !UE3_RETAIL_TD
 	void SetupBeamModifierModules();
+#endif
 	/**
 	 *	Setup the offsets to the BeamModifier modules...
 	 *	This must be done after the base Init call as that inserts modules into the offset map.
@@ -1117,6 +1157,7 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 	 */
 	virtual FDynamicEmitterDataBase* GetDynamicData(UBOOL bSelected);
 
+#if !UE3_RETAIL_TD
 	/**
 	 *	Updates the dynamic data for the instance
 	 *
@@ -1131,6 +1172,7 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 	 *	@return	The replay data, or NULL on failure
 	 */
 	virtual FDynamicEmitterReplayDataBase* GetReplayData();
+#endif
 
 	/**
 	 *	Retrieve the allocated size of this instance.
@@ -1151,14 +1193,11 @@ struct FParticleBeam2EmitterInstance : public FParticleEmitterInstance
 
 protected:
 
-	/**
-	 * Captures dynamic replay data for this particle system.
-	 *
-	 * @param	OutData		[Out] Data will be copied here
-	 *
-	 * @return Returns TRUE if successful
-	 */
+#if UE3_RETAIL_TD
+	void FillRenderData(FDynamicBeam2EmitterReplayData& Data, const UParticleLODLevel& LOD);
+#else
 	virtual UBOOL FillReplayData( FDynamicEmitterReplayDataBase& OutData );
+#endif
 
 };
 
@@ -1242,6 +1281,7 @@ struct FParticleTrail2EmitterInstance : public FParticleEmitterInstance
 	 */
 	virtual FDynamicEmitterDataBase* GetDynamicData(UBOOL bSelected);
 
+#if !UE3_RETAIL_TD
 	/**
 	 *	Updates the dynamic data for the instance
 	 *
@@ -1256,6 +1296,7 @@ struct FParticleTrail2EmitterInstance : public FParticleEmitterInstance
 	 *	@return	The replay data, or NULL on failure
 	 */
 	virtual FDynamicEmitterReplayDataBase* GetReplayData();
+#endif
 
 	/**
 	 *	Retrieve the allocated size of this instance.
@@ -1276,14 +1317,11 @@ struct FParticleTrail2EmitterInstance : public FParticleEmitterInstance
 
 protected:
 
-	/**
-	 * Captures dynamic replay data for this particle system.
-	 *
-	 * @param	OutData		[Out] Data will be copied here
-	 *
-	 * @return Returns TRUE if successful
-	 */
+#if UE3_RETAIL_TD
+	void FillRenderData(FDynamicTrail2EmitterReplayData& Data, const UParticleLODLevel& LOD);
+#else
 	virtual UBOOL FillReplayData( FDynamicEmitterReplayDataBase& OutData );
+#endif
 
 };
 

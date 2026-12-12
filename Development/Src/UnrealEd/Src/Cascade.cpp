@@ -3,6 +3,9 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "CascadeRetail.inl"
+#else
 #include "UnrealEd.h"
 #include "Cascade.h"
 #include "CurveEd.h"
@@ -5247,3 +5250,5 @@ UBOOL WxCascade::PromptForCancellingSoloingMode(FString& InOperationDesc)
 //
 // UCascadeOptions
 // 
+
+#endif

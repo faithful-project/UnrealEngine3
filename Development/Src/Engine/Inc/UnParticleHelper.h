@@ -306,6 +306,12 @@ struct FParticleSpriteVertex
 	FVector			OldPosition;
 	/** The size of the particle						*/
 	FVector			Size;
+#if UE3_RETAIL_TD
+	FLOAT Tex_U;
+	FLOAT Tex_V;
+	FLOAT Rotation;
+	FLinearColor Color;
+#else
 	/** The rotation of the particle					*/
 	FLOAT			Rotation;
 	FLOAT			SizerIndex;
@@ -316,6 +322,7 @@ struct FParticleSpriteVertex
 	FLOAT			Tex_U;
 	FLOAT			Tex_V;
 #endif	//#if !PARTICLES_USE_INDEXED_SPRITES
+#endif
 };
 
 //	FParticleSpriteVertexDynamicParameter
@@ -357,6 +364,14 @@ struct FParticleSpriteSubUVVertex : public FParticleSpriteVertex
 #endif
 };
 
+#if UE3_RETAIL_TD
+static_assert(sizeof(FParticleSpriteVertex) == 0x40);
+static_assert(offsetof(FParticleSpriteVertex, Tex_U) == 0x24);
+static_assert(offsetof(FParticleSpriteVertex, Rotation) == 0x2c);
+static_assert(offsetof(FParticleSpriteVertex, Color) == 0x30);
+static_assert(sizeof(FParticleSpriteSubUVVertex) == 0x58);
+#endif
+
 //	FParticleSpriteSubUVVertexDynamicParameter
 struct FParticleSpriteSubUVVertexDynamicParameter : public FParticleSpriteSubUVVertex
 {
@@ -378,6 +393,7 @@ struct FParticlePointSpriteVertex
 //	FParticleBeamTrailVertex
 struct FParticleBeamTrailVertex : public FParticleSpriteVertex
 {
+#if !UE3_RETAIL_TD
 #if PARTICLES_USE_INDEXED_SPRITES
 	/** The UV values of the particle					*/
 	FLOAT			Tex_U;
@@ -386,7 +402,12 @@ struct FParticleBeamTrailVertex : public FParticleSpriteVertex
 	/** The second UV set for the particle				*/
 	FLOAT			Tex_U2;
 	FLOAT			Tex_V2;
+#endif
 };
+
+#if UE3_RETAIL_TD
+static_assert(sizeof(FParticleBeamTrailVertex) == 0x40);
+#endif
 
 //	FParticleBeamTrailVertexDynamicParameter
 struct FParticleBeamTrailVertexDynamicParameter : public FParticleBeamTrailVertex
@@ -1428,9 +1449,13 @@ struct FDynamicEmitterDataBase
 {
 	FDynamicEmitterDataBase(const class UParticleModuleRequired* RequiredModule);
 	
+#if UE3_RETAIL_TD
+	virtual ~FDynamicEmitterDataBase();
+#else
 	virtual ~FDynamicEmitterDataBase()
 	{
 	}
+#endif
 
 	/**
 	 *	Allow any pending async tasks to complete...
@@ -1501,8 +1526,11 @@ struct FDynamicEmitterDataBase
 	 */
 	virtual void PreRenderView(FParticleSystemSceneProxy* Proxy, const FSceneViewFamily* ViewFamily, const DWORD VisibilityMap, INT FrameNumber) {}
 
-	/** Returns the source data for this particle system */
+#if UE3_RETAIL_TD
+	virtual EDynamicEmitterType GetEmitterType() const { return EmitterType; }
+#else
 	virtual const FDynamicEmitterReplayDataBase& GetSource() const = 0;
+#endif
 
 	/** Release the resource for the data */
 	virtual void ReleaseResource() {}
@@ -1515,8 +1543,35 @@ struct FDynamicEmitterDataBase
 	 *
 	 *	@return	UBOOL		TRUE if it should be rendered downsampled, FALSE if not
 	 */
+#if !UE3_RETAIL_TD
 	UBOOL ShouldRenderDownsampled(const FSceneView* View, const FBoxSphereBounds& Bounds) const;
+#endif
 
+#if UE3_RETAIL_TD
+	void CaptureRenderSource(const FParticleEmitterInstance& Instance, const UParticleLODLevel& LOD,
+		const FMaterialRenderProxy* Material, UBOOL bInSelected, EDynamicEmitterType Type);
+	INT GetDrawParticleCount() const;
+
+	EDynamicEmitterType EmitterType;
+	INT ActiveParticleCount;
+	INT MaxActiveParticleCount;
+	INT ParticleStride;
+	BYTE* ParticleData;
+	WORD* ParticleIndices;
+	FVector Scale;
+	BITFIELD bSelected:1;
+	BITFIELD bRequiresSorting:1;
+	BITFIELD bValid:1;
+	FParticleSystemSceneProxy* SceneProxy;
+	const FMaterialRenderProxy* RenderMaterial;
+	BYTE ScreenAlignment;
+	UBOOL bUseLocalSpace;
+	UBOOL bLockAxis;
+	BYTE LockAxisFlag;
+	INT MaxDrawCount;
+	INT EmitterRenderMode;
+	INT OrbitModuleOffset;
+#else
 	/** TRUE if this emitter is currently selected */
 	BITFIELD	bSelected:1;
 	/** TRUE if this emitter has valid rendering data */
@@ -1527,6 +1582,7 @@ struct FDynamicEmitterDataBase
 
 	/** The scene proxy - only used during rendering!					*/
 	FParticleSystemSceneProxy* SceneProxy;
+#endif
 };
 
 /** Source data base class for Sprite emitters */
@@ -1549,6 +1605,11 @@ struct FDynamicSpriteEmitterReplayDataBase
 	FVector						NormalsCylinderDirection;
 	UMaterialInterface*			MaterialInterface;
 
+
+#if UE3_RETAIL_TD
+	void CaptureBeamTrailParticles(const FParticleEmitterInstance& Instance,
+		const UParticleModuleRequired& Required, EDynamicEmitterType Type);
+#endif
 
 	/** Constructor */
 	FDynamicSpriteEmitterReplayDataBase()
@@ -1585,6 +1646,12 @@ struct FDynamicSpriteEmitterDataBase : public FDynamicEmitterDataBase
 		MaterialResource[0] = NULL;
 		MaterialResource[1] = NULL;
 	}
+
+#if UE3_RETAIL_TD
+	virtual const FDynamicEmitterReplayDataBase& GetSource() const = 0;
+	virtual EDynamicEmitterType GetEmitterType() const { return GetSource().eEmitterType; }
+
+#endif
 
 	virtual ~FDynamicSpriteEmitterDataBase()
 	{
@@ -1910,6 +1977,22 @@ struct FDynamicSpriteEmitterDataBase : public FDynamicEmitterDataBase
 	FVector						CameraPosition;	
 };
 
+#if UE3_RETAIL_TD
+struct FDynamicSortableSpriteEmitterDataBase : public FDynamicEmitterDataBase
+{
+	explicit FDynamicSortableSpriteEmitterDataBase(const UParticleModuleRequired* RequiredModule)
+		: FDynamicEmitterDataBase(RequiredModule)
+	{
+	}
+
+	virtual EParticleEmitterType GetParticleType() const = 0;
+	virtual INT GetDynamicVertexStride() const = 0;
+	virtual FParticleVertexFactory* GetVertexFactory() const = 0;
+	virtual TArray<FParticleOrder>& GetParticleOrder() = 0;
+	virtual INT Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI, const FSceneView* View, UINT DPGIndex);
+	virtual const FMaterialRenderProxy* GetMaterialRenderProxy(UBOOL) { return RenderMaterial; }
+};
+#else
 struct FDynamicSortableSpriteEmitterDataBase : public FDynamicSpriteEmitterDataBase
 {
 	FDynamicSortableSpriteEmitterDataBase(const UParticleModuleRequired* RequiredModule);
@@ -1931,6 +2014,7 @@ struct FDynamicSortableSpriteEmitterDataBase : public FDynamicSpriteEmitterDataB
 	 */
 	virtual INT Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex);
 
+#if !UE3_RETAIL_TD
 	/** 
 	 *	Updates particle distance culling.
 	 *
@@ -1952,10 +2036,12 @@ struct FDynamicSortableSpriteEmitterDataBase : public FDynamicSpriteEmitterDataB
 		FLinearColor &OutParticleColor, 
 		FVector& OutSize 
 	);
+#endif
 
 	/** The number of primitives to render for this emitter */
 	INT PrimitiveCount;
 
+#if !UE3_RETAIL_TD
 	/** Flag to determine whether we are using near cull on this particle */
 	BITFIELD					bEnableNearParticleCulling:1;
 
@@ -1973,7 +2059,10 @@ struct FDynamicSortableSpriteEmitterDataBase : public FDynamicSpriteEmitterDataB
 
 	/* The distance where we should begin this particle when far culling */
 	FLOAT						FarCullDistance;
+#endif
 };
+
+#endif
 
 /** Source data for Sprite emitters */
 struct FDynamicSpriteEmitterReplayData
@@ -2002,6 +2091,30 @@ struct FDynamicSpriteEmitterReplayData
 
 
 /** Dynamic emitter data for sprite emitters */
+#if UE3_RETAIL_TD
+struct FDynamicSpriteEmitterData : public FDynamicSortableSpriteEmitterDataBase
+{
+	explicit FDynamicSpriteEmitterData(const UParticleModuleRequired* RequiredModule);
+	virtual ~FDynamicSpriteEmitterData();
+
+	virtual EParticleEmitterType GetParticleType() const { return PET_Sprite; }
+	virtual INT GetDynamicVertexStride() const { return sizeof(FParticleSpriteVertex); }
+	virtual FParticleVertexFactory* GetVertexFactory() const { return VertexFactory; }
+	virtual TArray<FParticleOrder>& GetParticleOrder() { return ParticleOrder; }
+
+	UBOOL GetVertexAndIndexData(void* VertexData, void* IndexData, FParticleOrder* Order);
+	virtual UBOOL CreateRenderThreadResources(const FParticleSystemSceneProxy*);
+	virtual UBOOL ReleaseRenderThreadResources(const FParticleSystemSceneProxy*);
+
+	DWORD ReservedSpriteWord;
+	TArray<FParticleOrder> ParticleOrder;
+	FParticleVertexFactory* VertexFactory;
+	DWORD ReservedSpriteTail[3];
+};
+#if PLATFORM_32BITS
+static_assert(sizeof(FDynamicSpriteEmitterData) == 0x70);
+#endif
+#else
 struct FDynamicSpriteEmitterData : public FDynamicSortableSpriteEmitterDataBase
 {
 	FDynamicSpriteEmitterData(const UParticleModuleRequired* RequiredModule) :
@@ -2108,6 +2221,7 @@ struct FDynamicSpriteEmitterData : public FDynamicSortableSpriteEmitterDataBase
 	/** The vertex factory used for rendering */
 	FParticleVertexFactory*		VertexFactory;		// RENDER-THREAD USAGE ONLY!!!
 };
+#endif
 
 
 
@@ -2148,6 +2262,34 @@ struct FDynamicSubUVEmitterReplayData
 
 
 /** Dynamic emitter data for SubUV emitters */
+#if UE3_RETAIL_TD
+struct FDynamicSubUVEmitterData : public FDynamicSortableSpriteEmitterDataBase
+{
+	explicit FDynamicSubUVEmitterData(const UParticleModuleRequired* RequiredModule);
+	virtual ~FDynamicSubUVEmitterData();
+
+	virtual EParticleEmitterType GetParticleType() const { return PET_SubUV; }
+	virtual INT GetDynamicVertexStride() const { return sizeof(FParticleSpriteSubUVVertex); }
+	virtual FParticleVertexFactory* GetVertexFactory() const { return VertexFactory; }
+	virtual TArray<FParticleOrder>& GetParticleOrder() { return ParticleOrder; }
+
+	UBOOL GetVertexAndIndexData(void* VertexData, void* IndexData, FParticleOrder* Order);
+	virtual UBOOL CreateRenderThreadResources(const FParticleSystemSceneProxy*);
+	virtual UBOOL ReleaseRenderThreadResources(const FParticleSystemSceneProxy*);
+
+	INT SubUVDataOffset;
+	INT SubImages_Horizontal;
+	INT SubImages_Vertical;
+	UBOOL bDirectUV;
+	DWORD ReservedSubUVWord;
+	TArray<FParticleOrder> ParticleOrder;
+	FParticleVertexFactory* VertexFactory;
+	DWORD ReservedSubUVTail[3];
+};
+#if PLATFORM_32BITS
+static_assert(sizeof(FDynamicSubUVEmitterData) == 0x80);
+#endif
+#else
 struct FDynamicSubUVEmitterData : public FDynamicSortableSpriteEmitterDataBase
 {
 	FDynamicSubUVEmitterData(const UParticleModuleRequired* RequiredModule) :
@@ -2248,6 +2390,7 @@ struct FDynamicSubUVEmitterData : public FDynamicSortableSpriteEmitterDataBase
 	/** The vertex factor used for rendering */
 	FParticleSubUVVertexFactory*	VertexFactory;		// RENDER-THREAD USAGE ONLY!!!
 };
+#endif
 
 /** */
 class UStaticMesh;
@@ -2285,21 +2428,9 @@ public:
 			  return TRUE;
 		  }
 		  else
-		  if (ParameterName == NAME_TextureOffset1Parameter)
-		  { 
-			  *OutValue = Param_TextureOffset1Parameter;
-			  return TRUE;
-		  }
-		  else
 		  if (ParameterName == NAME_TextureScaleParameter)
 		  {
 			  *OutValue = Param_TextureScaleParameter;
-			  return TRUE;
-		  }
-		  else
-		  if (ParameterName == NAME_MeshEmitterDynamicParameter)
-		  { 
-			  *OutValue = Param_MeshEmitterDynamicParameter;
 			  return TRUE;
 		  }
 
@@ -2404,6 +2535,54 @@ struct FDynamicMeshEmitterReplayData
 
 
 
+#if UE3_RETAIL_TD
+struct FDynamicMeshEmitterData : public FDynamicEmitterDataBase
+{
+	explicit FDynamicMeshEmitterData(const UParticleModuleRequired* Required);
+	virtual ~FDynamicMeshEmitterData();
+	void Init(const FParticleMeshEmitterInstance& Instance, const UParticleLODLevel& LOD,
+		const UStaticMeshComponent& InMeshComponent, UBOOL bInSelected);
+
+	virtual UBOOL CreateRenderThreadResources(const FParticleSystemSceneProxy* Proxy);
+	virtual INT Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI, const FSceneView* View, UINT DPGIndex);
+	virtual const FMaterialRenderProxy* GetMaterialRenderProxy(UBOOL) { return RenderMaterial; }
+	virtual void PreRenderView(FParticleSystemSceneProxy* Proxy, const FSceneViewFamily* ViewFamily, DWORD VisibilityMap, INT FrameNumber);
+
+	struct FLODInfo
+	{
+		TArray<UMaterialInterface*> Materials;
+	};
+
+	class FParticleInstancedMeshInstanceBuffer;
+
+	INT SubUVInterpMethod;
+	INT SubUVDataOffset;
+	INT SubImages_Horizontal;
+	INT SubImages_Vertical;
+	FVector LockedAxis;
+	UBOOL bScaleUV;
+	INT MeshRotationOffset;
+	BYTE MeshAlignment;
+	FVector MeshRotationAxis;
+	UBOOL bMeshRotationActive;
+	INT LastFramePreRendered;
+	const UStaticMeshComponent* MeshComponent;
+	TArray<FLODInfo> LODInfo;
+	UMaterialInterface* InstancedMaterialInterface;
+	FParticleInstancedMeshInstanceBuffer* InstanceBuffer;
+	class FParticleInstancedMeshVertexFactory* InstancedVertexFactory;
+	UBOOL bUsesPhysX;
+	UBOOL bPhysicsUpdatePending;
+	void* PhysicsBuffer;
+	INT PhysicsInstanceCount;
+	void* PhysicsBufferPool;
+	TArray<FMeshEmitterMaterialInstanceResource> MaterialResources;
+	DWORD AllocationTail[2];
+};
+
+static_assert(sizeof(FDynamicMeshEmitterData) == 0xd0, "Retail mesh draw packet");
+static_assert(sizeof(FDynamicMeshEmitterData::FLODInfo) == 0xc, "Retail mesh material LOD");
+#else
 /** Dynamic emitter data for Mesh emitters */
 struct FDynamicMeshEmitterData : public FDynamicSpriteEmitterDataBase
 {
@@ -2577,6 +2756,8 @@ struct FDynamicMeshEmitterData : public FDynamicSpriteEmitterDataBase
 	/** Z-offset for instanced PhysX mesh particles */
 	FLOAT ZOffset;
 };
+
+#endif
 
 /** Source data for Beam emitters */
 struct FDynamicBeam2EmitterReplayData
@@ -3248,7 +3429,9 @@ class FParticleDynamicData
 public:
 	FParticleDynamicData()
 		: DynamicEmitterDataArray()
+#if !UE3_RETAIL_TD
 		, bNeedsLODDistanceUpdate(FALSE)
+#endif
 	{
 	}
 
@@ -3291,6 +3474,7 @@ public:
 
 	// Variables
 	TArray<FDynamicEmitterDataBase*>	DynamicEmitterDataArray;
+#if !UE3_RETAIL_TD
 	UBOOL bNeedsLODDistanceUpdate;
 	volatile INT RenderFlag;
 	/** The Current Emmitter we are rendering **/
@@ -3301,7 +3485,12 @@ public:
 
 	/** World space radius that UVs generated with the ParticleMacroUV material node will tile based on. */
 	FLOAT SystemRadiusForMacroUVs;
+#endif
 };
+
+#if UE3_RETAIL_TD && PLATFORM_32BITS
+static_assert(sizeof(FParticleDynamicData) == 0x10, "Retail particle scene packet");
+#endif
 
 //
 //	Scene Proxies
@@ -3333,13 +3522,9 @@ public:
 
 	virtual FPrimitiveViewRelevance GetViewRelevance(const FSceneView* View);
 
-	/**
-	 *	Helper function for determining the LOD distance for a given view.
-	 *
-	 *	@param	View			The view of interest.
-	 *	@param	FrameNumber		The frame number being rendered.
-	 */
+#if !UE3_RETAIL_TD
 	void ProcessPreRenderView(const FSceneView* View, INT FrameNumber);
+#endif
 
 	/**
 	 *	Called during FSceneRenderer::InitViews for view processing on scene proxies before rendering them
@@ -3380,10 +3565,16 @@ public:
 		return( AdditionalSize ); 
 	}
 
+#if UE3_RETAIL_TD
+	void DetermineLODDistance(const FSceneView* View);
+#else
 	void DetermineLODDistance(const FSceneView* View, INT FrameNumber);
+#endif
 
 	/** Object position in post projection space. */
+#if !UE3_RETAIL_TD
 	virtual void GetObjectPositionAndScale(const FSceneView& View, FVector& ObjectPostProjectionPosition, FVector& ObjectNDCPosition, FVector4& ObjectMacroUVScales) const;
+#endif
 
 	// While this isn't good OO design, access to everything is made public.
 	// This is to allow custom emitter instances to easily be written when extending the engine.
@@ -3409,7 +3600,7 @@ public:
 	FColoredMaterialRenderProxy* GetSelectedWireframeMatInst()		{	return &SelectedWireframeMaterialInstance;		}
 	FColoredMaterialRenderProxy* GetDeselectedWireframeMatInst()	{	return &DeselectedWireframeMaterialInstance;	}
 
-	void GetAxisLockValues(FDynamicSpriteEmitterDataBase* DynamicData, UBOOL bUseLocalSpace, FVector& CameraUp, FVector& CameraRight);
+	void GetAxisLockValues(BYTE LockAxisFlag, UBOOL bUseLocalSpace, FVector& CameraUp, FVector& CameraRight);
 
 protected:
 	AActor* Owner;
@@ -3436,11 +3627,14 @@ protected:
 	UBOOL LODHasNearClippingPlane;
 	FPlane LODNearClippingPlane;
 
+#if !UE3_RETAIL_TD
 	INT LastFramePreRendered;
+#endif
 
 	friend struct FDynamicSpriteEmitterDataBase;
 };
 
+#if !UE3_RETAIL_TD
 class FParticleSystemOcclusionSceneProxy : public FParticleSystemSceneProxy, public FPrimitiveSceneProxyOcclusionTracker
 {
 public:
@@ -3506,6 +3700,7 @@ public:
 
 	BITFIELD	bHasCustomOcclusionBounds : 1;
 };
+#endif
 
 /*-----------------------------------------------------------------------------
  *	ParticleDataManager

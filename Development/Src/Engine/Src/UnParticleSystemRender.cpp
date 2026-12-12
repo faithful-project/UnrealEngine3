@@ -19,6 +19,13 @@
 #include "NvApexScene.h"
 #endif
 
+#if UE3_RETAIL_TD
+IMPLEMENT_VERTEX_FACTORY_TYPE(FParticleVertexFactory,"ParticleSpriteVertexFactory",TRUE,FALSE,TRUE,FALSE,TRUE, VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
+IMPLEMENT_VERTEX_FACTORY_TYPE(FParticleInstancedMeshVertexFactory,"FoliageVertexFactory",TRUE,FALSE,TRUE,FALSE,TRUE,VER_SM2_BLENDING_SHADER_FIXES,0);
+IMPLEMENT_VERTEX_FACTORY_TYPE(FParticleSubUVVertexFactory,"ParticleSpriteVertexFactory",TRUE,FALSE,TRUE,FALSE,TRUE,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
+IMPLEMENT_VERTEX_FACTORY_TYPE(FParticleBeamTrailVertexFactory,"ParticleBeamTrailVertexFactory",TRUE,FALSE,TRUE,FALSE,TRUE,VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,0);
+#endif
+
 /** 
  * Whether to track particle rendering stats.  
  * Enable with the TRACKPARTICLERENDERINGSTATS command. 
@@ -417,24 +424,32 @@ FParticleVertexFactory* FParticleVertexFactoryPool::CreateParticleVertexFactory(
 	case PVFT_Sprite:
 		NewVertexFactory = new FParticleVertexFactory();
 		break;
+#if !UE3_RETAIL_TD
 	case PVFT_Sprite_DynamicParameter:
 		NewVertexFactory = new FParticleDynamicParameterVertexFactory();
 		break;
+#endif
 	case PVFT_SubUV:
 		NewVertexFactory = new FParticleSubUVVertexFactory();
 		break;
+#if !UE3_RETAIL_TD
 	case PVFT_SubUV_DynamicParameter:
 		NewVertexFactory = new FParticleSubUVDynamicParameterVertexFactory();
 		break;
+#endif
+#if !UE3_RETAIL_TD
 	case PVFT_PointSprite:
 		NewVertexFactory = new FParticlePointSpriteVertexFactory();
 		break;
+#endif
 	case PVFT_BeamTrail:
 		NewVertexFactory = new FParticleBeamTrailVertexFactory();
 		break;
+#if !UE3_RETAIL_TD
 	case PVFT_BeamTrail_DynamicParameter:
 		NewVertexFactory = new FParticleBeamTrailDynamicParameterVertexFactory();
 		break;
+#endif
 	default:
 		break;
 	}
@@ -616,10 +631,396 @@ void FDynamicSpriteEmitterDataBase::RenderDebug(FPrimitiveDrawInterface* PDI, co
 	}
 }
 
+#if UE3_RETAIL_TD
+#if PLATFORM_32BITS
+static_assert(sizeof(FDynamicEmitterDataBase) == 0x50);
+#endif
+
+FDynamicEmitterDataBase::FDynamicEmitterDataBase(const UParticleModuleRequired* Required)
+	: EmitterType(DET_Unknown)
+	, ActiveParticleCount(0)
+	, MaxActiveParticleCount(0)
+	, ParticleStride(0)
+	, ParticleData(NULL)
+	, ParticleIndices(NULL)
+	, Scale(1.0f)
+	, bSelected(FALSE)
+	, bRequiresSorting(FALSE)
+	, bValid(FALSE)
+	, SceneProxy(NULL)
+	, RenderMaterial(NULL)
+	, ScreenAlignment(0)
+	, bUseLocalSpace(FALSE)
+	, bLockAxis(FALSE)
+	, LockAxisFlag(EPAL_NONE)
+	, MaxDrawCount(Required && Required->bUseMaxDrawCount ? Required->MaxDrawCount : -1)
+	, EmitterRenderMode(ERM_Normal)
+	, OrbitModuleOffset(0)
+{
+}
+
+FDynamicEmitterDataBase::~FDynamicEmitterDataBase()
+{
+	appFree(ParticleData);
+	appFree(ParticleIndices);
+}
+
+INT FDynamicEmitterDataBase::GetDrawParticleCount() const
+{
+	return MaxDrawCount >= 0 ? Min(MaxDrawCount, ActiveParticleCount) : ActiveParticleCount;
+}
+
+void FDynamicEmitterDataBase::CaptureRenderSource(const FParticleEmitterInstance& Instance, const UParticleLODLevel& LOD,
+	const FMaterialRenderProxy* Material, UBOOL bInSelected, EDynamicEmitterType Type)
+{
+	if (Instance.MaxActiveParticles != MaxActiveParticleCount || Instance.ParticleStride != ParticleStride)
+	{
+		const SIZE_T ByteCount = Instance.MaxActiveParticles * Instance.ParticleStride;
+		ParticleData = static_cast<BYTE*>(appRealloc(ParticleData, ByteCount, 8));
+		ParticleIndices = static_cast<WORD*>(appRealloc(ParticleIndices, Instance.MaxActiveParticles * sizeof(WORD), 8));
+	}
+	EmitterType = Type;
+	ActiveParticleCount = Instance.ActiveParticles;
+	MaxActiveParticleCount = Instance.MaxActiveParticles;
+	ParticleStride = Instance.ParticleStride;
+
+	appMemcpy(ParticleData, Instance.ParticleData, MaxActiveParticleCount * ParticleStride);
+	appMemcpy(ParticleIndices, Instance.ParticleIndices, MaxActiveParticleCount * sizeof(WORD));
+
+	const UParticleModuleRequired& Required = *LOD.RequiredModule;
+	RenderMaterial = Material;
+	bSelected = bInSelected;
+	bRequiresSorting = Instance.bRequiresSorting;
+	bValid = TRUE;
+	ScreenAlignment = Required.ScreenAlignment;
+	bUseLocalSpace = Required.bUseLocalSpace;
+	MaxDrawCount = Required.bUseMaxDrawCount ? Required.MaxDrawCount : -1;
+	EmitterRenderMode = Required.EmitterRenderMode;
+
+	Scale = FVector(1.0f);
+	if (Instance.Component)
+	{
+		Scale *= Instance.Component->Scale * Instance.Component->Scale3D;
+		const AActor* Owner = Instance.Component->GetOwner();
+		if (Owner && !Instance.Component->AbsoluteScale)
+		{
+			Scale *= Owner->DrawScale * Owner->DrawScale3D;
+		}
+	}
+
+	LockAxisFlag = Instance.Module_AxisLock && Instance.Module_AxisLock->bEnabled
+		? Instance.Module_AxisLock->LockAxisFlags : EPAL_NONE;
+	bLockAxis = LockAxisFlag != EPAL_NONE;
+	OrbitModuleOffset = 0;
+	if (LOD.OrbitModules.Num())
+	{
+		const UParticleLODLevel* HighLOD = Instance.SpriteTemplate->LODLevels(0);
+		OrbitModuleOffset = *Instance.ModuleOffsetMap.Find(HighLOD->OrbitModules(LOD.OrbitModules.Num() - 1));
+	}
+}
+
+namespace
+{
+	const FVector2D RetailParticleQuadUV[4] = {
+		FVector2D(0.0f, 0.0f), FVector2D(0.0f, 1.0f),
+		FVector2D(1.0f, 1.0f), FVector2D(1.0f, 0.0f)
+	};
+	const WORD RetailParticleQuadIndices[6] = {0, 2, 3, 0, 1, 2};
+}
+
+INT FDynamicSortableSpriteEmitterDataBase::Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI, const FSceneView* View, UINT DPGIndex)
+{
+	SCOPE_CYCLE_COUNTER(STAT_SpriteRenderingTime);
+	const FMatrix& LocalToWorld = bUseLocalSpace ? Proxy->GetLocalToWorld() : FMatrix::Identity;
+	if (EmitterRenderMode != ERM_Normal)
+	{
+		const FMatrix CameraToWorld = View->ViewMatrix.Inverse();
+		const FVector CamX = CameraToWorld.GetAxis(0);
+		const FVector CamY = CameraToWorld.GetAxis(1);
+		const FLinearColor Color(1.0f, 1.0f, 0.0f);
+		for (INT I = 0; I < ActiveParticleCount; ++I)
+		{
+			const FBaseParticle& Particle = *reinterpret_cast<const FBaseParticle*>(ParticleData + ParticleStride * ParticleIndices[I]);
+			const FVector Position = LocalToWorld.TransformFVector(Particle.Location);
+			if (EmitterRenderMode == ERM_Cross)
+			{
+				const FVector Size = Particle.Size * Scale;
+				PDI->DrawLine(Position - CamX * (0.5f * Size.X), Position + CamX * (0.5f * Size.X), Color, DPGIndex);
+				PDI->DrawLine(Position - CamY * (0.5f * Size.Y), Position + CamY * (0.5f * Size.Y), Color, DPGIndex);
+			}
+			else if (EmitterRenderMode == ERM_Point)
+			{
+				PDI->DrawPoint(Position, Color, 2, DPGIndex);
+			}
+		}
+		return 0;
+	}
+
+	if (PDI->IsMaterialIgnored(RenderMaterial) && !(View->Family->ShowFlags & SHOW_Wireframe))
+	{
+		return 0;
+	}
+
+	const INT ParticleCount = GetDrawParticleCount();
+	if (ParticleCount == 0)
+	{
+		return 0;
+	}
+
+	FParticleVertexFactory* VF = GetVertexFactory();
+	VF->SetScreenAlignment(ScreenAlignment);
+	VF->SetLockAxesFlag(LockAxisFlag);
+	if (bLockAxis)
+	{
+		FVector Up;
+		FVector Right;
+		Proxy->GetAxisLockValues(LockAxisFlag, bUseLocalSpace, Up, Right);
+		VF->SetLockAxes(Up, Right);
+	}
+
+	FParticleOrder* Order = NULL;
+	if (bRequiresSorting)
+	{
+		const FMaterial* Material = RenderMaterial->GetMaterial();
+		if (Material && Material->GetLightingModel() == MLM_Unlit &&
+			(Material->GetBlendMode() == BLEND_Translucent || Material->IsDistorted()))
+		{
+			TArray<FParticleOrder>& OrderArray = GetParticleOrder();
+			if (OrderArray.Num() < ActiveParticleCount)
+			{
+				OrderArray.Add(ActiveParticleCount - OrderArray.Num());
+			}
+			Order = OrderArray.GetData();
+			for (INT I = 0; I < ActiveParticleCount; ++I)
+			{
+				const FBaseParticle& Particle = *reinterpret_cast<const FBaseParticle*>(ParticleData + ParticleStride * ParticleIndices[I]);
+				Order[I].ParticleIndex = I;
+				Order[I].Z = View->ViewProjectionMatrix.TransformFVector(LocalToWorld.TransformFVector(Particle.Location)).Z;
+			}
+			Sort<USE_COMPARE_CONSTREF(FParticleOrder,UnParticleSystemRender)>(Order, ActiveParticleCount);
+		}
+	}
+
+	FMeshBatch Mesh;
+	FMeshBatchElement& Batch = Mesh.Elements(0);
+	Mesh.UseDynamicData = TRUE;
+	Mesh.DynamicVertexData = this;
+	Mesh.DynamicVertexStride = GetDynamicVertexStride();
+	Mesh.VertexFactory = VF;
+	Mesh.ParticleType = GetParticleType();
+	Mesh.LCI = NULL;
+	Mesh.MaterialRenderProxy = RenderMaterial;
+	Mesh.Type = PT_TriangleList;
+	Mesh.DepthPriorityGroup = static_cast<ESceneDepthPriorityGroup>(DPGIndex);
+	Mesh.ReverseCulling = Proxy->GetLocalToWorldDeterminant() < 0.0f;
+	Mesh.CastShadow = Proxy->GetCastShadow();
+	Mesh.bUsePreVertexShaderCulling = FALSE;
+	Mesh.PlatformMeshData = NULL;
+	Mesh.bUseDownsampledTranslucency = FALSE;
+	Batch.IndexBuffer = NULL;
+	Batch.DynamicIndexData = Order;
+	Batch.DynamicIndexStride = 0;
+	Batch.LocalToWorld = LocalToWorld;
+	Batch.WorldToLocal = bUseLocalSpace ? Proxy->GetWorldToLocal() : FMatrix::Identity;
+	Batch.FirstIndex = 0;
+	Batch.NumPrimitives = ParticleCount;
+	Batch.MinVertexIndex = 0;
+	Batch.MaxVertexIndex = ParticleCount * 4 - 1;
+
+	return DrawRichMesh(PDI, Mesh, FLinearColor(1,0,0), FLinearColor(1,1,0), FLinearColor(1,1,1),
+		Proxy->GetPrimitiveSceneInfo(), GIsEditor && (View->Family->ShowFlags & SHOW_Selection) && Proxy->IsSelected());
+}
+
+namespace
+{
+	void PackRetailSpriteVertex(FParticleSpriteVertex& Vertex, const FBaseParticle& Particle,
+		const FVector& Size, const FVector& Position, const FVector& OldPosition, const FVector2D& UV)
+	{
+		Vertex.Position = Position;
+		Vertex.OldPosition = OldPosition;
+		Vertex.Size = Size;
+		Vertex.Tex_U = UV.X;
+		Vertex.Tex_V = UV.Y;
+		Vertex.Rotation = Particle.Rotation;
+		Vertex.Color = Particle.Color;
+	}
+
+	void GetRetailSpritePositions(FDynamicEmitterDataBase& Data, FBaseParticle& Particle, FVector& Position, FVector& OldPosition)
+	{
+		Position = Particle.Location;
+		OldPosition = Particle.OldLocation;
+		if (Data.OrbitModuleOffset)
+		{
+			FOrbitChainModuleInstancePayload& Orbit = *reinterpret_cast<FOrbitChainModuleInstancePayload*>(
+				reinterpret_cast<BYTE*>(&Particle) + Data.OrbitModuleOffset);
+			const FVector CurrentOffset = Data.bUseLocalSpace ? Orbit.Offset
+				: FVector(Data.SceneProxy->GetLocalToWorld().TransformNormal(Orbit.Offset));
+			Position += CurrentOffset;
+			OldPosition += Orbit.PreviousOffset;
+			Orbit.PreviousOffset = CurrentOffset;
+		}
+	}
+
+	void PackRetailSpriteIndices(WORD* Indices, INT VertexIndex)
+	{
+		for (INT Corner = 0; Corner < ARRAY_COUNT(RetailParticleQuadIndices); ++Corner)
+		{
+			Indices[Corner] = VertexIndex + RetailParticleQuadIndices[Corner];
+		}
+	}
+}
+
+FDynamicSpriteEmitterData::FDynamicSpriteEmitterData(const UParticleModuleRequired* Required)
+	: FDynamicSortableSpriteEmitterDataBase(Required)
+	, ReservedSpriteWord(0)
+	, VertexFactory(NULL)
+	, ReservedSpriteTail{}
+{
+}
+
+FDynamicSpriteEmitterData::~FDynamicSpriteEmitterData()
+{
+	ReleaseRenderThreadResources(SceneProxy);
+}
+
+UBOOL FDynamicSpriteEmitterData::CreateRenderThreadResources(const FParticleSystemSceneProxy*)
+{
+	VertexFactory = GParticleVertexFactoryPool.GetParticleVertexFactory(PVFT_Sprite);
+	return VertexFactory != NULL;
+}
+
+UBOOL FDynamicSpriteEmitterData::ReleaseRenderThreadResources(const FParticleSystemSceneProxy*)
+{
+	if (VertexFactory)
+	{
+		GParticleVertexFactoryPool.ReturnParticleVertexFactory(VertexFactory);
+		VertexFactory = NULL;
+	}
+	return TRUE;
+}
+
+UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* IndexData, FParticleOrder* Order)
+{
+	SCOPE_CYCLE_COUNTER(STAT_ParticlePackingTime);
+	FParticleSpriteVertex* Vertices = static_cast<FParticleSpriteVertex*>(VertexData);
+	WORD* Indices = static_cast<WORD*>(IndexData);
+	for (INT I = 0; I < GetDrawParticleCount(); ++I)
+	{
+		const INT ParticleIndex = Order ? Order[I].ParticleIndex : I;
+		FBaseParticle& Particle = *reinterpret_cast<FBaseParticle*>(ParticleData + ParticleStride * ParticleIndices[ParticleIndex]);
+		FVector Size = Particle.Size * Scale;
+		if (ScreenAlignment == PSA_Square)
+		{
+			Size.Y = Size.X;
+		}
+		FVector Position;
+		FVector OldPosition;
+		GetRetailSpritePositions(*this, Particle, Position, OldPosition);
+		for (INT Corner = 0; Corner < ARRAY_COUNT(RetailParticleQuadUV); ++Corner)
+		{
+			PackRetailSpriteVertex(Vertices[I * 4 + Corner], Particle, Size, Position, OldPosition, RetailParticleQuadUV[Corner]);
+		}
+		PackRetailSpriteIndices(Indices + I * 6, I * 4);
+	}
+	return TRUE;
+}
+
+FDynamicSubUVEmitterData::FDynamicSubUVEmitterData(const UParticleModuleRequired* Required)
+	: FDynamicSortableSpriteEmitterDataBase(Required)
+	, SubUVDataOffset(0)
+	, SubImages_Horizontal(0)
+	, SubImages_Vertical(0)
+	, bDirectUV(FALSE)
+	, ReservedSubUVWord(0)
+	, VertexFactory(NULL)
+	, ReservedSubUVTail{}
+{
+}
+
+FDynamicSubUVEmitterData::~FDynamicSubUVEmitterData()
+{
+	ReleaseRenderThreadResources(SceneProxy);
+}
+
+UBOOL FDynamicSubUVEmitterData::CreateRenderThreadResources(const FParticleSystemSceneProxy*)
+{
+	VertexFactory = GParticleVertexFactoryPool.GetParticleVertexFactory(PVFT_SubUV);
+	return VertexFactory != NULL;
+}
+
+UBOOL FDynamicSubUVEmitterData::ReleaseRenderThreadResources(const FParticleSystemSceneProxy*)
+{
+	if (VertexFactory)
+	{
+		GParticleVertexFactoryPool.ReturnParticleVertexFactory(VertexFactory);
+		VertexFactory = NULL;
+	}
+	return TRUE;
+}
+
+UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* IndexData, FParticleOrder* Order)
+{
+	SCOPE_CYCLE_COUNTER(STAT_ParticlePackingTime);
+	FParticleSpriteSubUVVertex* Vertices = static_cast<FParticleSpriteSubUVVertex*>(VertexData);
+	WORD* Indices = static_cast<WORD*>(IndexData);
+	const FVector2D UVScale(1.0f / SubImages_Horizontal, 1.0f / SubImages_Vertical);
+	for (INT I = 0; I < GetDrawParticleCount(); ++I)
+	{
+		const INT ParticleIndex = Order ? Order[I].ParticleIndex : I;
+		FBaseParticle& Particle = *reinterpret_cast<FBaseParticle*>(ParticleData + ParticleStride * ParticleIndices[ParticleIndex]);
+		const FFullSubUVPayload& Payload = *reinterpret_cast<const FFullSubUVPayload*>(
+			reinterpret_cast<const BYTE*>(&Particle) + SubUVDataOffset);
+		FVector Size = Particle.Size * Scale;
+		if (ScreenAlignment == PSA_Square)
+		{
+			Size.Y = Size.X;
+		}
+		FVector Position;
+		FVector OldPosition;
+		GetRetailSpritePositions(*this, Particle, Position, OldPosition);
+		for (INT Corner = 0; Corner < ARRAY_COUNT(RetailParticleQuadUV); ++Corner)
+		{
+			const FVector2D UV = RetailParticleQuadUV[Corner];
+			FVector2D FirstImage;
+			FVector2D SecondImage;
+			if (bDirectUV)
+			{
+				FirstImage.X = Payload.ImageHVInterp_UVOffset.X + UV.X * Payload.Image2HV_UV2Offset.X;
+				FirstImage.Y = Payload.ImageHVInterp_UVOffset.Y + UV.Y * Payload.Image2HV_UV2Offset.Y;
+				SecondImage = FirstImage;
+			}
+			else
+			{
+				FirstImage.X = appTruncFloat(Payload.ImageHVInterp_UVOffset.X) + UV.X;
+				FirstImage.Y = appTruncFloat(Payload.ImageHVInterp_UVOffset.Y) + UV.Y;
+				SecondImage.X = appTruncFloat(Payload.Image2HV_UV2Offset.X) + UV.X;
+				SecondImage.Y = appTruncFloat(Payload.Image2HV_UV2Offset.Y) + UV.Y;
+			}
+			FirstImage.X *= UVScale.X;
+			FirstImage.Y *= UVScale.Y;
+			SecondImage.X *= UVScale.X;
+			SecondImage.Y *= UVScale.Y;
+			FParticleSpriteSubUVVertex& Vertex = Vertices[I * 4 + Corner];
+			PackRetailSpriteVertex(Vertex, Particle, Size, Position, OldPosition, FirstImage);
+			Vertex.Tex_U2 = SecondImage.X;
+			Vertex.Tex_V2 = SecondImage.Y;
+			Vertex.Interp = Payload.ImageHVInterp_UVOffset.Z;
+			Vertex.Padding = 0.0f;
+			Vertex.SizeU = UV.X;
+			Vertex.SizeV = UV.Y;
+		}
+		PackRetailSpriteIndices(Indices + I * 6, I * 4);
+	}
+	return TRUE;
+}
+#endif
+
+#if !UE3_RETAIL_TD
 FDynamicSortableSpriteEmitterDataBase::FDynamicSortableSpriteEmitterDataBase( const UParticleModuleRequired* RequiredModule )
 	: FDynamicSpriteEmitterDataBase(RequiredModule)
 	, PrimitiveCount(0)
 {
+#if !UE3_RETAIL_TD
 	if( RequiredModule )
 	{
 		bEnableNearParticleCulling = RequiredModule->bEnableNearParticleCulling;
@@ -638,6 +1039,7 @@ FDynamicSortableSpriteEmitterDataBase::FDynamicSortableSpriteEmitterDataBase( co
 		FarFadeDistance = 0.0f;
 		FarCullDistance = 0.0f;
 	}
+#endif
 }
 
 INT FDynamicSortableSpriteEmitterDataBase::Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex)
@@ -669,7 +1071,7 @@ INT FDynamicSortableSpriteEmitterDataBase::Render(FParticleSystemSceneProxy* Pro
 		if (SourceData->LockAxisFlag != EPAL_NONE)
 		{
 			FVector Up, Right;
-			Proxy->GetAxisLockValues((FDynamicSpriteEmitterDataBase*)this, SourceData->bUseLocalSpace, Up, Right);
+			Proxy->GetAxisLockValues(SourceData->LockAxisFlag, SourceData->bUseLocalSpace, Up, Right);
 			VertexFactory->SetLockAxes(Up, Right);
 		}
 
@@ -778,6 +1180,7 @@ INT FDynamicSortableSpriteEmitterDataBase::Render(FParticleSystemSceneProxy* Pro
 	return NumDraws;
 }
 
+#if !UE3_RETAIL_TD
 void FDynamicSortableSpriteEmitterDataBase::UpdateParticleDistanceCulling
 	( 
 	const FVector& ParticlePosition, 
@@ -836,6 +1239,7 @@ void FDynamicSortableSpriteEmitterDataBase::UpdateParticleDistanceCulling
 		}
 	}
 }
+#endif
 
 
 ///////////////////////////////////////////////////////////////////////////////
@@ -852,6 +1256,10 @@ void FDynamicSpriteEmitterData::Init( UBOOL bInSelected )
 	bSelected = bInSelected;
 
 	bUsesDynamicParameter = FALSE;
+#if UE3_RETAIL_TD
+	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(bSelected);
+	MaterialResource[1] = MaterialResource[0];
+#else
 	if( Source.MaterialInterface->GetMaterialResource() != NULL )
 	{
 		bUsesDynamicParameter = Source.MaterialInterface->GetMaterialResource()->GetUsesDynamicParameter();
@@ -859,6 +1267,7 @@ void FDynamicSpriteEmitterData::Init( UBOOL bInSelected )
 
 	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(FALSE);
 	MaterialResource[1] = GIsEditor ? Source.MaterialInterface->GetRenderProxy(TRUE) : MaterialResource[0];
+#endif
 
 	// We won't need this on the render thread
 	Source.MaterialInterface = NULL;
@@ -928,10 +1337,12 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 	INT	ParticlePackingIndex = 0;
 	INT	IndexPackingIndex = 0;
 
+#if !UE3_RETAIL_TD
 	const FLOAT NearCullDistanceSq = NearCullDistance*NearCullDistance;
 	const FLOAT NearFadeDistanceSq = NearFadeDistance*NearFadeDistance;
 	const FLOAT FarFadeDistanceSq = FarFadeDistance*FarFadeDistance;
 	const FLOAT FarCullDistanceSq = FarCullDistance*FarCullDistance;
+#endif
 
 	INT VertexStride = sizeof(FParticleSpriteVertex);
 	if (bUsesDynamicParameter)
@@ -1018,7 +1429,9 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 		}
 
 		// Near/Far Particle Distance Culling
+#if !UE3_RETAIL_TD
 		UpdateParticleDistanceCulling( ParticlePosition, NearCullDistanceSq, NearFadeDistanceSq, FarCullDistanceSq, FarFadeDistanceSq, Particle.Color, Size );
+#endif
 
 		// 0
 		FillVertex = (FParticleSpriteVertex*)TempVert;
@@ -1031,7 +1444,9 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 #endif	//#if !PARTICLES_USE_INDEXED_SPRITES
 		FillVertex->Rotation	= Particle.Rotation;
 #if !PARTICLES_USE_INDEXED_SPRITES
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 0;
+#endif
 #else
 		FillVertex->SizerIndex	= UVIndex;
 #endif
@@ -1055,7 +1470,9 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 		FillVertex->Tex_U		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][1]].X;
 		FillVertex->Tex_V		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][1]].Y;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 1;
+#endif
 		FillVertex->Color		= Particle.Color;
 		if (bUsesDynamicParameter)
 		{
@@ -1074,7 +1491,9 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 		FillVertex->Tex_U		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][2]].X;
 		FillVertex->Tex_V		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][2]].Y;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 2;
+#endif
 		FillVertex->Color		= Particle.Color;
 		if (bUsesDynamicParameter)
 		{
@@ -1093,7 +1512,9 @@ UBOOL FDynamicSpriteEmitterData::GetVertexAndIndexData(void* VertexData, void* F
 		FillVertex->Tex_U		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][3]].X;
 		FillVertex->Tex_V		= ParticleSprite_UVArray[ParticleSprite_UVIndices[UVIndex][3]].Y;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 3;
+#endif
 		FillVertex->Color		= Particle.Color;
 		if (bUsesDynamicParameter)
 		{
@@ -1234,6 +1655,10 @@ void FDynamicSubUVEmitterData::Init( UBOOL bInSelected )
 	bSelected = bInSelected;
 
 	bUsesDynamicParameter = FALSE;
+#if UE3_RETAIL_TD
+	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(bSelected);
+	MaterialResource[1] = MaterialResource[0];
+#else
 	if( Source.MaterialInterface->GetMaterialResource() != NULL )
 	{
 		bUsesDynamicParameter =
@@ -1242,6 +1667,7 @@ void FDynamicSubUVEmitterData::Init( UBOOL bInSelected )
 
 	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(FALSE);
 	MaterialResource[1] = GIsEditor ? Source.MaterialInterface->GetRenderProxy(TRUE) : MaterialResource[0];
+#endif
 
 	// We won't need this on the render thread
 	Source.MaterialInterface = NULL;
@@ -1268,10 +1694,12 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 	INT	ParticlePackingIndex = 0;
 	INT	IndexPackingIndex = 0;
 
+#if !UE3_RETAIL_TD
 	const FLOAT NearCullDistanceSq = NearCullDistance*NearCullDistance;
 	const FLOAT NearFadeDistanceSq = NearFadeDistance*NearFadeDistance;
 	const FLOAT FarFadeDistanceSq = FarFadeDistance*FarFadeDistance;
 	const FLOAT FarCullDistanceSq = FarCullDistance*FarCullDistance;
+#endif
 
 	INT			SIHorz			= Source.SubImages_Horizontal;
 	INT			SIVert			= Source.SubImages_Vertical;
@@ -1417,7 +1845,9 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		}
 
 		// Near/Far Particle Distance Culling
+#if !UE3_RETAIL_TD
 		UpdateParticleDistanceCulling( ParticlePosition, NearCullDistanceSq, NearFadeDistanceSq, FarCullDistanceSq, FarFadeDistanceSq, Particle.Color, Size );
+#endif
 
 		// 0
 		FillVertex = (FParticleSpriteSubUVVertex*)TempVert;
@@ -1426,7 +1856,9 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		FillVertex->Size		= Size;
 		FillVertex->Rotation	= Particle.Rotation;
 #if !PARTICLES_USE_INDEXED_SPRITES
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 0;
+#endif
 #else
 		FillVertex->SizerIndex	= UVIndex;
 #endif
@@ -1436,7 +1868,11 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		FillVertex->Interp_Sizer[1] = 0.12345f;
 #else	//#if PARTICLES_USE_INDEXED_SPRITES
 		FillVertex->Interp		= PayloadData->ImageHVInterp_UVOffset.Z;
-		FillVertex->Padding		= 0.12345f;
+#if UE3_RETAIL_TD
+		FillVertex->Padding = 0.0f;
+#else
+		FillVertex->Padding = 0.12345f;
+#endif
 #endif	//#if PARTICLES_USE_INDEXED_SPRITES
 
 #if PARTICLES_USE_INDEXED_SPRITES
@@ -1479,7 +1915,9 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		FillVertex->OldPosition	= ParticleOldPosition;
 		FillVertex->Size		= Size;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 1;
+#endif
 		FillVertex->Color		= Particle.Color;
 		FillVertex->Interp		= PayloadData->ImageHVInterp_UVOffset.Z;
 		FillVertex->Tex_U = SubU[ParticleSprite_UVIndices[UVIndex][1]];
@@ -1503,7 +1941,9 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		FillVertex->OldPosition	= ParticleOldPosition;
 		FillVertex->Size		= Size;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 2;
+#endif
 		FillVertex->Color		= Particle.Color;
 		FillVertex->Interp		= PayloadData->ImageHVInterp_UVOffset.Z;
 		FillVertex->Tex_U = SubU[ParticleSprite_UVIndices[UVIndex][2]];
@@ -1527,7 +1967,9 @@ UBOOL FDynamicSubUVEmitterData::GetVertexAndIndexData(void* VertexData, void* Fi
 		FillVertex->OldPosition	= ParticleOldPosition;
 		FillVertex->Size		= Size;
 		FillVertex->Rotation	= Particle.Rotation;
+#if !UE3_RETAIL_TD
 		FillVertex->SizerIndex	= 3;
+#endif
 		FillVertex->Color		= Particle.Color;
 		FillVertex->Interp		= PayloadData->ImageHVInterp_UVOffset.Z;
 		FillVertex->Tex_U = SubU[ParticleSprite_UVIndices[UVIndex][3]];
@@ -1614,6 +2056,300 @@ UBOOL FDynamicSubUVEmitterData::ReleaseRenderThreadResources(const FParticleSyst
 //	FDynamicMeshEmitterData
 ///////////////////////////////////////////////////////////////////////////////
 
+#endif
+
+#if UE3_RETAIL_TD
+
+FDynamicMeshEmitterData::FDynamicMeshEmitterData(const UParticleModuleRequired* Required)
+	: FDynamicEmitterDataBase(Required)
+	, SubUVInterpMethod(PSUVIM_None)
+	, SubUVDataOffset(0)
+	, SubImages_Horizontal(1)
+	, SubImages_Vertical(1)
+	, LockedAxis(0.0f)
+	, bScaleUV(FALSE)
+	, MeshRotationOffset(0)
+	, MeshAlignment(0)
+	, MeshRotationAxis(0.0f)
+	, bMeshRotationActive(FALSE)
+	, LastFramePreRendered(INDEX_NONE)
+	, MeshComponent(NULL)
+	, InstancedMaterialInterface(NULL)
+	, InstanceBuffer(NULL)
+	, InstancedVertexFactory(NULL)
+	, bUsesPhysX(FALSE)
+	, bPhysicsUpdatePending(FALSE)
+	, PhysicsBuffer(NULL)
+	, PhysicsInstanceCount(0)
+	, PhysicsBufferPool(NULL)
+	, AllocationTail{}
+{
+}
+
+FDynamicMeshEmitterData::~FDynamicMeshEmitterData() = default;
+
+void FDynamicMeshEmitterData::Init(const FParticleMeshEmitterInstance& Instance, const UParticleLODLevel& LOD,
+	const UStaticMeshComponent& InMeshComponent, UBOOL bInSelected)
+{
+	const UParticleModuleRequired& Required = *LOD.RequiredModule;
+	CaptureRenderSource(Instance, LOD, NULL, bInSelected, DET_Mesh);
+	Scale = FVector(1.0f);
+	if (!bUseLocalSpace)
+	{
+		if (!Instance.bIgnoreComponentScale)
+		{
+			Scale *= Instance.Component->Scale * Instance.Component->Scale3D;
+		}
+		const AActor* Owner = Instance.Component->GetOwner();
+		if (Owner && !Instance.Component->AbsoluteScale)
+		{
+			Scale *= Owner->DrawScale * Owner->DrawScale3D;
+		}
+	}
+	SubUVDataOffset = Instance.SubUVDataOffset;
+	SubUVInterpMethod = Required.InterpolationMethod;
+	SubImages_Horizontal = Required.SubImages_Horizontal;
+	SubImages_Vertical = Required.SubImages_Vertical;
+	bScaleUV = Required.bScaleUV;
+	MeshRotationOffset = Instance.MeshRotationOffset;
+	MeshAlignment = Instance.MeshTypeData->MeshAlignment;
+	bMeshRotationActive = Instance.MeshRotationActive;
+	MeshComponent = &InMeshComponent;
+	LockedAxis = FVector(0.0f);
+	if (bLockAxis && LockAxisFlag >= EPAL_X && LockAxisFlag <= EPAL_NEGATIVE_Z)
+	{
+		const INT Axis = (LockAxisFlag - EPAL_X) % 3;
+		LockedAxis[Axis] = LockAxisFlag <= EPAL_Z ? 1.0f : -1.0f;
+	}
+
+	if (!LODInfo.Num())
+	{
+		new (LODInfo) FLODInfo();
+	}
+	TArray<UMaterialInterface*>& Materials = LODInfo(0).Materials;
+	const FStaticMeshRenderData& MeshLOD = MeshComponent->StaticMesh->LODModels(0);
+	Materials.Empty(MeshLOD.Elements.Num());
+	for (INT Index = 0; Index < MeshLOD.Elements.Num(); ++Index)
+	{
+		UMaterialInterface* Material = Instance.CurrentMaterials.IsValidIndex(Index)
+			? Instance.CurrentMaterials(Index) : NULL;
+		if (!Material && MeshComponent->Materials.IsValidIndex(Index))
+		{
+			// Emitter initialization has already applied Required's override to this component.
+			Material = MeshComponent->Materials(Index);
+		}
+		if (!Material)
+		{
+			Material = GEngine->DefaultMaterial;
+		}
+		Instance.Component->SMMaterialInterfaces.AddUniqueItem(Material);
+		Materials.AddItem(Material);
+	}
+}
+
+UBOOL FDynamicMeshEmitterData::CreateRenderThreadResources(const FParticleSystemSceneProxy* Proxy)
+{
+	// Ordinary mesh packets use the mesh LOD's factory; PhysX owns the native instanced path.
+	SceneProxy = const_cast<FParticleSystemSceneProxy*>(Proxy);
+	return TRUE;
+}
+
+void FDynamicMeshEmitterData::PreRenderView(FParticleSystemSceneProxy*, const FSceneViewFamily*, DWORD, INT FrameNumber)
+{
+	if (LastFramePreRendered == FrameNumber)
+	{
+		return;
+	}
+	if (EmitterRenderMode == ERM_Normal)
+	{
+		const FStaticMeshRenderData& MeshLOD = MeshComponent->StaticMesh->LODModels(0);
+		const TArray<UMaterialInterface*>& Materials = LODInfo(0).Materials;
+		for (INT Index = 0; Index < MeshLOD.Elements.Num(); ++Index)
+		{
+			if (!MaterialResources.IsValidIndex(Index))
+			{
+				new (MaterialResources) FMeshEmitterMaterialInstanceResource;
+			}
+			const UMaterialInterface* Override = Materials.IsValidIndex(Index) ? Materials(Index) : NULL;
+			FMaterialRenderProxy* Parent = Override ? Override->GetRenderProxy(bSelected) : NULL;
+			if (!Parent && MeshLOD.Elements(Index).Material)
+			{
+				Parent = MeshLOD.Elements(Index).Material->GetRenderProxy(bSelected);
+			}
+			MaterialResources(Index).Parent = Parent;
+		}
+	}
+	LastFramePreRendered = FrameNumber;
+}
+
+namespace
+{
+	FRotator MeshParticleFacing(const FVector& ViewDirection, const FVector& LockedAxis, BYTE Alignment, FLOAT Rotation)
+	{
+		const FVector FacingAxis(1.0f, 0.0f, 0.0f);
+		const FVector UpAxis(0.0f, 0.0f, 1.0f);
+		if (Alignment == PSMA_MeshFaceCameraWithLockedAxis)
+		{
+			const FQuat PointUp = FQuatFindBetween(UpAxis, LockedAxis);
+			const FVector InPlane = (ViewDirection - (ViewDirection | LockedAxis) * LockedAxis).SafeNormal();
+			return FRotator(FQuatFindBetween(PointUp.RotateVector(FacingAxis), InPlane) * PointUp);
+		}
+
+		FRotator PointAtView(FQuatFindBetween(FacingAxis, ViewDirection));
+		PointAtView.Roll = 0;
+		FVector RotationAxis = ViewDirection;
+		if (Alignment == PSMA_MeshFaceCameraWithSpin)
+		{
+			RotationAxis = UpAxis ^ ViewDirection;
+			RotationAxis.Normalize();
+			if (RotationAxis.SizeSquared() < 0.5f)
+			{
+				RotationAxis = FacingAxis;
+			}
+		}
+		return FRotator(FQuat(RotationAxis, Rotation) * PointAtView.Quaternion());
+	}
+}
+
+INT FDynamicMeshEmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI,
+	const FSceneView* View, UINT DPGIndex)
+{
+	SCOPE_CYCLE_COUNTER(STAT_MeshRenderingTime);
+	const FMatrix& ComponentToWorld = Proxy->GetLocalToWorld();
+	if (EmitterRenderMode != ERM_Normal)
+	{
+		const FMatrix CameraToWorld = View->ViewMatrix.Inverse();
+		for (INT Index = 0; Index < GetDrawParticleCount(); ++Index)
+		{
+			const FBaseParticle& Particle = *reinterpret_cast<const FBaseParticle*>(ParticleData + ParticleIndices[Index] * ParticleStride);
+			const FVector Location = bUseLocalSpace ? FVector(ComponentToWorld.TransformFVector(Particle.Location)) : Particle.Location;
+			const FColor Color = Particle.Color.ToFColor(TRUE);
+			if (EmitterRenderMode == ERM_Point)
+			{
+				PDI->DrawPoint(Location, Color, 2.0f, DPGIndex);
+			}
+			else if (EmitterRenderMode == ERM_Cross)
+			{
+				const FVector X = CameraToWorld.GetAxis(0) * Particle.Size.X * Scale.X;
+				const FVector Y = CameraToWorld.GetAxis(1) * Particle.Size.Y * Scale.Y;
+				PDI->DrawLine(Location - X, Location + X, Color, DPGIndex);
+				PDI->DrawLine(Location - Y, Location + Y, Color, DPGIndex);
+			}
+		}
+		return 0;
+	}
+	const FStaticMeshRenderData& MeshLOD = MeshComponent->StaticMesh->LODModels(0);
+	const UBOOL bShowWireframe = (View->Family->ShowFlags & SHOW_Wireframe) != 0;
+	TArray<INT> VisibleElements;
+	for (INT ElementIndex = 0; ElementIndex < MeshLOD.Elements.Num(); ++ElementIndex)
+	{
+		const FMaterialRenderProxy* Parent = MaterialResources(ElementIndex).Parent;
+		if ((Parent && !PDI->IsMaterialIgnored(Parent)) || bShowWireframe)
+		{
+			VisibleElements.AddItem(ElementIndex);
+		}
+	}
+	if (!VisibleElements.Num())
+	{
+		return 0;
+	}
+
+	const UBOOL bWireframe = bShowWireframe && !(View->Family->ShowFlags & SHOW_Materials) &&
+		MeshLOD.WireframeIndexBuffer.IsInitialized();
+	FMeshBatch Mesh;
+	FMeshBatchElement& Batch = Mesh.Elements(0);
+	Mesh.VertexFactory = &MeshLOD.VertexFactory;
+	Mesh.DepthPriorityGroup = DPGIndex;
+	Mesh.CastShadow = Proxy->GetCastShadow();
+	Mesh.ReverseCulling = Proxy->GetLocalToWorldDeterminant() < 0.0f;
+	Mesh.bWireframe = bWireframe;
+	Mesh.Type = bWireframe ? PT_LineList : PT_TriangleList;
+	Batch.IndexBuffer = &MeshLOD.IndexBuffer;
+	if (bWireframe)
+	{
+		Batch.IndexBuffer = &MeshLOD.WireframeIndexBuffer;
+	}
+
+	INT DrawCount = 0;
+	for (INT Index = GetDrawParticleCount() - 1; Index >= 0; --Index)
+	{
+		const BYTE* Data = ParticleData + ParticleIndices[Index] * ParticleStride;
+		const FBaseParticle& Particle = *reinterpret_cast<const FBaseParticle*>(Data);
+		if (!(Particle.RelativeTime < 1.0f))
+		{
+			continue;
+		}
+		FVector Location = Particle.Location;
+		FMatrix LocalToWorld = bUseLocalSpace ? ComponentToWorld : FMatrix::Identity;
+		FRotator Rotation;
+		if (ScreenAlignment == PSA_TypeSpecific)
+		{
+			if (bUseLocalSpace)
+			{
+				Location = ComponentToWorld.TransformFVector(Location);
+				LocalToWorld.SetIdentity();
+			}
+			FVector ToView = View->ViewOrigin - Location;
+			ToView.Normalize();
+			if (ToView.SizeSquared() < 0.5f)
+			{
+				ToView = FVector(1.0f, 0.0f, 0.0f);
+			}
+			Rotation = MeshParticleFacing(ToView, LockedAxis, MeshAlignment, Particle.Rotation);
+		}
+		else if (bMeshRotationActive)
+		{
+			const FMeshRotationPayloadData& Payload = *reinterpret_cast<const FMeshRotationPayloadData*>(Data + MeshRotationOffset);
+			Rotation = FRotator::MakeFromEuler(Payload.Rotation);
+		}
+		else
+		{
+			Rotation = FRotator::MakeFromEuler(FVector(Particle.Rotation * 180.0f / PI));
+		}
+
+		if (OrbitModuleOffset)
+		{
+			const FVector& Offset = reinterpret_cast<const FOrbitChainModuleInstancePayload*>(Data + OrbitModuleOffset)->Offset;
+			Location += bUseLocalSpace ? Offset : FVector(ComponentToWorld.TransformNormal(Offset));
+		}
+		Batch.LocalToWorld = FScaleMatrix(Particle.Size * Scale) * FRotationMatrix(Rotation) * FTranslationMatrix(Location) * LocalToWorld;
+		Batch.WorldToLocal = Batch.LocalToWorld.InverseSafe();
+
+		for (INT VisibleIndex = 0; VisibleIndex < VisibleElements.Num(); ++VisibleIndex)
+		{
+			const INT ElementIndex = VisibleElements(VisibleIndex);
+			const FStaticMeshElement& Element = MeshLOD.Elements(ElementIndex);
+			FMeshEmitterMaterialInstanceResource& Material = MaterialResources(ElementIndex);
+			if (!Element.NumTriangles || !Material.Parent)
+			{
+				continue;
+			}
+			Material.Param_MeshEmitterVertexColor = Particle.Color;
+			if (SubUVInterpMethod != PSUVIM_None && SubUVDataOffset >= 0)
+			{
+				const FFullSubUVPayload& Payload = *reinterpret_cast<const FFullSubUVPayload*>(Data + SubUVDataOffset);
+				const FVector& Offset = Payload.ImageHVInterp_UVOffset;
+				Material.Param_TextureOffsetParameter = FLinearColor(Offset.X, Offset.Y, 0.0f, 0.0f);
+				Material.Param_TextureScaleParameter = bScaleUV
+					? FLinearColor(1.0f / SubImages_Horizontal, 1.0f / SubImages_Vertical, 0.0f, 0.0f)
+					: FLinearColor(1.0f, 1.0f, 0.0f, 0.0f);
+			}
+			Mesh.MaterialRenderProxy = &Material;
+			if (bWireframe)
+			{
+				Mesh.MaterialRenderProxy = Proxy->GetDeselectedWireframeMatInst();
+			}
+			Batch.FirstIndex = Element.FirstIndex;
+			Batch.MinVertexIndex = Element.MinVertexIndex;
+			Batch.MaxVertexIndex = Element.MaxVertexIndex;
+			Batch.NumPrimitives = bWireframe ? MeshLOD.WireframeIndexBuffer.Indices.Num() / 2 : Element.NumTriangles;
+			DrawCount += PDI->DrawMesh(Mesh);
+		}
+	}
+	return DrawCount;
+}
+
+#else
 FDynamicMeshEmitterData::FDynamicMeshEmitterData(const UParticleModuleRequired* RequiredModule)
 	: FDynamicSpriteEmitterDataBase(RequiredModule)
 	, LastFramePreRendered(-1)
@@ -1634,6 +2370,7 @@ FDynamicMeshEmitterData::FDynamicMeshEmitterData(const UParticleModuleRequired* 
 	, bApplyParticleRotationAsSpin(FALSE)
 	, CameraFacingOption(0)
 {
+#if !UE3_RETAIL_TD
 	// only update motion blur transforms if we are not paused
 	// bPlayersOnlyPending allows us to keep the particle transforms 
 	// from the last ticked frame
@@ -1648,6 +2385,7 @@ FDynamicMeshEmitterData::FDynamicMeshEmitterData(const UParticleModuleRequired* 
 	{
 		bShouldUpdateMBTransforms = TRUE;		
 	}	
+#endif
 }
 
 FDynamicMeshEmitterData::~FDynamicMeshEmitterData()
@@ -1700,9 +2438,12 @@ void FDynamicMeshEmitterData::Init( UBOOL bInSelected,
 		UParticleModuleTypeDataMesh* MeshTD = InEmitterInstance->MeshTypeData;
 		// offset to the mesh emitter type data
 		MeshTypeDataOffset = InEmitterInstance->TypeDataOffset;
+#if !UE3_RETAIL_TD
 		// determine if the mesh emitter instance will need a velocity pass for motion blur
 		bUseMotionBlurData = MeshTD->bAllowMotionBlur;
+#endif
 
+#if !UE3_RETAIL_TD
 		// Setup pre-rotation values...
 		if ((MeshTD->Pitch != 0.0f) || (MeshTD->Roll != 0.0f) || (MeshTD->Yaw != 0.0f))
 		{
@@ -1740,11 +2481,14 @@ void FDynamicMeshEmitterData::Init( UBOOL bInSelected,
 			bUseMeshLockedAxis = TRUE;
 			Source.LockedAxis = FVector(1.0f, 0.0f, 0.0f);
 		}
+#endif
+#if !UE3_RETAIL_TD
 		UParticleModuleTypeDataMeshPhysX* MeshPhysXTD = Cast<UParticleModuleTypeDataMeshPhysX>(MeshTD);
 		if( MeshPhysXTD != NULL )
 		{
 			ZOffset = MeshPhysXTD->ZOffset;
 		}
+#endif
 	}
 	// ptr to emitter instance used as a unique id for lookup
 	EmitterInstanceId = InEmitterInstance;
@@ -2698,6 +3442,9 @@ void FDynamicMeshEmitterData::RenderInstanced(FParticleSystemSceneProxy* Proxy, 
 }
 
 /** Initialized the vertex factory for a specific number of instances. */
+#endif
+
+#if !UE3_RETAIL_TD
 void FDynamicMeshEmitterData::InitInstancedResources(UINT NumInstances)
 {
 	// Initialize the instance buffer.
@@ -2791,7 +3538,7 @@ void FDynamicMeshEmitterData::InitInstancedResources(UINT NumInstances)
 void FDynamicMeshEmitterData::FParticleInstancedMeshInstanceBuffer::InitDynamicRHI()
 {
 	const FDynamicMeshEmitterReplayData& Source = RenderResources.Source;
-	INT ParticleCount = Source.ActiveParticleCount;
+	const INT ParticleCount = Source.ActiveParticleCount;
 
 	FParticleInstancedMeshInstance* DestInstance =
 		(FParticleInstancedMeshInstance*)CreateAndLockInstances(ParticleCount);
@@ -2851,24 +3598,106 @@ void FDynamicMeshEmitterData::FParticleInstancedMeshInstanceBuffer::UnlockInstan
 	RHIUnlockVertexBuffer(VertexBufferRHI);
 }
 
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 //	FDynamicBeam2EmitterData
 ///////////////////////////////////////////////////////////////////////////////
 
+
+#if UE3_RETAIL_TD
+void FDynamicSpriteEmitterReplayDataBase::CaptureBeamTrailParticles(
+	const FParticleEmitterInstance& Instance, const UParticleModuleRequired& Required, EDynamicEmitterType Type)
+{
+	eEmitterType = Type;
+	ActiveParticleCount = Instance.ActiveParticles;
+	ParticleStride = Instance.ParticleStride;
+	ScreenAlignment = Required.ScreenAlignment;
+	EmitterRenderMode = Required.EmitterRenderMode;
+	SortMode = Instance.bRequiresSorting ? PSORTMODE_ViewProjDepth : PSORTMODE_None;
+	bUseLocalSpace = FALSE;
+	bLockAxis = FALSE;
+	Scale = FVector(1.0f);
+	if (const UParticleSystemComponent* Component = Instance.Component)
+	{
+		Scale *= Component->Scale * Component->Scale3D;
+		const AActor* Owner = Component->GetOwner();
+		if (Owner && !Component->AbsoluteScale)
+		{
+			Scale *= Owner->DrawScale * Owner->DrawScale3D;
+		}
+	}
+
+	if (Type == DET_Beam2)
+	{
+		ParticleData.Add(ActiveParticleCount * ParticleStride);
+		for (INT Index = 0; Index < ActiveParticleCount; ++Index)
+		{
+			appMemcpy(ParticleData.GetData() + Index * ParticleStride,
+				Instance.ParticleData + Instance.ParticleIndices[Index] * ParticleStride, ParticleStride);
+		}
+	}
+	else
+	{
+		check(Type == DET_Trail2);
+		// Trail links refer to physical particle slots.
+		const INT SlotCount = Instance.MaxActiveParticles;
+		ParticleData.Add(SlotCount * ParticleStride);
+		ParticleIndices.Add(SlotCount);
+		appMemcpy(ParticleData.GetData(), Instance.ParticleData, SlotCount * ParticleStride);
+		appMemcpy(ParticleIndices.GetData(), Instance.ParticleIndices, SlotCount * sizeof(WORD));
+	}
+}
+
+static UBOOL UseGameViewportBeamTrailPrefill()
+{
+	return GEngine && GEngine->GameViewport && GEngine->GameViewport->GetCurrentSplitscreenType() == eSST_NONE;
+}
+
+static const FSceneView* FindFirstVisibleBeamTrailView(const FSceneViewFamily* ViewFamily, DWORD VisibilityMap)
+{
+	for (INT Index = 0; Index < ViewFamily->Views.Num() && Index < sizeof(VisibilityMap) * 8; ++Index)
+	{
+		if (VisibilityMap & (DWORD(1) << Index))
+		{
+			return ViewFamily->Views(Index);
+		}
+	}
+	return NULL;
+}
+
+static void FillBeamTrailBuffers(FDynamicSpriteEmitterDataBase& Data, FParticleBeamTrailVertexFactory& Factory,
+	const FSceneView* View, INT VertexCount, BYTE ScreenAlignment)
+{
+	Factory.SetScreenAlignment(ScreenAlignment);
+	Factory.SetLockAxesFlag(EPAL_NONE);
+	Data.BuildViewFillData(0, View, VertexCount, sizeof(FParticleBeamTrailVertex));
+	FAsyncBufferFillData& Buffer = Data.AsyncBufferFillTasks(0);
+	Buffer.OutTriangleCount = 0;
+	Buffer.OutDegenerateTriangleCount = 0;
+	Data.DoBufferFill(Buffer);
+}
+#endif
 
 /** Initialize this emitter's dynamic rendering data, called after source data has been filled in */
 void FDynamicBeam2EmitterData::Init( UBOOL bInSelected )
 {
 	bSelected = bInSelected;
 
+#if !UE3_RETAIL_TD
 	check(Source.ActiveParticleCount < (MaxBeams));	// TTP #33330 - Max of 2048 beams from a single emitter
 	check(Source.ParticleStride < 
 		((MaxInterpolationPoints + 2) * (sizeof(FVector) + sizeof(FLOAT))) + 
 		(MaxNoiseFrequency * (sizeof(FVector) + sizeof(FVector) + sizeof(FLOAT) + sizeof(FLOAT)))
 		);	// TTP #33330 - Max of 10k per beam (includes interpolation points, noise, etc.)
+#endif
 
+#if UE3_RETAIL_TD
+	MaterialResource[0] = MaterialResource[1] = Source.MaterialInterface->GetRenderProxy(bSelected);
+#else
 	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(FALSE);
 	MaterialResource[1] = GIsEditor ? Source.MaterialInterface->GetRenderProxy(TRUE) : MaterialResource[0];
+#endif
 
 	bUsesDynamicParameter = FALSE;
 //	if (Source.MaterialInterface->GetMaterialResource() != NULL)
@@ -2893,6 +3722,9 @@ UBOOL FDynamicBeam2EmitterData::CreateRenderThreadResources(const FParticleSyste
 	//@todo. Cache these??
 	if (VertexFactory == NULL)
 	{
+#if UE3_RETAIL_TD
+		VertexFactory = static_cast<FParticleBeamTrailVertexFactory*>(GParticleVertexFactoryPool.GetParticleVertexFactory(PVFT_BeamTrail));
+#else
 		if (bUsesDynamicParameter == FALSE)
 		{
 			VertexFactory = (FParticleBeamTrailVertexFactory*)(GParticleVertexFactoryPool.GetParticleVertexFactory(PVFT_BeamTrail));
@@ -2901,6 +3733,7 @@ UBOOL FDynamicBeam2EmitterData::CreateRenderThreadResources(const FParticleSyste
 		{
 			VertexFactory = (FParticleBeamTrailDynamicParameterVertexFactory*)(GParticleVertexFactoryPool.GetParticleVertexFactory(PVFT_BeamTrail_DynamicParameter));
 		}
+#endif
 		check(VertexFactory);
 	}
 
@@ -2963,7 +3796,19 @@ INT FDynamicBeam2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimitiv
 		return 0;
 	}
 
+#if UE3_RETAIL_TD
+	if (GIsEditor || !UseGameViewportBeamTrailPrefill())
+	{
+		FillBeamTrailBuffers(*this, *VertexFactory, View, Source.VertexCount, Source.ScreenAlignment);
+	}
+	if (!AsyncBufferFillTasks.Num())
+	{
+		return 0;
+	}
+	const FAsyncBufferFillData& Data = AsyncBufferFillTasks(0);
+#else
 	const FAsyncBufferFillData& Data = EnsureFillCompletion(View);
+#endif
 
 	INT NumDraws = 0;
 	if (Data.OutTriangleCount > 0)
@@ -3005,15 +3850,25 @@ INT FDynamicBeam2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimitiv
 			Mesh.DepthPriorityGroup		= (ESceneDepthPriorityGroup)DPGIndex;
 			Mesh.bUsePreVertexShaderCulling = FALSE;
 			Mesh.PlatformMeshData       = NULL;
+#if !UE3_RETAIL_TD
 			Mesh.bUseDownsampledTranslucency = ShouldRenderDownsampled(View, Proxy->GetBounds());
+#endif
 
+#if UE3_RETAIL_TD
+			if ((View->Family->ShowFlags & SHOW_Wireframe) && !(View->Family->ShowFlags & SHOW_Materials))
+#else
 			if (AllowDebugViewmodes() && (View->Family->ShowFlags & SHOW_Wireframe) && !(View->Family->ShowFlags & SHOW_Materials))
+#endif
 			{
 				Mesh.MaterialRenderProxy	= Proxy->GetDeselectedWireframeMatInst();
 			}
 			else
 			{
+#if UE3_RETAIL_TD
+				Mesh.MaterialRenderProxy = MaterialResource[0];
+#else
 				Mesh.MaterialRenderProxy	= MaterialResource[GIsEditor && (View->Family->ShowFlags & SHOW_Selection) ? bSelected : 0];
+#endif
 			}
 			Mesh.Type = PT_TriangleStrip;
 #if FLASH
@@ -3059,6 +3914,19 @@ INT FDynamicBeam2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimitiv
  */
 void FDynamicBeam2EmitterData::PreRenderView(FParticleSystemSceneProxy* Proxy, const FSceneViewFamily* ViewFamily, const DWORD VisibilityMap, INT FrameNumber)
 {
+#if UE3_RETAIL_TD
+	if (GIsEditor || !UseGameViewportBeamTrailPrefill() || LastFramePreRendered == FrameNumber)
+	{
+		return;
+	}
+
+	if (const FSceneView* View = FindFirstVisibleBeamTrailView(ViewFamily, VisibilityMap))
+	{
+		SceneProxy = Proxy;
+		FillBeamTrailBuffers(*this, *VertexFactory, View, Source.VertexCount, Source.ScreenAlignment);
+		LastFramePreRendered = FrameNumber;
+	}
+#else
 	if (bValid == FALSE)
 	{
 		return;
@@ -3079,7 +3947,8 @@ void FDynamicBeam2EmitterData::PreRenderView(FParticleSystemSceneProxy* Proxy, c
 			// Set the frame tracker
 			LastFramePreRendered = FrameNumber;
 		}
-	}
+#endif
+}
 
 void FDynamicBeam2EmitterData::RenderDirectLine(FParticleSystemSceneProxy* Proxy, FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex)
 {
@@ -4770,7 +5639,7 @@ INT FDynamicBeam2EmitterData::FillData_Noise(FAsyncBufferFillData& Me)
 				}
 				else
 				{
-					LastUp == THE_Up;
+					LastUp = THE_Up;
 				}
 
 				if (SheetIndex)
@@ -5738,11 +6607,17 @@ void FDynamicTrail2EmitterData::Init( UBOOL bInSelected )
 {
 	bSelected = bInSelected;
 
+#if !UE3_RETAIL_TD
 	check(Source.ActiveParticleCount < (16 * 1024));	// TTP #33330
 	check(Source.ParticleStride < (2 * 1024));	// TTP #33330
+#endif
 
+#if UE3_RETAIL_TD
+	MaterialResource[0] = MaterialResource[1] = Source.MaterialInterface->GetRenderProxy(bSelected);
+#else
 	MaterialResource[0] = Source.MaterialInterface->GetRenderProxy(FALSE);
 	MaterialResource[1] = GIsEditor ? Source.MaterialInterface->GetRenderProxy(TRUE) : MaterialResource[0];
+#endif
 	bUsesDynamicParameter = FALSE;
 //	if( Source.MaterialInterface->GetMaterialResource() != NULL )
 //	{
@@ -5821,7 +6696,19 @@ INT FDynamicTrail2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimiti
 		return 0;
 	}
 
+#if UE3_RETAIL_TD
+	if (!UseGameViewportBeamTrailPrefill())
+	{
+		FillBeamTrailBuffers(*this, *VertexFactory, View, Source.VertexCount, Source.ScreenAlignment);
+	}
+	if (!AsyncBufferFillTasks.Num())
+	{
+		return 0;
+	}
+	const FAsyncBufferFillData& Data = AsyncBufferFillTasks(0);
+#else
 	const FAsyncBufferFillData& Data = EnsureFillCompletion(View);
+#endif
 
 	if (Data.OutTriangleCount == 0)
 		{
@@ -5857,16 +6744,26 @@ INT FDynamicTrail2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimiti
 	Mesh.DepthPriorityGroup		= (ESceneDepthPriorityGroup)DPGIndex;
 	Mesh.bUsePreVertexShaderCulling = FALSE;
 	Mesh.PlatformMeshData       = NULL;
+#if !UE3_RETAIL_TD
 	Mesh.bUseDownsampledTranslucency = ShouldRenderDownsampled(View, Proxy->GetBounds());
+#endif
 
+#if UE3_RETAIL_TD
+	if ((View->Family->ShowFlags & SHOW_Wireframe) && !(View->Family->ShowFlags & SHOW_Materials))
+#else
 	if (AllowDebugViewmodes() && (View->Family->ShowFlags & SHOW_Wireframe) && !(View->Family->ShowFlags & SHOW_Materials))
+#endif
 	{
 		Mesh.MaterialRenderProxy = Proxy->GetDeselectedWireframeMatInst();
 	}
 	else
 	{
+#if UE3_RETAIL_TD
+		Mesh.MaterialRenderProxy = MaterialResource[0];
+#else
 		check(Data.OutTriangleCount == Source.PrimitiveCount);
 		Mesh.MaterialRenderProxy = MaterialResource[GIsEditor && (View->Family->ShowFlags & SHOW_Selection) ? bSelected : 0];
+#endif
 	}
 	Mesh.Type = PT_TriangleStrip;
 
@@ -5895,6 +6792,19 @@ INT FDynamicTrail2EmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimiti
  */
 void FDynamicTrail2EmitterData::PreRenderView(FParticleSystemSceneProxy* Proxy, const FSceneViewFamily* ViewFamily, const DWORD VisibilityMap, INT FrameNumber)
 {
+#if UE3_RETAIL_TD
+	if (!UseGameViewportBeamTrailPrefill() || LastFramePreRendered >= FrameNumber)
+	{
+		return;
+	}
+
+	if (const FSceneView* View = FindFirstVisibleBeamTrailView(ViewFamily, VisibilityMap))
+	{
+		SceneProxy = Proxy;
+		FillBeamTrailBuffers(*this, *VertexFactory, View, Source.VertexCount, Source.ScreenAlignment);
+		LastFramePreRendered = FrameNumber;
+	}
+#else
 	if (bValid == FALSE)
 	{
 		return;
@@ -5912,7 +6822,8 @@ void FDynamicTrail2EmitterData::PreRenderView(FParticleSystemSceneProxy* Proxy, 
 			// Set the frame tracker
 			LastFramePreRendered = FrameNumber;
 		}
-	}
+#endif
+}
 
 void FDynamicTrail2EmitterData::RenderDebug(FPrimitiveDrawInterface* PDI, const FSceneView* View, UINT DPGIndex, UBOOL bCrosses)
 {
@@ -6502,6 +7413,8 @@ INT FDynamicTrail2EmitterData::FillVertexData(struct FAsyncBufferFillData& Data)
 	return TrianglesToRender;
 }
 
+// Ribbon and AnimTrail use the later two-UV vertex stream.
+#if !UE3_RETAIL_TD
 //
 //	FDynamicTrailsEmitterData
 //
@@ -6650,7 +7563,9 @@ INT FDynamicTrailsEmitterData::Render(FParticleSystemSceneProxy* Proxy, FPrimiti
 		Mesh.DepthPriorityGroup		= (ESceneDepthPriorityGroup)DPGIndex;
 		Mesh.bUsePreVertexShaderCulling = FALSE;
 		Mesh.PlatformMeshData       = NULL;
+#if !UE3_RETAIL_TD
 		Mesh.bUseDownsampledTranslucency = ShouldRenderDownsampled(View, Proxy->GetBounds());
+#endif
 
 		if (AllowDebugViewmodes() && (View->Family->ShowFlags & SHOW_Wireframe) && !(View->Family->ShowFlags & SHOW_Materials))
 		{
@@ -7849,6 +8764,8 @@ INT FDynamicAnimTrailEmitterData::FillVertexData(struct FAsyncBufferFillData& Da
 	return TrianglesToRender;
 }
 
+#endif
+
 ///////////////////////////////////////////////////////////////////////////////
 //	ParticleSystemSceneProxy
 ///////////////////////////////////////////////////////////////////////////////
@@ -7877,7 +8794,9 @@ FPrimitiveSceneProxy(Component, Component->Template ? Component->Template->GetFN
 	, PendingLODDistance(0.0f)
 	, LODOrigin(0.0f, 0.0f, 0.0f)
 	, LODHasNearClippingPlane(FALSE)
+#if !UE3_RETAIL_TD
 	, LastFramePreRendered(-1)
+#endif
 {
 #if STATS
 	LastStatCaptureTime = GCurrentTime;
@@ -7897,6 +8816,9 @@ static UBOOL ShouldShowParticles(const FSceneView* View)
 	check(View);
 	check(View->Family);
 
+#if UE3_RETAIL_TD
+	return (View->Family->ShowFlags & SHOW_Particles) != 0;
+#else
 	UBOOL bRet = (View->Family->ShowFlags & SHOW_Particles) != 0;
 
 	if(!TEST_PROFILEEXSTATE(0x800, View->Family->CurrentRealTime))
@@ -7905,6 +8827,7 @@ static UBOOL ShouldShowParticles(const FSceneView* View)
 	}
 
 	return bRet;
+#endif
 }
 
 // FPrimitiveSceneProxy interface.
@@ -7952,12 +8875,18 @@ void FParticleSystemSceneProxy::DrawDynamicElements(FPrimitiveDrawInterface* PDI
 				for (INT Index = 0; Index < DynamicData->DynamicEmitterDataArray.Num(); Index++)
 				{
 					FDynamicEmitterDataBase* Data =	DynamicData->DynamicEmitterDataArray(Index);
+#if UE3_RETAIL_TD
+					if (Data == NULL)
+#else
 					if ((Data == NULL) || (Data->bValid != TRUE))
+#endif
 					{
 						continue;
 					}
 					//hold on to the emitter index in case we need to access any of its properties
+#if !UE3_RETAIL_TD
 					DynamicData->EmitterIndex = Index;
+#endif
 
 					Data->SceneProxy = this;
 					const INT DrawCalls = Data->Render(this, PDI, View, DPGIndex);
@@ -7968,10 +8897,25 @@ void FParticleSystemSceneProxy::DrawDynamicElements(FPrimitiveDrawInterface* PDI
 					}
 				}
 			}
+#if UE3_RETAIL_TD
+			DetermineLODDistance(View);
+#endif
 		}
 
 		INC_DWORD_STAT_BY(STAT_ParticleDrawCalls, NumDraws);
 
+#if UE3_RETAIL_TD
+		if (DPGIndex == SDPG_UnrealEdForeground && (View->Family->ShowFlags & SHOW_Bounds)
+			&& (GIsGame || !Owner || Owner->IsSelected()))
+		{
+			const FBoxSphereBounds& Bounds = PrimitiveSceneInfo->Bounds;
+			const FVector X(1, 0, 0), Y(0, 1, 0), Z(0, 0, 1);
+			DrawWireBox(PDI, Bounds.GetBox(), FColor(72, 72, 255), SDPG_UnrealEdForeground);
+			DrawCircle(PDI, Bounds.Origin, X, Y, FColor(255, 255, 0), Bounds.SphereRadius, 32, SDPG_UnrealEdForeground);
+			DrawCircle(PDI, Bounds.Origin, X, Z, FColor(255, 255, 0), Bounds.SphereRadius, 32, SDPG_UnrealEdForeground);
+			DrawCircle(PDI, Bounds.Origin, Y, Z, FColor(255, 255, 0), Bounds.SphereRadius, 32, SDPG_UnrealEdForeground);
+		}
+#else
 		if (ShouldShowParticles(View))
 		{
 			RenderBounds(PDI, DPGIndex, View->Family->ShowFlags, PrimitiveSceneInfo->Bounds, !Owner || Owner->IsSelected());
@@ -7980,6 +8924,7 @@ void FParticleSystemSceneProxy::DrawDynamicElements(FPrimitiveDrawInterface* PDI
 				RenderBounds(PDI, DPGIndex, View->Family->ShowFlags, GetCustomOcclusionBounds(), !Owner || Owner->IsSelected());
 			}
 		}
+#endif
 
 #if STATS
 
@@ -8210,6 +9155,18 @@ void FParticleSystemSceneProxy::UpdateViewRelevance_RenderThread(FMaterialViewRe
 	MaterialViewRelevance = NewViewRelevance;
 }
 
+#if UE3_RETAIL_TD
+void FParticleSystemSceneProxy::DetermineLODDistance(const FSceneView* View)
+{
+	if (LODMethod == PARTICLESYSTEMLODMETHOD_Automatic)
+	{
+		PendingLODDistance = (LocalToWorld.GetOrigin() - View->ViewOrigin).Size() * View->LODDistanceFactor;
+		LODOrigin = View->ViewOrigin;
+		LODHasNearClippingPlane = View->bHasNearClippingPlane;
+		LODNearClippingPlane = View->NearClippingPlane;
+	}
+}
+#else
 void FParticleSystemSceneProxy::DetermineLODDistance(const FSceneView* View, INT FrameNumber)
 {
 	INT	LODIndex = -1;
@@ -8242,7 +9199,9 @@ void FParticleSystemSceneProxy::DetermineLODDistance(const FSceneView* View, INT
 		}
 	}
 }
+#endif
 
+#if !UE3_RETAIL_TD
 /** Object position in post projection space. */
 void FParticleSystemSceneProxy::GetObjectPositionAndScale(const FSceneView& View, FVector& ObjectPostProjectionPosition, FVector& ObjectNDCPosition, FVector4& ObjectMacroUVScales) const
 {
@@ -8285,6 +9244,8 @@ void FParticleSystemSceneProxy::GetObjectPositionAndScale(const FSceneView& View
 	}
 }
 
+#endif
+
 UBOOL FParticleSystemSceneProxy::GetNearClippingPlane(FPlane& OutNearClippingPlane) const
 {
 	if(LODHasNearClippingPlane)
@@ -8301,13 +9262,11 @@ UBOOL FParticleSystemSceneProxy::GetNearClippingPlane(FPlane& OutNearClippingPla
  *	@param	CameraUp		OUTPUT - the resulting camera Up vector
  *	@param	CameraRight		OUTPUT - the resulting camera Right vector
  */
-void FParticleSystemSceneProxy::GetAxisLockValues(FDynamicSpriteEmitterDataBase* DynamicData, UBOOL bUseLocalSpace, FVector& CameraUp, FVector& CameraRight)
+void FParticleSystemSceneProxy::GetAxisLockValues(BYTE LockAxisFlag, UBOOL bUseLocalSpace, FVector& CameraUp, FVector& CameraRight)
 {
-	const FDynamicSpriteEmitterReplayData& SpriteSource =
-		static_cast< const FDynamicSpriteEmitterReplayData& >( DynamicData->GetSource() );
-	const FMatrix& AxisLocalToWorld = SpriteSource.bUseLocalSpace ? LocalToWorld: FMatrix::Identity;
+	const FMatrix& AxisLocalToWorld = bUseLocalSpace ? LocalToWorld : FMatrix::Identity;
 
-	switch (SpriteSource.LockAxisFlag)
+	switch (LockAxisFlag)
 	{
 	case EPAL_X:
 		CameraUp		=  AxisLocalToWorld.GetAxis(2);
@@ -8372,8 +9331,8 @@ void FParticleSystemSceneProxy::GetAxisLockValues(FDynamicSpriteEmitterDataBase*
 		break;
 	}
 
-	if ((SpriteSource.bUseLocalSpace == TRUE) &&
-		(SpriteSource.LockAxisFlag >= EPAL_X) && (SpriteSource.LockAxisFlag <= EPAL_NEGATIVE_Z))
+	if ((bUseLocalSpace == TRUE) &&
+		(LockAxisFlag >= EPAL_X) && (LockAxisFlag <= EPAL_NEGATIVE_Z))
 	{
 		// Remove the scale factors
 		CameraUp.Normalize();
@@ -8387,7 +9346,6 @@ void FParticleSystemSceneProxy::GetAxisLockValues(FDynamicSpriteEmitterDataBase*
 FPrimitiveViewRelevance FParticleSystemSceneProxy::GetViewRelevance(const FSceneView* View)
 {
 	FPrimitiveViewRelevance Result;
-	const EShowFlags ShowFlags = View->Family->ShowFlags;
 	if (IsShown(View) && ShouldShowParticles(View))
 	{
 		Result.bDynamicRelevance = TRUE;
@@ -8397,29 +9355,23 @@ FPrimitiveViewRelevance FParticleSystemSceneProxy::GetViewRelevance(const FScene
 		{
 			MaterialViewRelevance.SetPrimitiveViewRelevance(Result);
 		}
+#if !UE3_RETAIL_TD
 		SetRelevanceForShowBounds(View->Family->ShowFlags, Result);
+#endif
 		if (View->Family->ShowFlags & SHOW_Bounds)
 		{
+#if UE3_RETAIL_TD
+			Result.SetDPG(SDPG_UnrealEdForeground, TRUE);
+#endif
 			Result.bOpaqueRelevance = TRUE;
 		}
-		// see if any of the emitters use dynamic vertex data
-		if (DynamicData != NULL)
+#if !UE3_RETAIL_TD
+		if (DynamicData == NULL)
 		{
-			for (INT Index = 0; Index < DynamicData->DynamicEmitterDataArray.Num(); Index++)
-			{
-				FDynamicEmitterDataBase* Data =	DynamicData->DynamicEmitterDataArray(Index);
-				if (Data == NULL)
-				{
-					continue;
-				}
-			}
-		}
-		else
-		{
-			// In order to get the LOD distances to update,
-			// we need to force a call to DrawDynamicElements...
+			// Keep the stock draw callback eligible while its first packet is pending.
 			Result.bOpaqueRelevance = TRUE;
 		}
+#endif
 	}
 
 	if (IsShadowCast(View))
@@ -8430,6 +9382,7 @@ FPrimitiveViewRelevance FParticleSystemSceneProxy::GetViewRelevance(const FScene
 	return Result;
 }
 
+#if !UE3_RETAIL_TD
 /**
  *	Helper function for calculating the tessellation for a given view.
  *
@@ -8486,12 +9439,13 @@ void FParticleSystemSceneProxy::ProcessPreRenderView(const FSceneView* View, INT
 
 	if ((GIsEditor == TRUE) || (GbEnableGameThreadLODCalculation == FALSE))
 	{
-	if (DynamicData && DynamicData->bNeedsLODDistanceUpdate)
-	{
-		DetermineLODDistance(LocalView, FrameNumber);
+		if (DynamicData && DynamicData->bNeedsLODDistanceUpdate)
+		{
+			DetermineLODDistance(LocalView, FrameNumber);
+		}
 	}
 }
-}
+#endif
 
 /**
  *	Called during FSceneRenderer::InitViews for view processing on scene proxies before rendering them
@@ -8503,10 +9457,12 @@ void FParticleSystemSceneProxy::ProcessPreRenderView(const FSceneView* View, INT
  */
 void FParticleSystemSceneProxy::PreRenderView(const FSceneViewFamily* ViewFamily, const DWORD VisibilityMap, INT FrameNumber)
 {
+#if !UE3_RETAIL_TD
 	for (INT ViewIndex = 0; ViewIndex < ViewFamily->Views.Num(); ViewIndex++)
 	{
 		ProcessPreRenderView(ViewFamily->Views(ViewIndex), FrameNumber);
 	}
+#endif
 
 	if (DynamicData != NULL)
 	{
@@ -8521,6 +9477,7 @@ void FParticleSystemSceneProxy::PreRenderView(const FSceneViewFamily* ViewFamily
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  *	Occluding particle system scene proxy...
  */
@@ -8586,12 +9543,22 @@ void FParticleSystemOcclusionSceneProxy::DrawDynamicElements(FPrimitiveDrawInter
 	}
 }
 
+#endif
+
 ////////////////////////////////////////////////////////////////////////////////
 //	ParticleSystemComponent
 ///////////////////////////////////////////////////////////////////////////////
 
 FPrimitiveSceneProxy* UParticleSystemComponent::CreateSceneProxy()
 {
+#if UE3_RETAIL_TD
+	if (!bIsActive)
+	{
+		return NULL;
+	}
+	CacheViewRelevanceFlags(NULL);
+	return ::new FParticleSystemSceneProxy(this);
+#else
 	FParticleSystemSceneProxy* NewProxy = NULL;
 
 	//@fixme EmitterInstances.Num() check should be here to avoid proxies for dead emitters but there are some edge cases where it happens for emitters that have just activated...
@@ -8616,8 +9583,10 @@ FPrimitiveSceneProxy* UParticleSystemComponent::CreateSceneProxy()
 	
 	// 
 	return NewProxy;
+#endif
 }
 
+#if !UE3_RETAIL_TD
 void UParticleSystemComponent::SetLightEnvironment(ULightEnvironmentComponent* NewLightEnvironment)
 {
 	// Verify that any light environments set on this component derive from UParticleLightEnvironmentComponent to avoid leaking DLE's
@@ -8625,6 +9594,7 @@ void UParticleSystemComponent::SetLightEnvironment(ULightEnvironmentComponent* N
 	check(!NewLightEnvironment || ParticleDLE);
 	Super::SetLightEnvironment(NewLightEnvironment);
 }
+#endif
 
 #if WITH_EDITOR
 void DrawParticleSystemHelpers(UParticleSystemComponent* InPSysComp, const FSceneView* View,FPrimitiveDrawInterface* PDI)

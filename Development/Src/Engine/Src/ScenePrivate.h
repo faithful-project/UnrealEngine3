@@ -33,6 +33,7 @@ class FScene;
 
 /** max DPG for scene rendering */
 enum { SDPG_MAX_SceneRender = SDPG_PostProcess };
+enum { LightSceneDPGCount = SDPG_MAX_SceneRender };
 
 // Dependencies.
 #include "StaticBoundShaderState.h"
@@ -53,7 +54,9 @@ enum { SDPG_MAX_SceneRender = SDPG_PostProcess };
 #include "DOFAndBloomEffect.h"
 #include "BasePassRendering.h"
 #include "ShadowRendering.h"
+#if !UE3_RETAIL_TD
 #include "BranchingPCFShadowRendering.h"
+#endif
 #include "DistortionRendering.h"
 #include "SceneRendering.h"
 #include "StaticMeshDrawList.h"
@@ -61,7 +64,6 @@ enum { SDPG_MAX_SceneRender = SDPG_PostProcess };
 #include "TranslucentRendering.h"
 #include "VelocityRendering.h"
 #include "TextureDensityRendering.h"
-#include "LightMapDensityRendering.h"
 #include "UnDecalRenderData.h"
 #include "HitMaskRendering.h"
 #include "UnTextureLayout.h"
@@ -71,7 +73,7 @@ enum { SDPG_MAX_SceneRender = SDPG_PostProcess };
 /** Twice the above, used to approximate the full computation **/
 #define OCCLUSION_SLOP2 (2.2f)
 
-#if WITH_SLI
+#if WITH_SLI && !UE3_RETAIL_TD
 /** Holds information about a single primitive's occlusion. */
 class FPrimitiveOcclusionHistory
 {
@@ -163,16 +165,20 @@ public:
 	 */
 	FLOAT LastPixelsPercentage;
 
+#if !UE3_RETAIL_TD
 	/** whether or not this primitive was grouped the last time it was queried */
 	UBOOL bGroupedQuery;
+#endif
 
 	/** Initialization constructor. */
 	FORCEINLINE FPrimitiveOcclusionHistory(const UPrimitiveComponent* InPrimitive = NULL):
 		Primitive(InPrimitive),
 		LastVisibleTime(0.0f),
 		LastConsideredTime(0.0f),
-		LastPixelsPercentage(0.0f),
-		bGroupedQuery(FALSE)
+		LastPixelsPercentage(0.0f)
+#if !UE3_RETAIL_TD
+		, bGroupedQuery(FALSE)
+#endif
 	{
 	}
 	template<class TOcclusionQueryPool> // here we use a template just to allow this to be inlined without sorting out the header order
@@ -358,13 +364,21 @@ public:
 
         FORCEINLINE UBOOL operator == (const FProjectedShadowKey &Other) const
         {
-            return (Primitive == Other.Primitive && Light == Other.Light && SplitIndex == Other.SplitIndex);
+            return Primitive == Other.Primitive && Light == Other.Light
+#if !UE3_RETAIL_TD
+				&& SplitIndex == Other.SplitIndex
+#endif
+				;
         }
 
-        FProjectedShadowKey(const UPrimitiveComponent* InPrimitive, const ULightComponent* InLight, INT InSplitIndex):
-            Primitive(InPrimitive),
-            Light(InLight),
-			SplitIndex(InSplitIndex)
+        FProjectedShadowKey(const UPrimitiveComponent* InPrimitive, const ULightComponent* InLight
+#if !UE3_RETAIL_TD
+			, INT InSplitIndex
+#endif
+			) : Primitive(InPrimitive), Light(InLight)
+#if !UE3_RETAIL_TD
+			, SplitIndex(InSplitIndex)
+#endif
         {
 		}
 
@@ -376,7 +390,9 @@ public:
 	private:
 		const UPrimitiveComponent* Primitive;
         const ULightComponent* Light;
+#if !UE3_RETAIL_TD
 		INT SplitIndex;
+#endif
     };
 
     class FPrimitiveComponentKey
@@ -492,12 +508,14 @@ public:
 		delete CachedVisibilityChunk;
 	}
 
+#if !UE3_RETAIL_TD
 	/** 
 	 * Returns an array of visibility data for the given view, or NULL if none exists. 
 	 * The data bits are indexed by VisibilityId of each primitive in the scene.
 	 * This method decompresses data if necessary and caches it based on the bucket and chunk index in the view state.
 	 */
 	BYTE* GetPrecomputedVisibilityData(FViewInfo& View, const FScene* Scene);
+#endif
 
 	/**
 	 * Cleans out old entries from the primitive occlusion history, and resets unused pending occlusion queries.
@@ -506,8 +524,27 @@ public:
 	 *							visible and unoccluded since this time will be discarded.
 	 * @param MinQueryTime - The pending occlusion queries older than this will be discarded.
 	 */
+#if UE3_RETAIL_TD
+	void TrimOcclusionHistory(FLOAT MinHistoryTime,FLOAT MinQueryTime);
+#else
 	void TrimOcclusionHistory(FLOAT MinHistoryTime,FLOAT MinQueryTime,INT FrameNumber);
+#endif
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	static UBOOL ShouldRequeryUnoccludedPrimitive()
+	{
+		static FRandomStream RandomStream(0);
+		return RandomStream.GetFraction() < GEngine->PercentUnoccludedRequeries;
+	}
+#endif
+
+#if UE3_RETAIL_TD
+	UBOOL UpdatePrimitiveOcclusion(
+		const FPrimitiveSceneInfoCompact& Primitive,
+		FViewInfo& View,
+		FLOAT CurrentRealTime);
+	UBOOL IsPrimitiveDefinitelyUnoccluded(const UPrimitiveComponent* Primitive, FLOAT CurrentRealTime) const;
+#else
 	/**
 	 * Checks whether a primitive is occluded this frame.  Also updates the occlusion history for the primitive.
 	 * @param Primitive - The primitive to perform the occlusion query for; this is a template parameter which should have the following interface:
@@ -536,6 +573,7 @@ public:
 		// With SLI enabled, occlusion queries for visibility culling leads to a lot of popping due to the buffering required.
 		const UBOOL bIsOccludable = Primitive.IsOccludable(View) && (GNumActiveGPUsForRendering == 1 || Primitive.RequiresOcclusionForCorrectness());
 
+#if !UE3_RETAIL_TD
 		if (View.PrecomputedVisibilityData && bIsOccludable)
 		{
 		const INT VisibilityId = Primitive.GetVisibilityId();
@@ -555,6 +593,7 @@ public:
 			}
 		}
 		}
+#endif
 
 		extern UBOOL GIgnoreAllOcclusionQueries;
 		if( GIgnoreAllOcclusionQueries )
@@ -701,8 +740,12 @@ public:
 					else if (bOcclusionStateIsDefinite)
 					{
 						// If the primitive's is definitely unoccluded, only requery it occasionally.
+#if UE3_RETAIL_NATIVE_LOOKUP
+						bRunQuery = ShouldRequeryUnoccludedPrimitive();
+#else
 						FLOAT FractionMultiplier = Max(PrimitiveOcclusionHistory->LastPixelsPercentage/GEngine->MaxOcclusionPixelsFraction, 1.0f);
 						bRunQuery = (FractionMultiplier * GOcclusionRandomStream.GetFraction() < GEngine->MaxOcclusionPixelsFraction);
+#endif
 						bGroupedQuery = FALSE;
 					}
 					else
@@ -756,13 +799,18 @@ public:
 
 		return bIsOccluded;
 	}
+#endif
 
 	/**
 	 * Checks whether a shadow is occluded this frame.
 	 * @param Primitive - The shadow subject.
 	 * @param Light - The shadow source.
 	 */
+	#if UE3_RETAIL_TD
+	UBOOL IsShadowOccluded(const UPrimitiveComponent* Primitive, const ULightComponent* Light) const;
+#else
 	UBOOL IsShadowOccluded(const UPrimitiveComponent* Primitive, const ULightComponent* Light, INT SplitIndex) const;
+#endif
 
 	/**
 	 *	Retrieves the percentage of the views render target the primitive touched last time it was rendered.
@@ -920,23 +968,31 @@ public:
 	/** Base pass draw list - SH light + dynamically shadowed point, spot or directional light */
 	TStaticMeshDrawList<TBasePassDrawingPolicy<FSHLightAndMultiTypeLightMapPolicy,FNoDensityPolicy> > BasePassSHLightAndDynamicLightDrawList[EBasePass_MAX];
 	/** Base pass draw list - vertex shadow mapped dynamic light + directional vertex light maps */
+#if !UE3_RETAIL_TD
 	TStaticMeshDrawList<TBasePassDrawingPolicy<FShadowedDynamicLightDirectionalVertexLightMapPolicy,FNoDensityPolicy> > BasePassShadowedDynamicLightDirectionalVertexLightMapDrawList[EBasePass_MAX];
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Base pass draw list - texture shadow mapped dynamic light + directional texture light maps */
 	TStaticMeshDrawList<TBasePassDrawingPolicy<FShadowedDynamicLightDirectionalLightMapTexturePolicy,FNoDensityPolicy> > BasePassShadowedDynamicLightDirectionalLightMapTextureDrawList[EBasePass_MAX];
 	/** Base pass draw list - texture distance field shadowed dynamic light + directional texture light maps */
 	TStaticMeshDrawList<TBasePassDrawingPolicy<FDistanceFieldShadowedDynamicLightDirectionalLightMapTexturePolicy,FNoDensityPolicy> > BasePassDistanceFieldShadowedDynamicLightDirectionalLightMapTextureDrawList[EBasePass_MAX];
+#endif
 
 	/** hit proxy draw list (includes both opaque and translucent objects) */
 	TStaticMeshDrawList<FHitProxyDrawingPolicy> HitProxyDrawList;
 
+#if !UE3_RETAIL_TD
 	/** hit proxy draw list, with only opaque objects */
 	TStaticMeshDrawList<FHitProxyDrawingPolicy> HitProxyDrawList_OpaqueOnly;
+#endif
 
 	/** draw list for motion blur velocities */
 	TStaticMeshDrawList<FVelocityDrawingPolicy> VelocityDrawList;
 
+#if !UE3_RETAIL_TD
 	/** Draw list used for rendering whole scene shadow depths. */
 	TStaticMeshDrawList<FShadowDepthDrawingPolicy> WholeSceneShadowDepthDrawList;
+#endif
 
 	/** Maps a light-map type to the appropriate base pass draw list. */
 	template<typename LightMapPolicyType>
@@ -1020,6 +1076,7 @@ public:
 	/** Maps a primitive component to the fog volume density information associated with it. */
 	TMap<const UPrimitiveComponent*, FFogVolumeDensitySceneInfo*> FogVolumes;
 
+#if !UE3_RETAIL_TD
 	/** Image based reflections in the scene. */
 	TMap<const UActorComponent*, FImageReflectionSceneInfo*> ImageReflections;
 
@@ -1037,6 +1094,7 @@ public:
 
 	/** Angle to rotate the environment around the Z axis, in degrees. */
 	FLOAT EnvironmentRotation;
+#endif
 
 	/** The light environments in the scene. */
 	TMap<const ULightEnvironmentComponent*,FLightEnvironmentSceneInfo> LightEnvironments;
@@ -1044,8 +1102,10 @@ public:
 	/** The shadow groups in the scene.  The map key is the shadow group's parent primitive. */
 	TMap<const UPrimitiveComponent*,FShadowGroupSceneInfo> ShadowGroups;
 
+#if !UE3_RETAIL_TD
 	/** The radial blur proxies created for the scene mapped to their components */
 	TMap<const class URadialBlurComponent*, FRadialBlurSceneProxy*> RadialBlurInfos;
+#endif
 
 	/** Precomputed visibility data for the scene. */
 	const FPrecomputedVisibilityHandler* PrecomputedVisibilityHandler;
@@ -1065,8 +1125,10 @@ public:
 	/** Texture layout that tracks current allocations in the PreshadowCache render target. */
 	FTextureLayout PreshadowCacheLayout;
 
+#if !UE3_RETAIL_TD
 	/** An octree containing the lights in the scene. */
 	FSceneLightOctree LightOctree;
+#endif
 
 	/** An octree containing the primitives in the scene. */
 	FScenePrimitiveOctree PrimitiveOctree;
@@ -1094,12 +1156,18 @@ public:
 
 	/** Default constructor. */
 	FScene()
+#if !UE3_RETAIL_TD
 	:	ImageReflectionEnvironmentTexture(NULL)
 	,	EnvironmentColor(FVector(1,1,1))
 	,	EnvironmentRotation(0)
 	,	PrecomputedVisibilityHandler(NULL)
+#else
+	:	PrecomputedVisibilityHandler(NULL)
+#endif
 	,	PreshadowCacheLayout(0, 0, 0, 0, FALSE, FALSE)
+#if !UE3_RETAIL_TD
 	,	LightOctree(FVector(0,0,0),HALF_WORLD_MAX)
+#endif
 	,	PrimitiveOctree(FVector(0,0,0),HALF_WORLD_MAX)
 	,	NumUncachedStaticLightingInteractions(0)
 	,	NumMultipleDominantLightInteractions(0)
@@ -1111,14 +1179,18 @@ public:
 	~FScene()
 	{
 		PrecomputedDistanceFieldVolumeTexture.ReleaseResource();
+#if !UE3_RETAIL_TD
 		ImageReflectionTextureArray.ReleaseResource();
+#endif
 	}
 
 	// FSceneInterface interface.
 	virtual void AddPrimitive(UPrimitiveComponent* Primitive);
 	virtual void RemovePrimitive(UPrimitiveComponent* Primitive, UBOOL bWillReattach);
 	virtual void UpdatePrimitiveTransform(UPrimitiveComponent* Primitive);
+#if !UE3_RETAIL_TD
 	virtual void UpdatePrimitiveAffectingDominantLight(UPrimitiveComponent* Primitive, ULightComponent* NewAffectingDominantLight);
+#endif
 	virtual void AddLight(ULightComponent* Light);
 	virtual void RemoveLight(ULightComponent* Light);
 	virtual void UpdateLightTransform(ULightComponent* Light);
@@ -1134,6 +1206,7 @@ public:
 	virtual FVector4 GetWindParameters(const FVector& Position) const;
 	virtual void DumpLightIteractions( FOutputDevice& Ar ) const;
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Creates a unique radial blur proxy for the given component and adds it to the scene.
 	 *
@@ -1146,6 +1219,7 @@ public:
 	 * @param RadialBlurComponent - component being added to the scene
 	 */
 	virtual void RemoveRadialBlur(class URadialBlurComponent* RadialBlurComponent);
+#endif
 
 	/**
 	 * Adds a default FFogVolumeConstantDensitySceneInfo to UPrimitiveComponent pair to the Scene's FogVolumes map.
@@ -1162,6 +1236,7 @@ public:
 	 */
 	virtual void RemoveFogVolume(const UPrimitiveComponent* VolumeComponent);
 
+#if !UE3_RETAIL_TD
 	/** Adds an image based reflection component to the scene. */
 	virtual void AddImageReflection(const UActorComponent* Component, UTexture2D* InReflectionTexture, FLOAT ReflectionScale, const FLinearColor& InReflectionColor, UBOOL bInTwoSided, UBOOL bEnabled);
 
@@ -1188,6 +1263,7 @@ public:
 
 	/** Restores the scene's default state where it will reallocate the image reflection texture array as needed. */
 	virtual void EndPreventIRReallocation();
+#endif
 
 	/**
 	 * Retrieves the lights interacting with the passed in primitive and adds them to the out array.
@@ -1264,6 +1340,11 @@ public:
 		return this;
 	}
 
+#if UE3_RETAIL_TD
+	void UpdatePrimitiveMotionBlur(FPrimitiveSceneInfo* PrimitiveSceneInfo, UBOOL bRemoving);
+	void ClearMotionBlurInfo();
+	UBOOL GetPrimitiveMotionBlurInfo(const FPrimitiveSceneInfo* PrimitiveSceneInfo, const FMotionBlurInfo*& OutInfo) const;
+#else
 	/** 
 	 *	Set the primitives motion blur info
 	 * 
@@ -1308,6 +1389,7 @@ public:
 	 *	@return	UBOOL				TRUE if the primitive info was found and set
 	 */
 	static UBOOL GetPrimitiveMotionBlurInfo(const FPrimitiveSceneInfo* PrimitiveSceneInfo, FMatrix& OutPreviousLocalToWorld, const FMotionBlurParams& MotionBlurParams);
+#endif
 
 	/**
 	 *	Add the scene captures view info to the streaming manager
@@ -1388,6 +1470,9 @@ private:
 	 */
 	void DumpDynamicLightShadowInteractions_RenderThread( UBOOL bOnlyIncludeShadowCastingInteractions ) const;
 
+#if UE3_RETAIL_TD
+	TArray<FMotionBlurInfo> MotionBlurInfoArray;
+#else
 	/** The motion blur info entries for the frame. Accessed on Renderthread only! */
 	static TArray<FMotionBlurInfo> MotionBlurInfoArray;
 	/** Stack of indices for available entries in MotionBlurInfoArray. Accessed on Renderthread only! */
@@ -1396,6 +1481,7 @@ private:
 	static TArray<FPrimitiveSceneInfo*> PrimitiveSceneInfosToUpdateAtFrameEnd;
 	/** Unique "frame number" counter to make sure we don't double update */
 	static UINT CacheUpdateCount;
+#endif
 };
 
 #endif // __SCENEPRIVATE_H__

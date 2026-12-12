@@ -7,6 +7,41 @@
 
 #include "EngineDecalClasses.h"
 
+FStreamingManagerCollection* GStreamingManager;
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace
+{
+UBOOL GEnableLightMapStreaming = FALSE;
+}
+
+void LoadRetailTextureStreamingConfig(const TCHAR* IniFilename)
+{
+	GEnableLightMapStreaming = FALSE;
+	GConfig->GetBool(TEXT("TextureStreaming"), TEXT("EnableLightMapStreaming"), GEnableLightMapStreaming, IniFilename);
+}
+
+UBOOL IsRetailLightMapStreamingEnabled()
+{
+	return GEnableLightMapStreaming;
+}
+#endif
+
+/**
+ * Helper function to flush resource streaming from within Core project.
+ */
+void FlushResourceStreaming()
+{
+	RETURN_IF_EXIT_REQUESTED;
+	GStreamingManager->BlockTillAllRequestsFinished();
+}
+
+DECLARE_STATS_GROUP(TEXT("StreamingDetails"),STATGROUP_StreamingDetails);
+
+#if UE3_RETAIL_TD
+#include "UnContentStreamingRetail.inl"
+#else
+
 /*-----------------------------------------------------------------------------
 	Stats.
 -----------------------------------------------------------------------------*/
@@ -25,7 +60,6 @@ STAT_MAKE_AVAILABLE_FAST(STAT_TexturePool_LargestHole);
 
 /** Streaming stats */
 DECLARE_STATS_GROUP(TEXT("Streaming"),STATGROUP_Streaming);
-DECLARE_STATS_GROUP(TEXT("StreamingDetails"),STATGROUP_StreamingDetails);
 
 DECLARE_CYCLE_STAT(TEXT("Game Thread Update Time"),STAT_GameThreadUpdateTime,STATGROUP_Streaming);
 DECLARE_MEMORY_STAT2_FAST(TEXT("Pool Memory Used"), STAT_TexturePoolAllocatedSize, STATGROUP_Streaming, MCR_TexturePool1, FALSE);
@@ -38,9 +72,6 @@ DECLARE_DWORD_ACCUMULATOR_STAT_FAST(TEXT("Num Wanting Textures"),STAT_NumWanting
 
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Streaming Textures"),STAT_StreamingTextures,STATGROUP_Streaming);
 DECLARE_FLOAT_ACCUMULATOR_STAT(TEXT("Streaming Fudge Factor"),STAT_StreamingFudgeFactor,STATGROUP_Streaming);
-
-DECLARE_CYCLE_STAT(TEXT("Rendering Thread Update Time"),STAT_RenderingThreadUpdateTime,STATGROUP_StreamingDetails);
-DECLARE_CYCLE_STAT(TEXT("Rendering Thread Finalize Time"),STAT_RenderingThreadFinalizeTime,STATGROUP_StreamingDetails);
 
 DECLARE_MEMORY_STAT2(TEXT("Static Textures In Memory"),STAT_TotalStaticTextureHeuristicSize,STATGROUP_StreamingDetails,MCR_TexturePool1,FALSE);
 DECLARE_MEMORY_STAT2(TEXT("Dynamic Textures In Memory"),STAT_TotalDynamicHeuristicSize,STATGROUP_StreamingDetails,MCR_TexturePool1,FALSE);
@@ -60,10 +91,6 @@ DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Requests In Update Phase"),STAT_RequestsInU
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Requests in Finalize Phase"),STAT_RequestsInFinalizePhase,STATGROUP_StreamingDetails);
 DECLARE_FLOAT_ACCUMULATOR_STAT(TEXT("Streaming Latency, Average (sec)"),STAT_StreamingLatency,STATGROUP_StreamingDetails);
 DECLARE_FLOAT_ACCUMULATOR_STAT(TEXT("Streaming Bandwidth, Average (MB/s)"),STAT_StreamingBandwidth,STATGROUP_StreamingDetails);
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Growing Reallocations"),STAT_GrowingReallocations,STATGROUP_StreamingDetails);
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Shrinking Reallocations"),STAT_ShrinkingReallocations,STATGROUP_StreamingDetails);
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Full Reallocations"),STAT_FullReallocations,STATGROUP_StreamingDetails);
-DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Failed Reallocations"),STAT_FailedReallocations,STATGROUP_StreamingDetails);
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Panic Defragmentations"),STAT_PanicDefragmentations,STATGROUP_StreamingDetails);
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num Texture Instances"),STAT_NumStreamingTextureInstances,STATGROUP_StreamingDetails);
 DECLARE_DWORD_ACCUMULATOR_STAT(TEXT("Num Lightmap Instances"),STAT_NumStreamingLightmapInstances,STATGROUP_StreamingDetails);
@@ -78,7 +105,6 @@ DOUBLE GStreamingDynamicPrimitivesTime = 0.0;
 -----------------------------------------------------------------------------*/
 
 /** Global streaming manager */
-FStreamingManagerCollection* GStreamingManager;
 
 /** Collection of views that need to be taken into account for streaming. */
 TArray<FStreamingViewInfo> FStreamingManagerBase::CurrentViewInfos;
@@ -150,15 +176,6 @@ FLOAT FStreamingManagerTexture::BandwidthMaximum = 0.0f;
 /** Minimum bandwidth measured since the start of the game.  */
 FLOAT FStreamingManagerTexture::BandwidthMinimum = 0.0f;
 #endif
-
-/**
- * Helper function to flush resource streaming from within Core project.
- */
-void FlushResourceStreaming()
-{
-	RETURN_IF_EXIT_REQUESTED;
-	GStreamingManager->BlockTillAllRequestsFinished();
-}
 
 /**
  * Helper function to map screen texels to a mip level, includes the global bias
@@ -5688,6 +5705,8 @@ INT FStreamingHandlerTextureLevelForced::GetWantedMips2( FStreamingManagerTextur
 	PerfectWantedMips = WantedMipCount;
 	return WantedMipCount;
 }
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	Texture streaming helper structs.

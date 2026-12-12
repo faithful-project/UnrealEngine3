@@ -65,6 +65,11 @@ public:
 	/** Matrix that transforms world-space positions to decal texture coordinates. */
 	FMatrix WorldTexCoordMtx;
 
+#if UE3_RETAIL_TD
+	FMatrix DecalLocalToWorld;
+	FMatrix DecalWorldToLocal;
+#endif
+
 	/** Name of the bone that was hit. */
 	FName HitBone;
 	/** Index of the hit bone. */
@@ -73,6 +78,9 @@ public:
 	INT HitLevelIndex;
 	/** Used to pass information of which BSP nodes where hit */
 	TArray<INT> HitNodeIndices;
+#if UE3_RETAIL_TD
+	TArray<INT> SampleRemapping;
+#endif
 	/** 
 	* If not -1, specifies the fracture static mesh fragment type allowed for projection.
 	* If the index is the core fragment then the decal will only project on core triangles.
@@ -146,6 +154,9 @@ public:
 	FDecalState			DecalState;
 	/** Optional static mesh element for this decal/receiver association */
 	class FStaticMesh*	DecalStaticMesh;
+#if UE3_RETAIL_TD
+	UBOOL bViewCulled = TRUE;
+#endif
 
 	/** 
 	* Default Constructor 
@@ -208,9 +219,21 @@ public:
 	FPackedNormal	TangentX;
 	FPackedNormal	TangentZ;
 
+#if UE3_RETAIL_TD
+	FVector2D		ProjectedTexCoord;
+#endif
+
 	/** Decal vertex light map coordinated.  Added in engine version VER_DECAL_ADDED_DECAL_VERTEX_LIGHTMAP_COORD. */
 	FVector2D		LightMapCoordinate;
+
+#if UE3_RETAIL_TD
+	FVector2D		NormalTransform[2];
+#endif
 };
+
+#if UE3_RETAIL_TD
+static_assert(sizeof(FDecalVertex) == 0x34, "Retail decal vertex stream");
+#endif
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////
 
@@ -310,18 +333,26 @@ public:
 	FDecalRenderData(
 		FLightCacheInterface* InLCI=NULL, 
 		UBOOL bInUsesVertexResources=TRUE, 
-		UBOOL bInUsesIndexResources=TRUE, 
-		const FVertexFactory* InReceiverVertexFactory=NULL
+		UBOOL bInUsesIndexResources=TRUE
+#if !UE3_RETAIL_TD
+		, const FVertexFactory* InReceiverVertexFactory=NULL
+#endif
 		)
 		:	DecalVertexBuffer( this )
+#if !UE3_RETAIL_TD
 		,	DecalVertexFactory( NULL )
 		,	ReceiverVertexFactory( InReceiverVertexFactory )
+#endif
 		,	NumTriangles( 0 )
 		,	NumVerticesInitialized( 0 )
 		,	NumIndicesInitialized( 0 )
 		,	Data( 0 )
 		,	LCI( InLCI )
-		,	bUsesVertexResources( InReceiverVertexFactory ? FALSE : bInUsesVertexResources )
+		,	bUsesVertexResources(
+#if !UE3_RETAIL_TD
+			InReceiverVertexFactory ? FALSE :
+#endif
+			bInUsesVertexResources )
 		,	bUsesIndexResources( bInUsesIndexResources )
 		,	DecalBlendRange(-1.f,1.f)
 		,	InstanceIndex( INDEX_NONE )
@@ -376,9 +407,13 @@ public:
 	/** Vertex buffer. */
 	FDecalVertexBuffer				DecalVertexBuffer;
 
+#if UE3_RETAIL_TD
+	FLocalVertexFactory VertexFactory;
+#else
 	/** Decal vertex factory. */
 	FDecalVertexFactoryBase*		DecalVertexFactory;
 	const FVertexFactory*			ReceiverVertexFactory;
+#endif
 
 	/** New index buffer used in Gemini. */
 	FRawIndexBuffer					IndexBuffer;
@@ -422,8 +457,10 @@ public:
 	/** dot product range for blending decal. Used by the decal vertex factory */
 	FVector2D						DecalBlendRange;
 
+#if !UE3_RETAIL_TD
 	/** Used to remap indices for vertex lighting. */
 	TArray<INT>						SampleRemapping;
+#endif
 
 	/** Instance index, optionally used for components that support mesh instancing */
 	INT								InstanceIndex;
@@ -453,8 +490,10 @@ class FStaticReceiverData
 public:
 	/** The receiving component. */
 	UPrimitiveComponent*	Component;
+#if !UE3_RETAIL_TD
 	/** Component-specific instance index on the receiving component, for instanced primitives */
 	INT						InstanceIndex;
+#endif
 	/** Source vertex data. */
 	TArray<FDecalVertex>	Vertices;
 	/** Index buffer. */
@@ -463,6 +502,7 @@ public:
 	UINT					NumTriangles;
 	/** Lightmap vertex buffer. */
 	FLightMapRef			LightMap1D;
+#if !UE3_RETAIL_TD
 	/** Shadowmap vertex buffers */
 	TArray<UShadowMap1D*>	ShadowMap1D;
 	/** Members available for decal receiver-specific use. */
@@ -473,6 +513,9 @@ public:
 		, NumTriangles( 0 )
 		, Data(0)
 	{}
+#else
+	FStaticReceiverData() : Component(NULL), NumTriangles(0) {}
+#endif
 
 	/**
 	 * FStaticReceiverData serializer.

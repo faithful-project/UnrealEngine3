@@ -89,6 +89,51 @@ enum ERemoveStreamingViews
 /**
  * Helper structure containing all relevant information for streaming.
  */
+#if UE3_RETAIL_TD
+struct FStreamingViewInfo
+{
+	FVector ViewOrigin;
+	FLOAT ScreenSize;
+	FLOAT FOVScreenSize;
+};
+
+struct FStreamingManagerTexture;
+
+struct FStreamingManagerBase
+{
+	virtual ~FStreamingManagerBase() = default;
+	virtual void UpdateResourceStreaming(FLOAT DeltaTime) = 0;
+	virtual void BlockTillAllRequestsFinished() = 0;
+	virtual void NotifyLevelChange() = 0;
+	virtual void SetDisregardWorldResourcesForFrames(INT NumFrames) = 0;
+	virtual FStreamingManagerTexture& GetTextureStreamingManager() = 0;
+
+	void AddViewInformation(const FVector& ViewOrigin, FLOAT ScreenSize, FLOAT FOVScreenSize);
+
+protected:
+	static TArray<FStreamingViewInfo> CurrentViewInfos;
+};
+
+struct FStreamingManagerCollection : public FStreamingManagerBase
+{
+	FStreamingManagerCollection();
+
+	void UpdateResourceStreaming(FLOAT DeltaTime) override;
+	void BlockTillAllRequestsFinished() override;
+	void NotifyLevelChange() override;
+	void SetDisregardWorldResourcesForFrames(INT NumFrames) override;
+	FStreamingManagerTexture& GetTextureStreamingManager() override;
+
+	void AddStreamingManager(FStreamingManagerBase* StreamingManager);
+	void RemoveStreamingManager(FStreamingManagerBase* StreamingManager);
+	void SetNumIterationsForNextFrame(INT Count);
+
+private:
+	TArray<FStreamingManagerBase*> StreamingManagers;
+	INT NumIterations;
+	INT DisableResourceStreamingCount;
+};
+#else
 struct FStreamingViewInfo
 {
 	FStreamingViewInfo( const FVector& InViewOrigin, FLOAT InScreenSize, FLOAT InFOVScreenSize, FLOAT InBoostFactor, UBOOL bInOverrideLocation, FLOAT InDuration )
@@ -430,6 +475,8 @@ protected:
  * Streaming manager collection, routing function calls to streaming managers that have been added
  * via AddStreamingManager.
  */
+struct FStreamingManagerTexture;
+
 struct FStreamingManagerCollection : public FStreamingManagerBase
 {
 	/** Default constructor, initializing all member variables. */
@@ -599,9 +646,16 @@ protected:
 	FLOAT LoadMapTimeLimit;
 };
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	Texture streaming helper structs.
 -----------------------------------------------------------------------------*/
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void LoadRetailTextureStreamingConfig(const TCHAR* IniFilename);
+UBOOL IsRetailLightMapStreamingEnabled();
+#endif
 
 /**
  * Structure containing all information needed for determining the screen space
@@ -774,6 +828,50 @@ struct FStreamableTextureInstance4
 /**
  * Streaming manager dealing with textures.
  */
+#if UE3_RETAIL_TD
+struct FStreamingManagerTexture : public FStreamingManagerBase
+{
+	FStreamingManagerTexture();
+
+	void UpdateResourceStreaming(FLOAT DeltaTime) override;
+	void BlockTillAllRequestsFinished() override;
+	void NotifyLevelChange() override;
+	void SetDisregardWorldResourcesForFrames(INT NumFrames) override;
+	FStreamingManagerTexture& GetTextureStreamingManager() override { return *this; }
+
+	void AddTextureStreamingHandler(FStreamingHandlerTextureBase* Handler);
+	void RemoveTextureStreamingHandler(FStreamingHandlerTextureBase* Handler);
+	void BeginRequestedMipBatch();
+	void QueueRequestedMipChange(UTexture2D& Texture);
+	void OrderRequestedMipBatch();
+	UBOOL ProcessRequestedMipBatch();
+	INT GetRequestedMipBatchRemaining() const;
+	void SetPauseNormalStreaming(UBOOL bEnabled);
+private:
+	TArray<FStreamingHandlerTextureBase*> TextureStreamingHandlers;
+	INT RemainingTicksToDisregardWorldTextures;
+	INT RemainingTicksToSuspendActivity;
+	FLOAT FudgeFactor;
+	FLOAT FudgeFactorRateOfChange;
+	DOUBLE LastLevelChangeTime;
+	UBOOL bUseMinRequestLimit;
+	FLOAT LastFullIterationTime;
+	FLOAT CurrentFullIterationTime;
+	INT MemoryHysteresisLimit;
+	INT MemoryDropMipLevelsLimit;
+	INT MemoryStopIncreasingLimit;
+	INT MemoryStopStreamingLimit;
+	FLOAT MinFudgeFactor;
+	FLOAT FudgeFactorIncreaseRateOfChange;
+	FLOAT FudgeFactorDecreaseRateOfChange;
+	INT MinRequestedMipsToConsider;
+	FLOAT MinTimeToGuaranteeMinMipCount;
+	FLOAT MaxTimeToGuaranteeMinMipCount;
+	TArray<UTexture2D*> RequestedMipBatch;
+	INT InitialRequestedMipCount = INDEX_NONE;
+	UBOOL bPauseNormalStreaming = FALSE;
+};
+#else
 struct FStreamingManagerTexture : public FStreamingManagerBase
 {
 	/** Constructor, initializing all members */
@@ -1377,6 +1475,8 @@ protected:
 #endif
 };
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	Texture streaming handler.
 -----------------------------------------------------------------------------*/
@@ -1386,6 +1486,10 @@ protected:
  */
 struct FStreamingHandlerTextureBase
 {
+#if UE3_RETAIL_TD
+	virtual INT GetWantedMips(UTexture2D& Texture, const TArray<FStreamingViewInfo>& Views,
+		FLOAT FudgeFactor, INT MaxMips) = 0;
+#else
 	/**
 	 * Returns mip count wanted by this handler for the passed in texture. 
 	 * 
@@ -1396,6 +1500,7 @@ struct FStreamingHandlerTextureBase
 	 * @return	Number of miplevels that should be streamed in or INDEX_NONE if texture isn't handled by this handler.
 	 */
 	virtual INT GetWantedMips( FStreamingManagerTexture& StreamingManager, FStreamingTexture& StreamingTexture, INT& OptimalWantedMips, FLOAT& MinDistance ) = 0;
+#endif
 };
 
 /**
@@ -1403,6 +1508,10 @@ struct FStreamingHandlerTextureBase
  */
 struct FStreamingHandlerTextureStatic : public FStreamingHandlerTextureBase
 {
+#if UE3_RETAIL_TD
+	INT GetWantedMips(UTexture2D& Texture, const TArray<FStreamingViewInfo>& Views,
+		FLOAT FudgeFactor, INT MaxMips) override;
+#else
 	/**
 	 * Returns mip count wanted by this handler for the passed in texture. 
 	 * 
@@ -1424,11 +1533,13 @@ struct FStreamingHandlerTextureStatic : public FStreamingHandlerTextureBase
 	 * @return	Number of miplevels that should be streamed in or INDEX_NONE if texture isn't handled by this handler.
 	 */
 	INT GetWantedMips2( FStreamingManagerTexture& StreamingManager, FStreamingTexture& StreamingTexture, INT& OptimalWantedMips, FLOAT& MinDistance );
+#endif
 };
 
 /**
  * Streaming handler that bases its decision on the last render time.
  */
+#if !UE3_RETAIL_TD
 struct FStreamingHandlerTextureLastRender : public FStreamingHandlerTextureBase
 {
 	/**
@@ -1442,12 +1553,17 @@ struct FStreamingHandlerTextureLastRender : public FStreamingHandlerTextureBase
 	 */
 	virtual INT GetWantedMips( FStreamingManagerTexture& StreamingManager, FStreamingTexture& StreamingTexture, INT& OptimalWantedMips, FLOAT& MinDistance );
 };
+#endif
 
 /**
  *	Streaming handler that bases its decision on the bForceMipStreaming flag in PrimitiveComponent.
  */
 struct FStreamingHandlerTextureLevelForced : public FStreamingHandlerTextureBase
 {
+#if UE3_RETAIL_TD
+	INT GetWantedMips(UTexture2D& Texture, const TArray<FStreamingViewInfo>& Views,
+		FLOAT FudgeFactor, INT MaxMips) override;
+#else
 	/**
 	 * Returns mip count wanted by this handler for the passed in texture. 
 	 * 
@@ -1469,4 +1585,5 @@ struct FStreamingHandlerTextureLevelForced : public FStreamingHandlerTextureBase
 	 * @return	Number of miplevels that should be streamed in or INDEX_NONE if texture isn't handled by this handler.
 	 */
 	INT GetWantedMips2( FStreamingManagerTexture& StreamingManager, FStreamingTexture& StreamingTexture, INT& PerfectWantedMips, FLOAT& MinDistance );
+#endif
 };

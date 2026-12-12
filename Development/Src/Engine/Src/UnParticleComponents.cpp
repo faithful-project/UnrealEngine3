@@ -7,23 +7,137 @@
 #include "EngineParticleClasses.h"
 #include "EngineMaterialClasses.h"
 #include "LevelUtils.h"
-#if WITH_NOVODEX
-#include "UnNovodexSupport.h"
-#endif
 
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineAnimClasses.h"
 #include "DynamicLightEnvironmentComponent.h"
 
 IMPLEMENT_CLASS(AEmitter);
+#if !UE3_RETAIL_TD
 IMPLEMENT_CLASS(AEmitterCameraLensEffectBase);
+#endif
 
 IMPLEMENT_CLASS(UParticleSystem);
-IMPLEMENT_CLASS(UParticleEmitter);
-IMPLEMENT_CLASS(UParticleSpriteEmitter);
 IMPLEMENT_CLASS(UParticleSystemComponent);
-IMPLEMENT_CLASS(UParticleLODLevel);
+#if !UE3_RETAIL_TD
 IMPLEMENT_CLASS(UParticleSystemReplay);
+#endif
+
+#if UE3_RETAIL_TD && defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+
+static_assert(sizeof(AActor) == 0x1c0, "Retail actor base");
+static_assert(sizeof(AEmitter) == 0x1c8, "Retail emitter actor");
+static_assert(offsetof(AEmitter, ParticleSystemComponent) == 0x1c0, "Retail emitter owner");
+static_assert(sizeof(UParticleSystem) == 0xe4, "Retail particle system");
+
+namespace
+{
+	struct FParticleNative
+	{
+		const TCHAR* Name;
+		Native Callback;
+	};
+
+	template <INT N>
+	const Native* FindParticleNative(const TCHAR* Name, const FParticleNative (&Table)[N])
+	{
+		for (INT Index = 0; Index < N; ++Index)
+		{
+			if (appStrcmp(Name, Table[Index].Name) == 0)
+			{
+				return &Table[Index].Callback;
+			}
+		}
+		return NULL;
+	}
+
+#define PARTICLE_NATIVE(Owner, Method) { TEXT("int" #Owner "exec" #Method), static_cast<Native>(&Owner::exec##Method) }
+	const Native* FindEmitterNative(const TCHAR* Name)
+	{
+		static const FParticleNative Table[] = {
+			PARTICLE_NATIVE(AEmitter, SetTemplate),
+		};
+		return FindParticleNative(Name, Table);
+	}
+
+	const Native* FindParticleSystemNative(const TCHAR* Name)
+	{
+		static const FParticleNative Table[] = {
+			PARTICLE_NATIVE(UParticleSystem, SetLODDistance),
+			PARTICLE_NATIVE(UParticleSystem, SetCurrentLODMethod),
+			PARTICLE_NATIVE(UParticleSystem, GetLODDistance),
+			PARTICLE_NATIVE(UParticleSystem, GetLODLevelCount),
+			PARTICLE_NATIVE(UParticleSystem, GetCurrentLODMethod),
+		};
+		return FindParticleNative(Name, Table);
+	}
+
+	const Native* FindParticleSystemComponentNative(const TCHAR* Name)
+	{
+		static const FParticleNative Table[] = {
+			PARTICLE_NATIVE(UParticleSystemComponent, ResetToDefaults),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetActive),
+			PARTICLE_NATIVE(UParticleSystemComponent, ClearParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetMaterialParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetActorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetColorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetVectorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetFloatParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetMaterialParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetActorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetColorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetVectorParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetFloatParameter),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetEditorLODLevel),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetLODLevel),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetEditorLODLevel),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetLODLevel),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamTargetStrength),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamTargetTangent),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamTargetPoint),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamSourceStrength),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamSourceTangent),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamSourcePoint),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamDistance),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamEndPoint),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamTessellationFactor),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetBeamType),
+			PARTICLE_NATIVE(UParticleSystemComponent, RewindEmitterInstances),
+			PARTICLE_NATIVE(UParticleSystemComponent, RewindEmitterInstance),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetKillOnCompleted),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetKillOnDeactivate),
+			PARTICLE_NATIVE(UParticleSystemComponent, GetSkipUpdateDynamicDataDuringTick),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetSkipUpdateDynamicDataDuringTick),
+			PARTICLE_NATIVE(UParticleSystemComponent, KillParticlesForced),
+			PARTICLE_NATIVE(UParticleSystemComponent, DeactivateSystem),
+			PARTICLE_NATIVE(UParticleSystemComponent, ActivateSystem),
+			PARTICLE_NATIVE(UParticleSystemComponent, SetTemplate),
+		};
+		return FindParticleNative(Name, Table);
+	}
+
+#undef PARTICLE_NATIVE
+}
+
+void InitializeRetailEmitterRegistrant(INT& Lookup)
+{
+	AEmitter::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindEmitterNative);
+}
+
+void InitializeRetailParticleSystemRegistrant(INT& Lookup)
+{
+	UParticleSystem::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindParticleSystemNative);
+}
+
+void InitializeRetailParticleSystemComponentRegistrant(INT& Lookup)
+{
+	UParticleSystemComponent::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindParticleSystemComponentNative);
+}
+#endif
 
 /** Whether to allow particle systems to perform work. */
 UBOOL GIsAllowingParticles = TRUE;
@@ -481,6 +595,7 @@ void Particle_ModifyVectorDistribution(UDistributionVector* pkDistribution, FVec
 /*-----------------------------------------------------------------------------
 	AEmitter implementation.
 -----------------------------------------------------------------------------*/
+#if !UE3_RETAIL_TD
 void AEmitter::Spawned()
 {
 	Super::Spawned();
@@ -520,6 +635,7 @@ void AEmitter::PostBeginPlay()
 UBOOL AEmitter::Tick( FLOAT DeltaTime, enum ELevelTick TickType )
 {
 	UBOOL bResult = Super::Tick(DeltaTime, TickType);
+#if !UE3_RETAIL_TD
 	if (bResult)
 	{
 		// Process events here...
@@ -620,8 +736,11 @@ UBOOL AEmitter::Tick( FLOAT DeltaTime, enum ELevelTick TickType )
 		}
 	}
 
+#endif
 	return bResult;
 }
+
+#endif
 
 void AEmitter::SetTemplate(UParticleSystem* NewTemplate, UBOOL bDestroyOnFinish)
 {
@@ -629,10 +748,12 @@ void AEmitter::SetTemplate(UParticleSystem* NewTemplate, UBOOL bDestroyOnFinish)
 	{
 		FComponentReattachContext ReattachContext(ParticleSystemComponent);
 		ParticleSystemComponent->SetTemplate(NewTemplate);
+#if !UE3_RETAIL_TD
 		if (bPostUpdateTickGroup)
 		{
 			ParticleSystemComponent->SetTickGroup(TG_PostUpdateWork);
 		}
+#endif
 	}
 	bDestroyOnSystemFinish = bDestroyOnFinish;
 }
@@ -645,7 +766,7 @@ void AEmitter::AutoPopulateInstanceProperties()
 	}
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 void AEmitter::CheckForErrors()
 {
 	Super::CheckForErrors();
@@ -656,7 +777,13 @@ void AEmitter::CheckForErrors()
 	{
 		if ( ParticleSystemComponent == NULL )
 		{
+#if UE3_RETAIL_TD
+			GWarn->MapCheck_Add(MCTYPE_WARNING, this, *FString::Printf(
+				TEXT("%s : Emitter actor has NULL ParticleSystemComponent property - please delete!"), *GetName()),
+				TEXT("ParticleSystemComponentNull"));
+#else
 			GWarn->MapCheck_Add( MCTYPE_WARNING, this, *FString::Printf( LocalizeSecure( LocalizeUnrealEd( "MapCheck_Message_ParticleSystemComponentNull" ), *GetName() ) ), TEXT( "ParticleSystemComponentNull" ) );
+#endif
 		}
 	}
 }
@@ -749,1967 +876,6 @@ static FColor* GetLevelColor(UParticleSystemComponent* Component)
 	}
 
 	return LevelColor;
-}
-
-/*-----------------------------------------------------------------------------
-	UParticleLODLevel implementation.
------------------------------------------------------------------------------*/
-void UParticleLODLevel::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-void UParticleLODLevel::PostLoad()
-{
-	Super::PostLoad();
-
-#if WITH_EDITORONLY_DATA
-	ULinkerLoad* LODLinkerLoad = GetLinker();
-	if (LODLinkerLoad && (LODLinkerLoad->Ver() < VER_PARTICLE_SPAWN_AND_BURST_MOVE))
-	{
-		ConvertToSpawnModule();
-	}
-	
-	if (LODLinkerLoad && (LODLinkerLoad->Ver() < VER_PARTICLE_LOD_DIST_FIXUP))
-	{
-		// Fix-up the distributions...
-		if (RequiredModule->SpawnRate.Distribution)
-		{
-			UObject* DArchetype = RequiredModule->SpawnRate.Distribution->GetArchetype();
-			while (DArchetype && (DArchetype->IsTemplate() == FALSE))
-			{
-				DArchetype = DArchetype->GetArchetype();
-			}
-
-			if (DArchetype)
-			{
-				if (DArchetype != RequiredModule->SpawnRate.Distribution->GetArchetype())
-				{
-					RequiredModule->SpawnRate.Distribution->SetArchetype(DArchetype);
-					MarkPackageDirty();
-				}
-			}
-			else
-			{
-				warnf(TEXT("Unable to find valid archetype for RequiredModule"));
-			}
-		}
-
-		if (SpawnModule)
-		{
-			if (SpawnModule->Rate.Distribution)
-			{
-				UObject* DArchetype = SpawnModule->Rate.Distribution->GetArchetype();
-				while (DArchetype && (DArchetype->IsTemplate() == FALSE))
-				{
-					DArchetype = DArchetype->GetArchetype();
-				}
-
-				if (DArchetype)
-				{
-					if (DArchetype != SpawnModule->Rate.Distribution->GetArchetype())
-					{
-						SpawnModule->Rate.Distribution->SetArchetype(DArchetype);
-						MarkPackageDirty();
-					}
-				}
-				else
-				{
-					warnf(TEXT("Unable to find valid archetype for SpawnModule"));
-				}
-			}
-		}
-	}
-
-	checkf(SpawnModule, TEXT("Missing spawn module on %s (%s)"), *(GetPathName()), 
-		(GetOuter() ? (GetOuter()->GetOuter() ? *(GetOuter()->GetOuter()->GetPathName()) : *(GetOuter()->GetPathName())) : TEXT("???")));
-	if (LODLinkerLoad && (LODLinkerLoad->Ver() < VER_PARTICLE_BURST_LIST_ZERO))
-	{
-		for (INT BurstIndex = 0; BurstIndex < SpawnModule->BurstList.Num(); BurstIndex++)
-		{
-			if (SpawnModule->BurstList(BurstIndex).CountLow == 0)
-			{
-				SpawnModule->BurstList(BurstIndex).CountLow = -1;
-				MarkPackageDirty();
-			}
-		}
-	}
-
-	if (LODLinkerLoad && (LODLinkerLoad->Ver() < VER_RIBBON_EMITTERS_SPAWNRATE))
-	{
-		// need to make sure existing ribbons disable processing of spawn rate
-		UParticleModuleTypeDataRibbon* RibbonTypeData = Cast<UParticleModuleTypeDataRibbon>(TypeDataModule);
-		if (RibbonTypeData)
-		{
-			// See if there are any spawn per unit modules in this LOD...
-			for (INT ModuleIdx = 0; ModuleIdx < Modules.Num(); ModuleIdx++)
-			{
-				UParticleModuleSpawnPerUnit* SpawnPerUnitModule = Cast<UParticleModuleSpawnPerUnit>(Modules(ModuleIdx));
-				if (SpawnPerUnitModule)
-				{
-					SpawnPerUnitModule->bProcessSpawnRate = FALSE;
-					SpawnPerUnitModule->bProcessBurstList = FALSE;
-				}
-			}
-		}
-	}
-#endif // WITH_EDITORONLY_DATA
-
-	// Fix up emitters that have bEnabled flag set incorrectly
-	if (RequiredModule)
-	{
-		RequiredModule->ConditionalPostLoad();
-		if (RequiredModule->bEnabled != bEnabled)
-		{
-			RequiredModule->bEnabled = bEnabled;
-		}
-	}
-}
-
-void UParticleLODLevel::UpdateModuleLists()
-{
-	SpawningModules.Empty();
-	SpawnModules.Empty();
-	UpdateModules.Empty();
-	OrbitModules.Empty();
-	EventReceiverModules.Empty();
-	EventGenerator = NULL;
-
-	UParticleModule* Module;
-	INT TypeDataModuleIndex = -1;
-
-	for (INT i = 0; i < Modules.Num(); i++)
-	{
-		Module = Modules(i);
-		if (!Module)
-		{
-			continue;
-		}
-
-		if (Module->bSpawnModule)
-		{
-			SpawnModules.AddItem(Module);
-		}
-		if (Module->bUpdateModule || Module->bFinalUpdateModule)
-		{
-			UpdateModules.AddItem(Module);
-		}
-
-		if (Module->IsA(UParticleModuleTypeDataBase::StaticClass()))
-		{
-			TypeDataModule = Module;
-			if (!Module->bSpawnModule && !Module->bUpdateModule)
-			{
-				// For now, remove it from the list and set it as the TypeDataModule
-				TypeDataModuleIndex = i;
-			}
-		}
-		else
-		if (Module->IsA(UParticleModuleSpawnBase::StaticClass()))
-		{
-			UParticleModuleSpawnBase* SpawnBase = Cast<UParticleModuleSpawnBase>(Module);
-			SpawningModules.AddItem(SpawnBase);
-		}
-		else
-		if (Module->IsA(UParticleModuleOrbit::StaticClass()))
-		{
-			UParticleModuleOrbit* Orbit = Cast<UParticleModuleOrbit>(Module);
-			OrbitModules.AddItem(Orbit);
-		}
-		else
-		if (Module->IsA(UParticleModuleEventGenerator::StaticClass()))
-		{
-			EventGenerator = Cast<UParticleModuleEventGenerator>(Module);
-		}
-		else
-		if (Module->IsA(UParticleModuleEventReceiverBase::StaticClass()))
-		{
-			UParticleModuleEventReceiverBase* Event = Cast<UParticleModuleEventReceiverBase>(Module);
-			EventReceiverModules.AddItem(Event);
-		}
-	}
-
-	if (EventGenerator)
-	{
-		// Force the event generator module to the top of the module stack...
-		Modules.RemoveSingleItem(EventGenerator);
-		Modules.InsertItem(EventGenerator, 0);
-	}
-
-	if (TypeDataModuleIndex != -1)
-	{
-		Modules.Remove(TypeDataModuleIndex);
-	}
-
-	if (TypeDataModule /**&& (Level == 0)**/)
-	{
-		UParticleModuleTypeDataMesh* MeshTD = Cast<UParticleModuleTypeDataMesh>(TypeDataModule);
-		if (MeshTD)
-		{
-			if (MeshTD->Mesh)
-			{
-				if (MeshTD->Mesh->LODModels(0).Elements.Num())
-				{
-					UParticleSpriteEmitter* SpriteEmitter = Cast<UParticleSpriteEmitter>(GetOuter());
-					if (SpriteEmitter && (MeshTD->bOverrideMaterial == FALSE))
-					{
-						FStaticMeshElement&	Element = MeshTD->Mesh->LODModels(0).Elements(0);
-						if (Element.Material)
-						{
-							RequiredModule->Material = Element.Material;
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
-/**
- */
-UBOOL UParticleLODLevel::GenerateFromLODLevel(UParticleLODLevel* SourceLODLevel, FLOAT Percentage, UBOOL bGenerateModuleData)
-{
-	// See if there are already modules in place
-	if (Modules.Num() > 0)
-	{
-		debugf(TEXT("ERROR? - GenerateFromLODLevel - modules already present!"));
-		return FALSE;
-	}
-
-	UBOOL	bResult	= TRUE;
-
-	// Allocate slots in the array...
-	Modules.InsertZeroed(0, SourceLODLevel->Modules.Num());
-
-	// Set the enabled flag
-	bEnabled = SourceLODLevel->bEnabled;
-
-	// Set up for undo/redo!
-	SetFlags(RF_Transactional);
-
-	// Required module...
-	RequiredModule = CastChecked<UParticleModuleRequired>(
-		SourceLODLevel->RequiredModule->GenerateLODModule(SourceLODLevel, this, Percentage, bGenerateModuleData));
-
-	// Spawn module...
-	SpawnModule = CastChecked<UParticleModuleSpawn>(
-		SourceLODLevel->SpawnModule->GenerateLODModule(SourceLODLevel, this, Percentage, bGenerateModuleData));
-
-	// TypeData module, if present...
-	if (SourceLODLevel->TypeDataModule)
-	{
-		TypeDataModule = SourceLODLevel->TypeDataModule->GenerateLODModule(SourceLODLevel, this, Percentage, bGenerateModuleData);
-	}
-
-	// The remaining modules...
-	for (INT ModuleIndex = 0; ModuleIndex < SourceLODLevel->Modules.Num(); ModuleIndex++)
-	{
-		if (SourceLODLevel->Modules(ModuleIndex))
-		{
-			Modules(ModuleIndex) = SourceLODLevel->Modules(ModuleIndex)->GenerateLODModule(SourceLODLevel, this, Percentage, bGenerateModuleData);
-		}
-		else
-		{
-			Modules(ModuleIndex) = NULL;
-		}
-	}
-
-	return bResult;
-}
-
-/**
- *	CalculateMaxActiveParticleCount
- *	Determine the maximum active particles that could occur with this emitter.
- *	This is to avoid reallocation during the life of the emitter.
- *
- *	@return		The maximum active particle count for the LOD level.
- */
-INT	UParticleLODLevel::CalculateMaxActiveParticleCount()
-{
-	check(RequiredModule != NULL);
-
-	// Determine the lifetime for particles coming from the emitter
-	FLOAT ParticleLifetime = 0.0f;
-	FLOAT MaxSpawnRate = SpawnModule->GetEstimatedSpawnRate();
-	INT MaxBurstCount = SpawnModule->GetMaximumBurstCount();
-	for (INT ModuleIndex = 0; ModuleIndex < Modules.Num(); ModuleIndex++)
-	{
-		UParticleModuleLifetimeBase* LifetimeMod = Cast<UParticleModuleLifetimeBase>(Modules(ModuleIndex));
-		if (LifetimeMod != NULL)
-		{
-			ParticleLifetime += LifetimeMod->GetMaxLifetime();
-		}
-
-		UParticleModuleSpawnBase* SpawnMod = Cast<UParticleModuleSpawnBase>(Modules(ModuleIndex));
-		if (SpawnMod != NULL)
-		{
-			MaxSpawnRate += SpawnMod->GetEstimatedSpawnRate();
-			MaxBurstCount += SpawnMod->GetMaximumBurstCount();
-		}
-	}
-
-	// Determine the maximum duration for this particle system
-	FLOAT MaxDuration = 0.0f;
-	FLOAT TotalDuration = 0.0f;
-	INT TotalLoops = 0;
-	if (RequiredModule != NULL)
-	{
-		// We don't care about delay wrt spawning...
-		MaxDuration = Max<FLOAT>(RequiredModule->EmitterDuration, RequiredModule->EmitterDurationLow);
-		TotalLoops = RequiredModule->EmitterLoops;
-		TotalDuration = MaxDuration * TotalLoops;
-	}
-
-	// Determine the max
-	INT MaxAPC = 0;
-
-	if (TotalDuration != 0.0f)
-	{
-		if (TotalLoops == 1)
-		{
-			// Special case for one loop... 
-			if (ParticleLifetime < MaxDuration)
-			{
-				MaxAPC += appCeil(ParticleLifetime * MaxSpawnRate);
-			}
-			else
-			{
-				MaxAPC += appCeil(MaxDuration * MaxSpawnRate);
-			}
-			// Safety zone...
-			MaxAPC += 1;
-			// Add in the bursts...
-			MaxAPC += MaxBurstCount;
-		}
-		else
-		{
-			if (ParticleLifetime < MaxDuration)
-			{
-				MaxAPC += appCeil(ParticleLifetime * MaxSpawnRate);
-			}
-			else
-			{
-				MaxAPC += (appCeil(appCeil(MaxDuration * MaxSpawnRate) * ParticleLifetime));
-			}
-			// Safety zone...
-			MaxAPC += 1;
-			// Add in the bursts...
-			MaxAPC += MaxBurstCount;
-			if (ParticleLifetime > MaxDuration)
-			{
-				MaxAPC += MaxBurstCount * appCeil(ParticleLifetime - MaxDuration);
-			}
-		}
-	}
-	else
-	{
-		// We are infinite looping... 
-		// Single loop case is all we will worry about. Safer base estimate - but not ideal.
-		if (ParticleLifetime < MaxDuration)
-		{
-			MaxAPC += appCeil(ParticleLifetime * appCeil(MaxSpawnRate));
-		}
-		else
-		{
-			if (ParticleLifetime != 0.0f)
-			{
-				if (ParticleLifetime <= MaxDuration)
-				{
-					MaxAPC += appCeil(MaxDuration * MaxSpawnRate);
-				}
-				else //if (ParticleLifetime > MaxDuration)
-				{
-					MaxAPC += appCeil(MaxDuration * MaxSpawnRate) * ParticleLifetime;
-				}
-			}
-			else
-			{
-				// No lifetime, no duration...
-				MaxAPC += appCeil(MaxSpawnRate);
-			}
-		}
-		// Safety zone...
-		MaxAPC += Max<INT>(appCeil(MaxSpawnRate * 0.032f), 2);
-		// Burst
-		MaxAPC += MaxBurstCount;
-	}
-
-	PeakActiveParticles = MaxAPC;
-
-	return MaxAPC;
-}
-
-/**
- *	Update to the new SpawnModule method
- */
-void UParticleLODLevel::ConvertToSpawnModule()
-{
-	// Move the required module SpawnRate and Burst information to a new SpawnModule.
-	if (SpawnModule)
-	{
-//		warnf(TEXT("LOD Level already has a spawn module!"));
-		return;
-	}
-
-	UParticleEmitter* EmitterOuter = CastChecked<UParticleEmitter>(GetOuter());
-	SpawnModule = ConstructObject<UParticleModuleSpawn>(UParticleModuleSpawn::StaticClass(), EmitterOuter->GetOuter());
-	check(SpawnModule);
-
-	// First the SpawnRate...
-	SpawnModule->Rate = RequiredModule->SpawnRate;
-
-	UDistributionFloat* SourceDist = RequiredModule->SpawnRate.Distribution;
-	if (SourceDist)
-	{
-		SpawnModule->Rate.Distribution = Cast<UDistributionFloat>(UObject::StaticDuplicateObject(SourceDist, SourceDist, SpawnModule, TEXT("None")));
-		SpawnModule->Rate.Distribution->bIsDirty = TRUE;
-	}
-
-	// Now the burst list.
-	INT BurstCount = RequiredModule->BurstList.Num();
-	if (BurstCount > 0)
-	{
-		SpawnModule->BurstList.AddZeroed(BurstCount);
-		for (INT BurstIndex = 0; BurstIndex < BurstCount; BurstIndex++)
-		{
-			SpawnModule->BurstList(BurstIndex).Count = RequiredModule->BurstList(BurstIndex).Count;
-			SpawnModule->BurstList(BurstIndex).CountLow = RequiredModule->BurstList(BurstIndex).CountLow;
-			SpawnModule->BurstList(BurstIndex).Time = RequiredModule->BurstList(BurstIndex).Time;
-		}
-	}
-
-	MarkPackageDirty();
-}
-
-/**
- *	Return the index of the given module if it is contained in the LOD level
- */
-INT UParticleLODLevel::GetModuleIndex(UParticleModule* InModule)
-{
-	if (InModule)
-	{
-		if (InModule == RequiredModule)
-		{
-			return INDEX_REQUIREDMODULE;
-		}
-		else if (InModule == SpawnModule)
-		{
-			return INDEX_SPAWNMODULE;
-		}
-		else if (InModule == TypeDataModule)
-		{
-			return INDEX_TYPEDATAMODULE;
-		}
-		else
-		{
-			for (INT ModuleIndex = 0; ModuleIndex < Modules.Num(); ModuleIndex++)
-			{
-				if (InModule == Modules(ModuleIndex))
-				{
-					return ModuleIndex;
-				}
-			}
-		}
-	}
-
-	return INDEX_NONE;
-}
-
-/**
- *	Return the module at the given index if it is contained in the LOD level
- */
-UParticleModule* UParticleLODLevel::GetModuleAtIndex(INT InIndex)
-{
-	// 'Normal' modules
-	if (InIndex > INDEX_NONE)
-	{
-		if (InIndex < Modules.Num())
-		{
-			return Modules(InIndex);
-		}
-
-		return NULL;
-	}
-
-	switch (InIndex)
-	{
-	case INDEX_REQUIREDMODULE:		return RequiredModule;
-	case INDEX_SPAWNMODULE:			return SpawnModule;
-	case INDEX_TYPEDATAMODULE:		return TypeDataModule;
-	}
-
-	return NULL;
-}
-
-/**
- *	Sets the LOD 'Level' to the given value, properly updating the modules LOD validity settings.
- *	This function assumes that any error-checking of values was done by the caller!
- *	It also assumes that when inserting an LOD level, indices will be shifted from lowest to highest...
- *	When removing one, the will go from highest to lowest.
- */
-void UParticleLODLevel::SetLevelIndex(INT InLevelIndex)
-{
-	// Remove the 'current' index from the validity flags and set the new one.
-	RequiredModule->LODValidity &= ~(1 << Level);
-	RequiredModule->LODValidity |= (1 << InLevelIndex);
-	SpawnModule->LODValidity &= ~(1 << Level);
-	SpawnModule->LODValidity |= (1 << InLevelIndex);
-	if (TypeDataModule)
-	{
-		TypeDataModule->LODValidity &= ~(1 << Level);
-		TypeDataModule->LODValidity |= (1 << InLevelIndex);
-	}
-	for (INT ModuleIndex = 0; ModuleIndex < Modules.Num(); ModuleIndex++)
-	{
-		UParticleModule* CheckModule = Modules(ModuleIndex);
-		if (CheckModule)
-		{
-			CheckModule->LODValidity &= ~(1 << Level);
-			CheckModule->LODValidity |= (1 << InLevelIndex);
-		}
-	}
-
-	Level = InLevelIndex;
-}
-
-/**
- *	Return TRUE if the given module is editable for this LOD level.
- *	
- *	@param	InModule	The module of interest.
- *	@return	TRUE		If it is editable for this LOD level.
- *			FALSE		If it is not.
- */
-UBOOL UParticleLODLevel::IsModuleEditable(UParticleModule* InModule)
-{
-	// If the module validity flag is not set for this level, it is not editable.
-	if ((InModule->LODValidity & (1 << Level)) == 0)
-	{
-		return FALSE;
-	}
-
-	// If the module is shared w/ higher LOD levels, then it is not editable...
-	INT Validity = 0;
-	if (Level > 0)
-	{
-		INT Check = Level - 1;
-		while (Check >= 0)
-		{
-			Validity |= (1 << Check);
-			Check--;
-		}
-
-		if ((Validity & InModule->LODValidity) != 0)
-		{
-			return FALSE;
-		}
-	}
-
-	return TRUE;
-}
-
-/*-----------------------------------------------------------------------------
-	UParticleEmitter implementation.
------------------------------------------------------------------------------*/
-FParticleEmitterInstance* UParticleEmitter::CreateInstance(UParticleSystemComponent* InComponent)
-{
-	appErrorf(TEXT("UParticleEmitter::CreateInstance is pure virtual")); 
-	return NULL; 
-}
-
-void UParticleEmitter::UpdateModuleLists()
-{
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			LODLevel->UpdateModuleLists();
-		}
-	}
-}
-
-/**
- *	Helper function for fixing up LODValidity issues on particle modules...
- *
- *	@param	LODIndex		The index of the LODLevel the module is from.
- *	@param	ModuleIndex		The index of the module being checked.
- *	@param	Emitter			The emitter owner.
- *	@param	CurrModule		The module being checked.
- *
- *	@return	 0		If there was no problem.
- *			 1		If there was a problem and it was fixed.
- *			-1		If there was a problem that couldn't be fixed.
- */
-INT ParticleEmitterHelper_FixupModuleLODErrors( INT LODIndex, INT ModuleIndex, 
-	const UParticleEmitter* Emitter, UParticleModule* CurrModule )
-{
-	INT Result = 1;
-	UBOOL bIsDirty = FALSE;
-
-	UObject* ModuleOuter = CurrModule->GetOuter();
-	UObject* EmitterOuter = Emitter->GetOuter();
-	if (ModuleOuter != EmitterOuter)
-	{
-		// Module has an incorrect outer
-		CurrModule->Rename(NULL, EmitterOuter, REN_ForceNoResetLoaders|REN_DoNotDirty);
-		bIsDirty = TRUE;
-	}
-
-	if (CurrModule->LODValidity == 0)
-	{
-		// Immediately tag it for this lod level...
-		CurrModule->LODValidity = (1 << LODIndex);
-		bIsDirty = TRUE;
-	}
-	else
-	if (CurrModule->IsUsedInLODLevel(LODIndex) == FALSE)
-	{
-		// Why was this even called here?? 
-		// The assumption is that it should be called for the module in the given lod level...
-		// So, we will tag it with this index.
-		CurrModule->LODValidity |= (1 << LODIndex);
-		bIsDirty = TRUE;
-	}
-
-	if (LODIndex > 0)
-	{
-		INT CheckIndex = LODIndex - 1;
-		while (CheckIndex >= 0)
-		{
-			if (CurrModule->IsUsedInLODLevel(CheckIndex))
-			{
-				// Ensure that it is the same as the one it THINKS it is shared with...
-				UParticleLODLevel* CheckLODLevel = Emitter->LODLevels(CheckIndex);
-
-				if (CurrModule->IsA(UParticleModuleSpawn::StaticClass()))
-				{
-					if (CheckLODLevel->SpawnModule != CurrModule)
-					{
-						// Fix it up... Turn off the higher LOD flag
-						CurrModule->LODValidity &= ~(1 << CheckIndex);
-						bIsDirty = TRUE;
-					}
-				}
-				else
-				if (CurrModule->IsA(UParticleModuleRequired::StaticClass()))
-				{
-					if (CheckLODLevel->RequiredModule != CurrModule)
-					{
-						// Fix it up... Turn off the higher LOD flag
-						CurrModule->LODValidity &= ~(1 << CheckIndex);
-						bIsDirty = TRUE;
-					}
-				}
-				else
-				if (CurrModule->IsA(UParticleModuleTypeDataBase::StaticClass()))
-				{
-					if (CheckLODLevel->TypeDataModule != CurrModule)
-					{
-						// Fix it up... Turn off the higher LOD flag
-						CurrModule->LODValidity &= ~(1 << CheckIndex);
-						bIsDirty = TRUE;
-					}
-				}
-				else
-				{
-					if (ModuleIndex >= CheckLODLevel->Modules.Num())
-					{
-						warnf(NAME_Log, TEXT("\t\tMismatched module count at %2d in %s"), LODIndex, *(Emitter->GetPathName()));
-						Result = -1;
-					}
-					else
-					{
-						UParticleModule* CheckModule = CheckLODLevel->Modules(ModuleIndex);
-						if (CheckModule != CurrModule)
-						{
-							// Fix it up... Turn off the higher LOD flag
-							CurrModule->LODValidity &= ~(1 << CheckIndex);
-							bIsDirty = TRUE;
-						}
-					}
-				}
-			}
-
-			CheckIndex--;
-		}
-	}
-
-	if ((bIsDirty == TRUE) && GIsUCC)
-	{
-		CurrModule->MarkPackageDirty();
-		Emitter->MarkPackageDirty();
-	}
-
-	return Result;
-}
-
-void UParticleEmitter::PostLoad()
-{
-	Super::PostLoad();
-
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			LODLevel->ConditionalPostLoad();
-
-			ULinkerLoad* LODLevelLinker = LODLevel->GetLinker();
-			if (LODLevel->SpawnModule == NULL)
-			{
-				// This indicates that the LOD level was not PostLoaded correctly...
-				if (LODLevelLinker && (LODLevelLinker->Ver() < VER_PARTICLE_SPAWN_AND_BURST_MOVE))
-				{
-					warnf(TEXT("Version number indicates SpawnModule conversion should have taken place!"));
-				}
-				// Force the conversion to SpawnModule
-				UParticleSystem* PSys = Cast<UParticleSystem>(GetOuter());
-				if (PSys)
-				{
-					warnf(TEXT("LODLevel %d was not converted to spawn module - forcing: %s"), 
-						LODLevel->Level, *(PSys->GetPathName()));
-				}
-				LODLevel->ConvertToSpawnModule();
-			}
-
-			check(LODLevel->SpawnModule);
-			if (LODLevelLinker && (LODLevelLinker->Ver() < VER_PARTICLE_BURST_LIST_ZERO))
-			{
-				for (INT BurstIndex = 0; BurstIndex < LODLevel->SpawnModule->BurstList.Num(); BurstIndex++)
-				{
-					if (LODLevel->SpawnModule->BurstList(BurstIndex).CountLow == 0)
-					{
-//						warnf(TEXT("Version number indicates BurstList conversion should have taken place!"));
-						LODLevel->SpawnModule->BurstList(BurstIndex).CountLow = -1;
-						LODLevel->MarkPackageDirty();
-					}
-				}
-			}
-
-			if (LODLevelLinker && (LODLevelLinker->Ver() < VER_MODSHADOWMESHPIXELSHADER_ATTENALLOWED) && (LODIndex > 0))
-			{
-				UParticleLODLevel* LODLevelZero = LODLevels(0);
-				if (LODLevelZero)
-				{
-					if (LODLevelZero->TypeDataModule)
-					{
-						if ((LODLevel->TypeDataModule == NULL) || 
-							(LODLevel->TypeDataModule->GetClass() != LODLevelZero->TypeDataModule->GetClass()))
-						{
-							UParticleSystem* PSys = Cast<UParticleSystem>(GetOuter());
-							if (PSys)
-							{
-								warnf(TEXT("LODLevel %d had an invalid type data module - fixing: %s"), LODLevel->Level, *(PSys->GetPathName()));
-							}
-							LODLevel->TypeDataModule = LODLevelZero->TypeDataModule->GenerateLODModule(LODLevelZero, LODLevel, 100.0f, FALSE);
-							LODLevel->MarkPackageDirty();
-						}
-					}
-					else
-					{
-						if (LODLevel->TypeDataModule != NULL)
-						{
-							UParticleSystem* PSys = Cast<UParticleSystem>(GetOuter());
-							if (PSys)
-							{
-								warnf(TEXT("LODLevel %d had an invalid type data module - fixing: %s"), LODLevel->Level, *(PSys->GetPathName()));
-							}
-							LODLevel->TypeDataModule = NULL;
-							LODLevel->MarkPackageDirty();
-						}
-					}
-				}
-			}
-		}
-	}
-
-	if (GIsUCCMake == TRUE)
-	{
-		return;
-	}
-
-#if WITH_EDITOR
-	if ((GIsEditor == TRUE) && 1)//(GIsUCC == FALSE))
-	{
-		ConvertedModules = FALSE;
-		PeakActiveParticles = 0;
-
-		// Check for improper outers...
-		UObject* EmitterOuter = GetOuter();
-		UBOOL bWarned = FALSE;
-		for (INT LODIndex = 0; (LODIndex < LODLevels.Num()) && !bWarned; LODIndex++)
-		{
-			UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-			if (LODLevel)
-			{
-				LODLevel->ConditionalPostLoad();
-
-				UParticleModule* Module = LODLevel->TypeDataModule;
-				if (Module)
-				{
-					Module->ConditionalPostLoad();
-
-					UObject* OuterObj = Module->GetOuter();
-					check(OuterObj);
-					if (OuterObj != EmitterOuter)
-					{
-						warnf(TEXT("UParticleModule %s has an incorrect outer on %s... run FixupEmitters on package %s (%s)"),
-							*(Module->GetPathName()), 
-							*(EmitterOuter->GetPathName()),
-							*(OuterObj->GetOutermost()->GetPathName()),
-							*(GetOutermost()->GetPathName()));
-						warnf(TEXT("\tModule Outer..............%s"), *(OuterObj->GetPathName()));
-						warnf(TEXT("\tModule Outermost..........%s"), *(Module->GetOutermost()->GetPathName()));
-						warnf(TEXT("\tEmitter Outer.............%s"), *(EmitterOuter->GetPathName()));
-						warnf(TEXT("\tEmitter Outermost.........%s"), *(GetOutermost()->GetPathName()));
-						bWarned = TRUE;
-					}
-				}
-
-				if (!bWarned)
-				{
-					for (INT ModuleIndex = 0; (ModuleIndex < LODLevel->Modules.Num()) && !bWarned; ModuleIndex++)
-					{
-						Module = LODLevel->Modules(ModuleIndex);
-						if (Module)
-						{
-							Module->ConditionalPostLoad();
-
-							UObject* OuterObj = Module->GetOuter();
-							check(OuterObj);
-							if (OuterObj != EmitterOuter)
-							{
-								warnf(TEXT("UParticleModule %s has an incorrect outer on %s... run FixupEmitters on package %s (%s)"),
-									*(Module->GetPathName()), 
-									*(EmitterOuter->GetPathName()),
-									*(OuterObj->GetOutermost()->GetPathName()),
-									*(GetOutermost()->GetPathName()));
-								warnf(TEXT("\tModule Outer..............%s"), *(OuterObj->GetPathName()));
-								warnf(TEXT("\tModule Outermost..........%s"), *(Module->GetOutermost()->GetPathName()));
-								warnf(TEXT("\tEmitter Outer.............%s"), *(EmitterOuter->GetPathName()));
-								warnf(TEXT("\tEmitter Outermost.........%s"), *(GetOutermost()->GetPathName()));
-								bWarned = TRUE;
-							}
-						}
-					}
-				}
-			}
-		}
-	}
-	else
-#endif
-	{
-		for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-		{
-			UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-			if (LODLevel)
-			{
-				LODLevel->ConditionalPostLoad();
-			}
-		}
-	}
-   
-	if (GetLinker() && (GetLinker()->Ver() < VER_PARTICLE_LOD_MODULE_SHARE))
-	{
-		if (IsTemplate() == FALSE)
-		{
-			check(LODLevels.Num() >= 2);
-			if (LODLevels.Num() == 2)
-			{
-				// Remove duplicate modules across LOD levels where possible...
-				INT HighLODIndex = 0;
-				UParticleLODLevel* HighLOD = LODLevels(HighLODIndex);
-				if (HighLOD->IsTemplate() == FALSE)
-				{
-					// Update the bEnabled flag for the high LOD level...
-					check(HighLOD->RequiredModule);
-					HighLOD->bEnabled = HighLOD->RequiredModule->bEnabled;
-
-					for (INT LODIndex = 1; LODIndex < LODLevels.Num(); LODIndex++)
-					{
-						UParticleLODLevel* CurrLOD = LODLevels(LODIndex);
-						check(CurrLOD);
-
-						UParticleModule* HighModule;
-						UParticleModule* CurrModule;
-
-						// Type data
-						if (HighLOD->TypeDataModule)
-						{
-							HighModule = HighLOD->TypeDataModule;
-							CurrModule = CurrLOD->TypeDataModule;
-
-							HighModule->LODValidity |= (1 << HighLODIndex);
-							if (HighModule->IsIdentical_Deprecated(CurrModule) || (CurrModule == NULL))
-							{
-								HighModule->LODValidity |= (1 << LODIndex);
-								CurrLOD->TypeDataModule = HighLOD->TypeDataModule;
-							}
-							else
-							{
-								CurrModule->LODValidity |= (1 << LODIndex);
-							}
-						}
-
-						// Required
-						check(HighLOD->RequiredModule);
-						check(CurrLOD->RequiredModule);
-
-						HighModule = HighLOD->RequiredModule;
-						CurrModule = CurrLOD->RequiredModule;
-
-						HighModule->LODValidity |= (1 << HighLODIndex);
-
-						// The required module enabled flag WAS being used for LOD enabled...
-						CurrLOD->bEnabled = CurrModule->bEnabled;
-
-						// Take the bEnabled out of the comparison... but only for Required modules!
-						CurrModule->bEnabled = HighModule->bEnabled;
-						if (HighModule->IsIdentical_Deprecated(CurrModule))
-						{
-							HighModule->LODValidity |= (1 << LODIndex);
-							CurrLOD->RequiredModule = HighLOD->RequiredModule;
-						}
-						else
-						{
-							CurrModule->LODValidity |= (1 << LODIndex);
-						}
-
-						// Spawn
-						check(HighLOD->SpawnModule);
-						check(CurrLOD->SpawnModule);
-
-						HighModule = HighLOD->SpawnModule;
-						CurrModule = CurrLOD->SpawnModule;
-
-						HighModule->LODValidity |= (1 << HighLODIndex);
-						if (HighModule->IsIdentical_Deprecated(CurrModule))
-						{
-							HighModule->LODValidity |= (1 << LODIndex);
-							CurrLOD->SpawnModule = HighLOD->SpawnModule;
-						}
-						else
-						{
-							CurrModule->LODValidity |= (1 << LODIndex);
-						}
-
-						// Remaining modules
-						for (INT ModuleIndex = 0; ModuleIndex < HighLOD->Modules.Num(); ModuleIndex++)
-						{
-							HighModule = HighLOD->Modules(ModuleIndex);
-							CurrModule = CurrLOD->Modules(ModuleIndex);
-
-							HighModule->LODValidity |= (1 << HighLODIndex);
-							if (HighModule->IsIdentical_Deprecated(CurrModule))
-							{
-								HighModule->LODValidity |= (1 << LODIndex);
-								CurrLOD->Modules(ModuleIndex) = HighModule;
-							}
-							else
-							{
-								CurrModule->LODValidity |= (1 << LODIndex);
-							}
-						}
-
-						HighLOD = CurrLOD;
-						HighLODIndex = LODIndex;
-					}
-				}
-			}
-			else
-			{
-				for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-				{
-					UParticleLODLevel* CurrLOD = LODLevels(LODIndex);
-					check(CurrLOD);
-
-					UParticleModule* CurrModule;
-
-					// Type data
-					if (CurrLOD->TypeDataModule)
-					{
-						CurrModule = CurrLOD->TypeDataModule;
-						CurrModule->LODValidity |= (1 << LODIndex);
-					}
-
-					// Spawn
-					if (CurrLOD->SpawnModule)
-					{
-						CurrModule = CurrLOD->SpawnModule;
-						CurrModule->LODValidity |= (1 << LODIndex);
-					}
-
-					// Remaining modules
-					for (INT ModuleIndex = 0; ModuleIndex < CurrLOD->Modules.Num(); ModuleIndex++)
-					{
-						CurrModule = CurrLOD->Modules(ModuleIndex);
-						CurrModule->LODValidity |= (1 << LODIndex);
-					}
-				}
-			}
-		}
-	}
-
-	// Fix up the TypeData modules...
-	if (GetLinker() && (GetLinker()->Ver() < VER_PARTICLE_LOD_MODULE_TYPEDATA_FIXUP))
-	{
-		if (IsTemplate() == FALSE)
-		{
-			// Remove duplicate modules across LOD levels where possible...
-			INT HighLODIndex = 0;
-			UParticleLODLevel* HighLOD = LODLevels(HighLODIndex);
-			if (HighLOD->IsTemplate() == FALSE)
-			{
-				// Update the bEnabled flag for the high LOD level...
-				check(HighLOD->RequiredModule);
-				for (INT LODIndex = 1; LODIndex < LODLevels.Num(); LODIndex++)
-				{
-					UParticleLODLevel* CurrLOD = LODLevels(LODIndex);
-					check(CurrLOD);
-
-					UParticleModule* HighModule;
-					UParticleModule* CurrModule;
-
-					// Type data
-					if (HighLOD->TypeDataModule)
-					{
-						HighModule = HighLOD->TypeDataModule;
-						CurrModule = CurrLOD->TypeDataModule;
-
-						HighModule->LODValidity |= (1 << HighLODIndex);
-						if (HighModule->IsIdentical_Deprecated(CurrModule))
-						{
-							HighModule->LODValidity |= (1 << LODIndex);
-							CurrLOD->TypeDataModule = HighLOD->TypeDataModule;
-						}
-						else if (CurrModule == NULL)
-						{
-							HighModule->LODValidity |= (1 << LODIndex);
-							CurrLOD->TypeDataModule = HighLOD->TypeDataModule;
-
-							// Have to resave!
-							MarkPackageDirty(TRUE);
-						}
-						else
-						{
-							CurrModule->LODValidity |= (1 << LODIndex);
-						}
-					}
-
-					HighLOD = CurrLOD;
-					HighLODIndex = LODIndex;
-				}
-			}
-		}
-	}
-
-	if ((GIsEditor || GIsUCC) && (GetLinker() && (GetLinker()->Ver() < VER_EMITTER_LODVALIDITY_FIX2)))
-	{
-		// Fix up possible '0' validity modules...
-		// Fix up invalid LODValidity flags...
-		if (IsTemplate() == FALSE)
-		{
-			// For each LOD level, check the validity flags on the modules and
-			// verify 'shared' modules are really shared...
-			UParticleLODLevel* PrevLOD = NULL;
-			UParticleLODLevel* CurrLOD = NULL;
-
-			for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-			{
-				CurrLOD = LODLevels(LODIndex);
-				if (CurrLOD == NULL)
-				{
-					continue;
-				}
-
-				// Check the spawn module
-				check(CurrLOD->SpawnModule);
-				ParticleEmitterHelper_FixupModuleLODErrors(LODIndex, INDEX_SPAWNMODULE, this, CurrLOD->SpawnModule);
-
-				// Check the required module
-				check(CurrLOD->RequiredModule);
-				ParticleEmitterHelper_FixupModuleLODErrors(LODIndex, INDEX_REQUIREDMODULE, this, CurrLOD->RequiredModule);
-
-				// Check the type data module (if present)
-				if (CurrLOD->TypeDataModule)
-				{
-					if (PrevLOD)
-					{
-						if (PrevLOD->TypeDataModule == NULL)
-						{
-							warnf(NAME_Log, TEXT("\tEmitter: Missing TDM in LOD %2d: %s"), PrevLOD->Level, *(GetPathName()));
-						}
-
-						if (PrevLOD->TypeDataModule->IsA(CurrLOD->TypeDataModule->GetClass()) == FALSE)
-						{
-							warnf(NAME_Log, TEXT("\tEmitter: Mismatched TDM in LOD %2d: %s"), PrevLOD->Level, *(GetPathName()));
-						}
-					}
-
-					ParticleEmitterHelper_FixupModuleLODErrors(LODIndex, INDEX_TYPEDATAMODULE, this, CurrLOD->TypeDataModule);
-				}
-				else if (PrevLOD && PrevLOD->TypeDataModule)
-				{
-					warnf(NAME_Log, TEXT("\tEmitter: Missing TDM in LOD %2d: %s"), LODIndex, *(GetPathName()));
-				}
-
-				if (PrevLOD)
-				{
-					if (PrevLOD->Modules.Num() != CurrLOD->Modules.Num())
-					{
-						warnf(NAME_Log, TEXT("\tEmitter: Mismatched modules counts in LOD %2d: %s"), LODIndex, *(GetPathName()));
-					}
-				}
-
-				// Check the remaining modules
-				for (INT ModuleIndex = 0; ModuleIndex < CurrLOD->Modules.Num(); ModuleIndex++)
-				{
-					UParticleModule* CurrModule = CurrLOD->Modules(ModuleIndex);
-					if (PrevLOD)
-					{
-						if (PrevLOD->Modules.Num() <= ModuleIndex)
-						{
-							warnf(NAME_Log, TEXT("\tEmitter: Missing module %2d in LOD %2d: %s"), ModuleIndex, PrevLOD->Level, *(GetPathName()));
-						}
-					}
-					ParticleEmitterHelper_FixupModuleLODErrors(LODIndex, ModuleIndex, this, CurrModule);
-				}
-
-				PrevLOD = CurrLOD;
-			}
-		}
-	}
-
-	ConvertedModules = TRUE;
-
-	// this will look at all of the emitters and then remove ones that some how have become NULL (e.g. from a removal of an Emitter where content
-	// is still referencing it)
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			for (INT ModuleIndex = LODLevel->Modules.Num()-1; ModuleIndex >= 0; ModuleIndex--)
-			{
-				UParticleModule* ParticleModule = LODLevel->Modules(ModuleIndex);
-				if( ParticleModule == NULL )
-				{
-					LODLevel->Modules.Remove(ModuleIndex);
-					MarkPackageDirty( TRUE );
-				}
-			}
-		}
-	}
-
-
-	UObject* MyOuter = GetOuter();
-	UParticleSystem* PSysOuter = Cast<UParticleSystem>(MyOuter);
-	UBOOL bRegenDup = FALSE;
-	if (PSysOuter)
-	{
-		bRegenDup = PSysOuter->bRegenerateLODDuplicate;
-	}
-
-#if WITH_EDITORONLY_DATA
-	if ((GIsEditor || GIsUCC) && (GetLinker() && (GetLinker()->Ver() < VER_FIXING_PARTICLE_EMITTEREDITORCOLOR)))
-	{
-		// Fix for 'missing' alpha value
-		EmitterEditorColor = FColor::MakeRandomColor();
-		EmitterEditorColor.A = 255;
-	}
-#endif // WITH_EDITORONLY_DATA
-
-	// Clamp the detail spawn rate scale...
-	MediumDetailSpawnRateScale = Clamp<FLOAT>(MediumDetailSpawnRateScale, 0.0f, 1.0f);
-
-	UpdateModuleLists();
-}
-
-FLOAT UParticleEmitter::GetMaxLifespan(FLOAT InComponentDelay)
-{
-	FLOAT MaxLifespan = 0.0f;
-	for (INT LODIdx = 0; LODIdx < LODLevels.Num(); LODIdx++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIdx);
-		if (LODLevel != NULL)
-		{
-			UParticleModuleRequired* RequiredModule = LODLevel->RequiredModule;
-			check(RequiredModule != NULL);
-
-			// This is an over-estimation as we are not checking the 'delay first time only' field, etc.
-			FLOAT DurationTime = (InComponentDelay + RequiredModule->EmitterDelay + RequiredModule->EmitterDuration) * RequiredModule->EmitterLoops;
-			if (DurationTime == 0.0f)
-			{
-				// Infinitely looping emitter...
-				return 0.0f;
-			}
-
-			FLOAT Lifetime = 0.0f;
-			// Find all the lifetime modules and sum up the total max lifetime
-			for (INT ModuleIdx = 0; ModuleIdx < LODLevel->Modules.Num(); ModuleIdx++)
-			{
-				UParticleModuleLifetime* LifetimeModule = Cast<UParticleModuleLifetime>(LODLevel->Modules(ModuleIdx));
-				if (LifetimeModule != NULL)
-				{
-					Lifetime += LifetimeModule->GetMaxLifetime();
-				}
-			}
-
-			if (Lifetime == 0.0f)
-			{
-				// If the lifetime is zero, that is an infinite particle... system will never die.
-				return 0.0f;
-			}
-
-			// The longest time for this LODLevel will be the DurationTime + the max lifetime of 
-			// a single particle (assumed spawned on the last frame of the duration)
-			MaxLifespan = Max<FLOAT>(MaxLifespan, DurationTime + Lifetime);
-		}
-	}
-	return MaxLifespan;
-}
-
-void UParticleEmitter::PreEditChange(UProperty* PropertyThatWillChange)
-{
-	Super::PreEditChange(PropertyThatWillChange);
-}
-
-void UParticleEmitter::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	check(GIsEditor);
-
-	// Reset the peak active particle counts.
-	// This could check for changes to SpawnRate and Burst and only reset then,
-	// but since we reset the particle system after any edited property, it
-	// may as well just autoreset the peak counts.
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			LODLevel->PeakActiveParticles	= 1;
-		}
-	}
-
-	UpdateModuleLists();
-
-	for (TObjectIterator<UParticleSystemComponent> It;It;++It)
-	{
-		if (It->Template)
-		{
-			INT i;
-
-			for (i=0; i<It->Template->Emitters.Num(); i++)
-			{
-				if (It->Template->Emitters(i) == this)
-				{
-					It->UpdateInstances();
-				}
-			}
-		}
-	}
-
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-
-	if (CalculateMaxActiveParticleCount() == FALSE)
-	{
-		//
-	}
-
-	// Clamp the detail spawn rate scale...
-	MediumDetailSpawnRateScale = Clamp<FLOAT>(MediumDetailSpawnRateScale, 0.0f, 1.0f);
-}
-
-void UParticleEmitter::SetEmitterName(FName Name)
-{
-	EmitterName = Name;
-}
-
-FName& UParticleEmitter::GetEmitterName()
-{
-	return EmitterName;
-}
-
-void UParticleEmitter::SetLODCount(INT LODCount)
-{
-	// 
-}
-
-void UParticleEmitter::AddEmitterCurvesToEditor(UInterpCurveEdSetup* EdSetup)
-{
-	debugf(TEXT("UParticleEmitter::AddEmitterCurvesToEditor> Should no longer be called..."));
-	return;
-}
-
-void UParticleEmitter::RemoveEmitterCurvesFromEditor(UInterpCurveEdSetup* EdSetup)
-{
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		// Remove the typedata curves...
-		if (LODLevel->TypeDataModule && LODLevel->TypeDataModule->IsDisplayedInCurveEd(EdSetup))
-		{
-			LODLevel->TypeDataModule->RemoveModuleCurvesFromEditor(EdSetup);
-		}
-
-		// Remove the spawn module curves...
-		if (LODLevel->SpawnModule && LODLevel->SpawnModule->IsDisplayedInCurveEd(EdSetup))
-		{
-			LODLevel->SpawnModule->RemoveModuleCurvesFromEditor(EdSetup);
-		}
-
-		// Remove each modules curves as well.
-		for (INT ii = 0; ii < LODLevel->Modules.Num(); ii++)
-		{
-			if (LODLevel->Modules(ii)->IsDisplayedInCurveEd(EdSetup))
-			{
-				// Remove it from the curve editor!
-				LODLevel->Modules(ii)->RemoveModuleCurvesFromEditor(EdSetup);
-			}
-		}
-	}
-}
-
-void UParticleEmitter::ChangeEditorColor(FColor& Color, UInterpCurveEdSetup* EdSetup)
-{
-#if WITH_EDITORONLY_DATA
-	UParticleLODLevel* LODLevel = LODLevels(0);
-	EmitterEditorColor = Color;
-	for (INT TabIndex = 0; TabIndex < EdSetup->Tabs.Num(); TabIndex++)
-	{
-		FCurveEdTab*	Tab = &(EdSetup->Tabs(TabIndex));
-		for (INT CurveIndex = 0; CurveIndex < Tab->Curves.Num(); CurveIndex++)
-		{
-			FCurveEdEntry* Entry	= &(Tab->Curves(CurveIndex));
-			if (LODLevel->SpawnModule->Rate.Distribution == Entry->CurveObject)
-			{
-				Entry->CurveColor	= Color;
-			}
-		}
-	}
-#endif // WITH_EDITORONLY_DATA
-}
-
-void UParticleEmitter::AutoPopulateInstanceProperties(UParticleSystemComponent* PSysComp)
-{
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel	= LODLevels(LODIndex);
-		for (INT ModuleIndex = 0; ModuleIndex < LODLevel->Modules.Num(); ModuleIndex++)
-		{
-			UParticleModule* Module = LODLevel->Modules(ModuleIndex);
-			Module->AutoPopulateInstanceProperties(PSysComp);
-		}
-	}
-}
-
-/** CreateLODLevel
- *	Creates the given LOD level.
- *	Intended for editor-time usage.
- *	Assumes that the given LODLevel will be in the [0..100] range.
- *	
- *	@return The index of the created LOD level
- */
-INT UParticleEmitter::CreateLODLevel(INT LODLevel, UBOOL bGenerateModuleData)
-{
-	INT					LevelIndex		= -1;
-	UParticleLODLevel*	CreatedLODLevel	= NULL;
-
-	if (LODLevels.Num() == 0)
-	{
-		LODLevel = 0;
-	}
-
-	// Is the requested index outside a viable range?
-	if ((LODLevel < 0) || (LODLevel > LODLevels.Num()))
-	{
-		return -1;
-	}
-
-	// NextHighestLODLevel is the one that will be 'copied'
-	UParticleLODLevel*	NextHighestLODLevel	= NULL;
-	INT NextHighIndex = -1;
-	// NextLowestLODLevel is the one (and all ones lower than it) that will have their LOD indices updated
-	UParticleLODLevel*	NextLowestLODLevel	= NULL;
-	INT NextLowIndex = -1;
-
-	// Grab the two surrounding LOD levels...
-	if (LODLevel == 0)
-	{
-		// It is being added at the front of the list... (highest)
-		if (LODLevels.Num() > 0)
-		{
-			NextHighestLODLevel = LODLevels(0);
-			NextHighIndex = 0;
-			NextLowestLODLevel = NextHighestLODLevel;
-			NextLowIndex = 0;
-		}
-	}
-	else
-	if (LODLevel > 0)
-	{
-		NextHighestLODLevel = LODLevels(LODLevel - 1);
-		NextHighIndex = LODLevel - 1;
-		if (LODLevel < LODLevels.Num())
-		{
-			NextLowestLODLevel = LODLevels(LODLevel);
-			NextLowIndex = LODLevel;
-		}
-	}
-
-	// Update the LODLevel index for the lower levels and
-	// offset the LOD validity flags for the modules...
-	if (NextLowestLODLevel)
-	{
-		for (INT LowIndex = LODLevels.Num() - 1; LowIndex >= NextLowIndex; LowIndex--)
-		{
-			UParticleLODLevel* LowRemapLevel = LODLevels(LowIndex);
-			if (LowRemapLevel)
-			{
-				LowRemapLevel->SetLevelIndex(LowIndex + 1);
-			}
-		}
-	}
-
-	// Create a ParticleLODLevel
-	CreatedLODLevel = ConstructObject<UParticleLODLevel>(UParticleLODLevel::StaticClass(), this);
-	check(CreatedLODLevel);
-
-	CreatedLODLevel->Level = LODLevel;
-	CreatedLODLevel->bEnabled = TRUE;
-	CreatedLODLevel->ConvertedModules = TRUE;
-	CreatedLODLevel->PeakActiveParticles = 0;
-
-	// Determine where to place it...
-	if (LODLevels.Num() == 0)
-	{
-		LODLevels.InsertZeroed(0, 1);
-		LODLevels(0) = CreatedLODLevel;
-		CreatedLODLevel->Level	= 0;
-	}
-	else
-	{
-		LODLevels.InsertZeroed(LODLevel, 1);
-		LODLevels(LODLevel) = CreatedLODLevel;
-		CreatedLODLevel->Level = LODLevel;
-	}
-
-	if (NextHighestLODLevel)
-	{
-		// Generate from the higher LOD level
-		if (CreatedLODLevel->GenerateFromLODLevel(NextHighestLODLevel, 100.0, bGenerateModuleData) == FALSE)
-		{
-			warnf(TEXT("Failed to generate LOD level %d from level %d"), LODLevel, NextHighestLODLevel->Level);
-		}
-	}
-	else
-	{
-		// Create the RequiredModule
-		UParticleModuleRequired* RequiredModule	= ConstructObject<UParticleModuleRequired>(UParticleModuleRequired::StaticClass(), GetOuter());
-		check(RequiredModule);
-		RequiredModule->SetToSensibleDefaults(this);
-		CreatedLODLevel->RequiredModule	= RequiredModule;
-
-		// The SpawnRate for the required module
-		RequiredModule->bUseLocalSpace			= FALSE;
-		RequiredModule->bKillOnDeactivate		= FALSE;
-		RequiredModule->bKillOnCompleted		= FALSE;
-		RequiredModule->EmitterDuration			= 1.0f;
-		RequiredModule->EmitterLoops			= 0;
-		RequiredModule->ParticleBurstMethod		= EPBM_Instant;
-#if WITH_EDITORONLY_DATA
-		RequiredModule->ModuleEditorColor		= FColor::MakeRandomColor();
-#endif // WITH_EDITORONLY_DATA
-		RequiredModule->InterpolationMethod		= PSUVIM_None;
-		RequiredModule->SubImages_Horizontal	= 1;
-		RequiredModule->SubImages_Vertical		= 1;
-		RequiredModule->bScaleUV				= FALSE;
-		RequiredModule->RandomImageTime			= 0.0f;
-		RequiredModule->RandomImageChanges		= 0;
-		RequiredModule->bDirectUV				= FALSE;
-		RequiredModule->bEnabled				= TRUE;
-
-		RequiredModule->LODValidity = (1 << LODLevel);
-
-		// There must be a spawn module as well...
-		UParticleModuleSpawn* SpawnModule = ConstructObject<UParticleModuleSpawn>(UParticleModuleSpawn::StaticClass(), GetOuter());
-		check(SpawnModule);
-		CreatedLODLevel->SpawnModule = SpawnModule;
-		SpawnModule->LODValidity = (1 << LODLevel);
-		UDistributionFloatConstant* ConstantSpawn	= Cast<UDistributionFloatConstant>(SpawnModule->Rate.Distribution);
-		ConstantSpawn->Constant					= 10;
-		ConstantSpawn->bIsDirty					= TRUE;
-		SpawnModule->BurstList.Empty();
-
-		// Copy the TypeData module
-		CreatedLODLevel->TypeDataModule			= NULL;
-	}
-
-	LevelIndex	= CreatedLODLevel->Level;
-
-	MarkPackageDirty();
-
-	return LevelIndex;
-}
-
-/** IsLODLevelValid
- *	Returns TRUE if the given LODLevel is one of the array entries.
- *	Intended for editor-time usage.
- *	Assumes that the given LODLevel will be in the [0..(NumLODLevels - 1)] range.
- *	
- *	@return FALSE if the requested LODLevel is not valid.
- *			TRUE if the requested LODLevel is valid.
- */
-UBOOL UParticleEmitter::IsLODLevelValid(INT LODLevel)
-{
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* CheckLODLevel	= LODLevels(LODIndex);
-		if (CheckLODLevel->Level == LODLevel)
-		{
-			return TRUE;
-		}
-	}
-
-	return FALSE;
-}
-
-/**
- * This will update the LOD of the particle in the editor.
- *
- * @see GetCurrentLODLevel(FParticleEmitterInstance* Instance)
- **/
-void UParticleEmitter::EditorUpdateCurrentLOD(FParticleEmitterInstance* Instance)
-{
-#if WITH_EDITORONLY_DATA
-	UParticleLODLevel*	CurrentLODLevel	= NULL;
-	UParticleLODLevel*	Higher			= NULL;
-
-	INT SetLODLevel = -1;
-	if (Instance->Component && Instance->Component->Template)
-	{
-		INT DesiredLODLevel = Instance->Component->Template->EditorLODSetting;
-		if (GIsEditor && GbEnableEditorPSysRealtimeLOD)
-		{
-			DesiredLODLevel = Instance->Component->GetCurrentLODIndex();
-		}
-
-		for (INT LevelIndex = 0; LevelIndex < LODLevels.Num(); LevelIndex++)
-		{
-			Higher	= LODLevels(LevelIndex);
-			if (Higher && (Higher->Level == DesiredLODLevel))
-			{
-				SetLODLevel = LevelIndex;
-				break;
-			}
-		}
-	}
-
-	if (SetLODLevel == -1)
-	{
-		SetLODLevel = 0;
-	}
-	Instance->SetCurrentLODIndex(SetLODLevel, FALSE);
-#endif // WITH_EDITORONLY_DATA
-}
-
-
-/** GetLODLevel
- *	Returns the given LODLevel. Intended for game-time usage.
- *	Assumes that the given LODLevel will be in the [0..# LOD levels] range.
- *	
- *	@param	LODLevel - the requested LOD level in the range [0..# LOD levels].
- *
- *	@return NULL if the requested LODLevel is not valid.
- *			The pointer to the requested UParticleLODLevel if valid.
- */
-UParticleLODLevel* UParticleEmitter::GetLODLevel(INT LODLevel)
-{
-	if (LODLevel >= LODLevels.Num())
-	{
-		return NULL;
-	}
-
-	return LODLevels(LODLevel);
-}
-
-/**
- *	Autogenerate the lowest LOD level...
- *
- *	@param	bDuplicateHighest	If TRUE, make the level an exact copy of the highest
- *
- *	@return	UBOOL				TRUE if successful, FALSE if not.
- */
-UBOOL UParticleEmitter::AutogenerateLowestLODLevel(UBOOL bDuplicateHighest)
-{
-	// Didn't find it?
-	if (LODLevels.Num() == 1)
-	{
-		// We need to generate it...
-		LODLevels.InsertZeroed(1, 1);
-		UParticleLODLevel* LODLevel = ConstructObject<UParticleLODLevel>(UParticleLODLevel::StaticClass(), this);
-		check(LODLevel);
-		LODLevels(1)					= LODLevel;
-		LODLevel->Level					= 1;
-		LODLevel->ConvertedModules		= TRUE;
-		LODLevel->PeakActiveParticles	= 0;
-
-		// Grab LODLevel 0 for creation
-		UParticleLODLevel* SourceLODLevel	= LODLevels(0);
-
-		LODLevel->bEnabled				= SourceLODLevel->bEnabled;
-
-		FLOAT Percentage	= 10.0f;
-		if (SourceLODLevel->TypeDataModule)
-		{
-			UParticleModuleTypeDataTrail2*	Trail2TD	= Cast<UParticleModuleTypeDataTrail2>(SourceLODLevel->TypeDataModule);
-			UParticleModuleTypeDataBeam2*	Beam2TD		= Cast<UParticleModuleTypeDataBeam2>(SourceLODLevel->TypeDataModule);
-
-			if (Trail2TD || Beam2TD)
-			{
-				// For now, don't support LOD on beams and trails
-				Percentage	= 100.0f;
-			}
-		}
-
-		if (bDuplicateHighest == TRUE)
-		{
-			Percentage = 100.0f;
-		}
-
-		if (LODLevel->GenerateFromLODLevel(SourceLODLevel, Percentage) == FALSE)
-		{
-			warnf(TEXT("Failed to generate LOD level %d from LOD level 0"), 1);
-			return FALSE;
-		}
-
-		MarkPackageDirty();
-		return TRUE;
-	}
-
-	return TRUE;
-}
-
-/**
- *	CalculateMaxActiveParticleCount
- *	Determine the maximum active particles that could occur with this emitter.
- *	This is to avoid reallocation during the life of the emitter.
- *
- *	@return	TRUE	if the number was determined
- *			FALSE	if the number could not be determined
- */
-UBOOL UParticleEmitter::CalculateMaxActiveParticleCount()
-{
-	INT	CurrMaxAPC = 0;
-
-	INT MaxCount = 0;
-	
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel && LODLevel->bEnabled)
-		{
-			UBOOL bForceMaxCount = FALSE;
-			// Check for beams or trails
-			if ((LODLevel->Level == 0) && (LODLevel->TypeDataModule != NULL))
-			{
-				UParticleModuleTypeDataBeam2* BeamTD = Cast<UParticleModuleTypeDataBeam2>(LODLevel->TypeDataModule);
-				UParticleModuleTypeDataTrail2* TrailTD = Cast<UParticleModuleTypeDataTrail2>(LODLevel->TypeDataModule);
-				if (BeamTD || TrailTD)
-				{
-					if (BeamTD)
-					{
-						bForceMaxCount = TRUE;
-						MaxCount = BeamTD->MaxBeamCount + 2;
-					}
-					if (TrailTD)
-					{
-						for (INT ModuleIdx = 0; ModuleIdx < LODLevel->Modules.Num(); ModuleIdx++)
-						{
-							bForceMaxCount |= (Cast<UParticleModuleSpawnPerUnit>(LODLevel->Modules(ModuleIdx)) != NULL);
-						}
-						MaxCount = TrailTD->MaxTrailCount * 100; //(TrailTD->MaxTrailCount * TrailTD->MaxParticleInTrailCount) + 2;
-					}
-				}
-			}
-
-			INT LODMaxAPC = LODLevel->CalculateMaxActiveParticleCount();
-			if (bForceMaxCount == TRUE)
-			{
-				LODLevel->PeakActiveParticles = MaxCount;
-				LODMaxAPC = MaxCount;
-			}
-
-			if (LODMaxAPC > CurrMaxAPC)
-			{
-				if (LODIndex > 0)
-				{
-					// Check for a ridiculous difference in counts...
-					if ((CurrMaxAPC > 0) && (LODMaxAPC / CurrMaxAPC) > 2)
-					{
-						debugfSlow(TEXT("MaxActiveParticleCount Discrepancy?\n\tLOD %2d, Emitter %16s"), LODIndex, *GetName());
-					}
-				}
-				CurrMaxAPC = LODMaxAPC;
-			}
-		}
-	}
-
-#if WITH_EDITOR
-	if ((GIsEditor == TRUE) && (CurrMaxAPC > 500))
-	{
-		//@todo. Added an option to the emitter to disable this warning - for 
-		// the RARE cases where it is really required to render that many.
-		warnf(TEXT("MaxCount = %4d for Emitter %s (%s)"),
-			CurrMaxAPC, *(GetName()), GetOuter() ? *(GetOuter()->GetPathName()) : TEXT("????"));
-	}
-#endif
-	return TRUE;
-}
-
-/**
- *	Retrieve the parameters associated with this particle system.
- *
- *	@param	ParticleSysParamList	The list of FParticleSysParams used in the system
- *	@param	ParticleParameterList	The list of ParticleParameter distributions used in the system
- */
-void UParticleEmitter::GetParametersUtilized(TArray<FString>& ParticleSysParamList,
-											 TArray<FString>& ParticleParameterList)
-{
-	// Clear the lists
-	ParticleSysParamList.Empty();
-	ParticleParameterList.Empty();
-
-	TArray<UParticleModule*> ProcessedModules;
-	ProcessedModules.Empty();
-
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			INT FindIndex;
-			// Grab that parameters from each module...
-			check(LODLevel->RequiredModule);
-			if (ProcessedModules.FindItem(LODLevel->RequiredModule, FindIndex) == FALSE)
-			{
-				LODLevel->RequiredModule->GetParticleSysParamsUtilized(ParticleSysParamList);
-				LODLevel->RequiredModule->GetParticleParametersUtilized(ParticleParameterList);
-				ProcessedModules.AddUniqueItem(LODLevel->RequiredModule);
-			}
-
-			check(LODLevel->SpawnModule);
-			if (ProcessedModules.FindItem(LODLevel->SpawnModule, FindIndex) == FALSE)
-			{
-				LODLevel->SpawnModule->GetParticleSysParamsUtilized(ParticleSysParamList);
-				LODLevel->SpawnModule->GetParticleParametersUtilized(ParticleParameterList);
-				ProcessedModules.AddUniqueItem(LODLevel->SpawnModule);
-			}
-
-			if (LODLevel->TypeDataModule)
-			{
-				if (ProcessedModules.FindItem(LODLevel->TypeDataModule, FindIndex) == FALSE)
-				{
-					LODLevel->TypeDataModule->GetParticleSysParamsUtilized(ParticleSysParamList);
-					LODLevel->TypeDataModule->GetParticleParametersUtilized(ParticleParameterList);
-					ProcessedModules.AddUniqueItem(LODLevel->TypeDataModule);
-				}
-			}
-			
-			for (INT ModuleIndex = 0; ModuleIndex < LODLevel->Modules.Num(); ModuleIndex++)
-			{
-				UParticleModule* Module = LODLevel->Modules(ModuleIndex);
-				if (Module)
-				{
-					if (ProcessedModules.FindItem(Module, FindIndex) == FALSE)
-					{
-						Module->GetParticleSysParamsUtilized(ParticleSysParamList);
-						Module->GetParticleParametersUtilized(ParticleParameterList);
-						ProcessedModules.AddUniqueItem(Module);
-					}
-				}
-			}
-		}
-	}
-}
-
-/*-----------------------------------------------------------------------------
-	UParticleSpriteEmitter implementation.
------------------------------------------------------------------------------*/
-void UParticleSpriteEmitter::PostLoad()
-{
-	Super::PostLoad();
-
-	if (GIsUCCMake == TRUE)
-	{
-		return;
-	}
-
-	// Postload the materials
-	for (INT LODIndex = 0; LODIndex < LODLevels.Num(); LODIndex++)
-	{
-		UParticleLODLevel* LODLevel = LODLevels(LODIndex);
-		if (LODLevel)
-		{
-			UParticleModuleRequired* RequiredModule = LODLevel->RequiredModule;
-			if (RequiredModule)
-			{
-				if (RequiredModule->Material)
-				{
-					RequiredModule->Material->ConditionalPostLoad();
-				}
-			}
-		}
-	}
-}
-
-void UParticleSpriteEmitter::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-FParticleEmitterInstance* UParticleSpriteEmitter::CreateInstance(UParticleSystemComponent* InComponent)
-{
-	// If this emitter was cooked out or has no valid LOD levels don't create an instance for it.
-	if ((bCookedOut == TRUE) || (LODLevels.Num() == 0))
-	{
-		return NULL;
-	}
-
-	FParticleEmitterInstance* Instance = 0;
-
-	UParticleLODLevel* LODLevel	= GetLODLevel(0);
-	check(LODLevel);
-
-	if (LODLevel->TypeDataModule)
-	{
-		//@todo. This will NOT work for trails/beams!
-		UParticleModuleTypeDataBase* TypeData = CastChecked<UParticleModuleTypeDataBase>(LODLevel->TypeDataModule);
-		if (TypeData)
-		{
-			Instance = TypeData->CreateInstance(this, InComponent);
-		}
-	}
-	else
-	{
-		if ((EParticleSubUVInterpMethod)(LODLevel->RequiredModule->InterpolationMethod) != PSUVIM_None)
-		{
-			check(InComponent);
-			Instance = new FParticleSpriteSubUVEmitterInstance();
-			check(Instance);
-			Instance->InitParameters(this, InComponent);
-		}
-	}
-
-	if (Instance == NULL)
-	{
-		check(InComponent);
-		Instance = new FParticleSpriteEmitterInstance();
-		check(Instance);
-		Instance->InitParameters(this, InComponent);
-	}
-
-	check(Instance);
-
-	Instance->CurrentLODLevelIndex	= 0;
-	Instance->CurrentLODLevel		= LODLevels(Instance->CurrentLODLevelIndex);
-
-	Instance->Init();
-	return Instance;
-}
-
-// Sets up this sprite emitter with sensible defaults so we can see some particles as soon as its created.
-void UParticleSpriteEmitter::SetToSensibleDefaults()
-{
-	PreEditChange(NULL);
-
-	UParticleLODLevel* LODLevel = LODLevels(0);
-
-	// Spawn rate
-	LODLevel->SpawnModule->LODValidity = 1;
-	UDistributionFloatConstant* SpawnRateDist = Cast<UDistributionFloatConstant>(LODLevel->SpawnModule->Rate.Distribution);
-	if (SpawnRateDist)
-	{
-		SpawnRateDist->Constant = 20.f;
-	}
-
-	// Create basic set of modules
-
-	// Lifetime module
-	UParticleModuleLifetime* LifetimeModule = ConstructObject<UParticleModuleLifetime>(UParticleModuleLifetime::StaticClass(), GetOuter());
-	UDistributionFloatUniform* LifetimeDist = Cast<UDistributionFloatUniform>(LifetimeModule->Lifetime.Distribution);
-	if (LifetimeDist)
-	{
-		LifetimeDist->Min = 1.0f;
-		LifetimeDist->Max = 1.0f;
-		LifetimeDist->bIsDirty = TRUE;
-	}
-	LifetimeModule->LODValidity = 1;
-	LODLevel->Modules.AddItem(LifetimeModule);
-
-	// Size module
-	UParticleModuleSize* SizeModule = ConstructObject<UParticleModuleSize>(UParticleModuleSize::StaticClass(), GetOuter());
-	UDistributionVectorUniform* SizeDist = Cast<UDistributionVectorUniform>(SizeModule->StartSize.Distribution);
-	if (SizeDist)
-	{
-		SizeDist->Min = FVector(25.f, 25.f, 25.f);
-		SizeDist->Max = FVector(25.f, 25.f, 25.f);
-		SizeDist->bIsDirty = TRUE;
-	}
-	SizeModule->LODValidity = 1;
-	LODLevel->Modules.AddItem(SizeModule);
-
-	// Initial velocity module
-	UParticleModuleVelocity* VelModule = ConstructObject<UParticleModuleVelocity>(UParticleModuleVelocity::StaticClass(), GetOuter());
-	UDistributionVectorUniform* VelDist = Cast<UDistributionVectorUniform>(VelModule->StartVelocity.Distribution);
-	if (VelDist)
-	{
-		VelDist->Min = FVector(-10.f, -10.f, 50.f);
-		VelDist->Max = FVector(10.f, 10.f, 100.f);
-		VelDist->bIsDirty = TRUE;
-	}
-	VelModule->LODValidity = 1;
-	LODLevel->Modules.AddItem(VelModule);
-
-	// Color over life module
-	UParticleModuleColorOverLife* ColorModule = ConstructObject<UParticleModuleColorOverLife>(UParticleModuleColorOverLife::StaticClass(), GetOuter());
-	UDistributionVectorConstantCurve* ColorCurveDist = Cast<UDistributionVectorConstantCurve>(ColorModule->ColorOverLife.Distribution);
-	if (ColorCurveDist)
-	{
-		// Add two points, one at time 0.0f and one at 1.0f
-		for (INT Key = 0; Key < 2; Key++)
-		{
-			INT	KeyIndex = ColorCurveDist->CreateNewKey(Key * 1.0f);
-			for (INT SubIndex = 0; SubIndex < 3; SubIndex++)
-			{
-				ColorCurveDist->SetKeyOut(SubIndex, KeyIndex, 1.0f);
-			}
-		}
-		ColorCurveDist->bIsDirty = TRUE;
-	}
-	ColorModule->AlphaOverLife.Distribution = Cast<UDistributionFloatConstantCurve>(StaticConstructObject(UDistributionFloatConstantCurve::StaticClass(), ColorModule));
-	UDistributionFloatConstantCurve* AlphaCurveDist = Cast<UDistributionFloatConstantCurve>(ColorModule->AlphaOverLife.Distribution);
-	if (AlphaCurveDist)
-	{
-		// Add two points, one at time 0.0f and one at 1.0f
-		for (INT Key = 0; Key < 2; Key++)
-		{
-			INT	KeyIndex = AlphaCurveDist->CreateNewKey(Key * 1.0f);
-			if (Key == 0)
-			{
-				AlphaCurveDist->SetKeyOut(0, KeyIndex, 1.0f);
-			}
-			else
-			{
-				AlphaCurveDist->SetKeyOut(0, KeyIndex, 0.0f);
-			}
-		}
-		AlphaCurveDist->bIsDirty = TRUE;
-	}
-	ColorModule->LODValidity = 1;
-	LODLevel->Modules.AddItem(ColorModule);
-
-	PostEditChange();
 }
 
 /*-----------------------------------------------------------------------------
@@ -2827,6 +993,7 @@ void UParticleSystem::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	//cap the WarmupTickRate to realistic values
 	if (WarmupTickRate <= 0)
 	{
@@ -2837,6 +1004,7 @@ void UParticleSystem::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 		WarmupTickRate = WarmupTime;
 	}
 
+#endif
 	ThumbnailImageOutOfDate = TRUE;
 
 	Super::PostEditChangeProperty(PropertyChangedEvent);
@@ -2845,7 +1013,7 @@ void UParticleSystem::PostEditChangeProperty(FPropertyChangedEvent& PropertyChan
 void UParticleSystem::PreSave()
 {
 	Super::PreSave();
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_TD
 	// Ensure that soloing is undone...
 	for (INT EmitterIdx = 0; EmitterIdx < Emitters.Num(); EmitterIdx++)
 	{
@@ -2894,7 +1062,9 @@ void UParticleSystem::PostLoad()
 			UMaterial* UMat = NULL;
 			UParticleSpriteEmitter* SpriteEmitter = Cast<UParticleSpriteEmitter>(Emitter);
 
+#if !UE3_RETAIL_TD
 			if (SpriteEmitter->bCookedOut == FALSE)
+#endif
 			{
 				UParticleLODLevel* LODLevel = SpriteEmitter->LODLevels(0);
 				check(LODLevel);
@@ -2985,6 +1155,7 @@ void UParticleSystem::PostLoad()
 		CurveEdSetup->ResetTabs();
 	}
 
+#if !UE3_RETAIL_TD
 	if (LODSettings.Num() == 0)
 	{
 		if (Emitters.Num() > 0)
@@ -3014,6 +1185,7 @@ void UParticleSystem::PostLoad()
 		}
 	}
 
+#endif
 	// Add default LOD Distances
 	if( LODDistances.Num() == 0 && Emitters.Num() > 0 )
 	{
@@ -3033,7 +1205,9 @@ void UParticleSystem::PostLoad()
 		if (Emitters.Num() == 0)
 		{
 			LODDistances.Empty();
+#if !UE3_RETAIL_TD
 			LODSettings.Empty();
+#endif
 		}
 	}
 
@@ -3213,7 +1387,9 @@ void UParticleSystem::PostLoad()
 #endif
 
 	// Set up the SoloTracking...
+#if !UE3_RETAIL_TD
 	SetupSoloing();
+#endif
 }
 
 /**
@@ -3304,6 +1480,7 @@ void UParticleSystem::GetParametersUtilized(TArray<TArray<FString> >& ParticleSy
 /**
  *	Setup the soloing information... Obliterates all current soloing.
  */
+#if !UE3_RETAIL_TD
 void UParticleSystem::SetupSoloing()
 {
 #if WITH_EDITOR
@@ -3487,6 +1664,7 @@ UBOOL UParticleSystem::TurnOffSoloing()
 /**
  *	Editor helper function for setting the LOD validity flags used in Cascade.
  */
+#endif
 void UParticleSystem::SetupLODValidity()
 {
 	for (INT EmitterIdx = 0; EmitterIdx < Emitters.Num(); EmitterIdx++)
@@ -4055,6 +2233,7 @@ void UParticleSystemComponent::PostLoad()
 	}
 	bIsViewRelevanceDirty = TRUE;
 
+#if !UE3_RETAIL_TD
 	// If the net index is not NONE (it was loaded from a level), the Ref Count needs to be incremented because it is transient
 	if (GetNetIndex() != INDEX_NONE)
 	{
@@ -4065,6 +2244,7 @@ void UParticleSystemComponent::PostLoad()
 		}
 	}
 
+#endif
 	// Initialize the system to avoid hitching
 	//@todo.SAS. Do we want to make this a flag on the PSys?
 	InitializeSystem();
@@ -4148,6 +2328,11 @@ void UParticleSystemComponent::Attach()
 		Template = NULL;
 	}
 
+#if UE3_RETAIL_TD
+	if (Template)
+	{
+		bAcceptsLights = Template->bLit;
+#else
 	UBOOL bAttachLightEnvToOwner = FALSE;
 	if (Template)
 	{
@@ -4242,6 +2427,7 @@ void UParticleSystemComponent::Attach()
 			}
 		}
 
+#endif
 		if (Template->bHasPhysics)
 		{
 			TickGroup = TG_PreAsyncWork;
@@ -4282,12 +2468,15 @@ void UParticleSystemComponent::Attach()
 
 	bJustAttached = TRUE;
 
+#if !UE3_RETAIL_TD
 	if (bAttachLightEnvToOwner)
 	{
 		// Attach the light environment component to Owner
 		// Attaching a DLE may attach components using it, so we do this after the call to Super::Attach() above to avoid re-entry.
 		Owner->AttachComponent(LightEnvironment);
 	}
+#endif
+
 }
 
 void UParticleSystemComponent::UpdateTransform()
@@ -4365,6 +2554,7 @@ void UParticleSystemComponent::UpdateDynamicData()
  *
  * @return	The newly created dynamic data, or NULL on failure
  */
+#if !UE3_RETAIL_TD
 FDynamicEmitterDataBase* UParticleSystemComponent::CreateDynamicDataFromReplay( FParticleEmitterInstance* EmitterInstance, 
 	const FDynamicEmitterReplayDataBase* EmitterReplayData, UBOOL bSelected )
 {
@@ -4543,6 +2733,7 @@ FDynamicEmitterDataBase* UParticleSystemComponent::CreateDynamicDataFromReplay( 
  *
  * @return	Returns the dynamic data to render this frame
  */
+#endif
 FParticleDynamicData* UParticleSystemComponent::CreateDynamicData()
 {
 	FParticleDynamicData* ParticleDynamicData = new FParticleDynamicData();
@@ -4551,6 +2742,25 @@ FParticleDynamicData* UParticleSystemComponent::CreateDynamicData()
 		INC_DWORD_STAT(STAT_DynamicPSysCompCount);
 		INC_DWORD_STAT_BY(STAT_DynamicPSysCompMem, sizeof(FParticleDynamicData));
 	}
+#if UE3_RETAIL_TD
+	if (!bForcedInActive)
+	{
+		const UBOOL bSelected = IsOwnerSelected();
+		ParticleDynamicData->DynamicEmitterDataArray.Empty(EmitterInstances.Num());
+		for (INT Index = 0; Index < EmitterInstances.Num(); ++Index)
+		{
+			FParticleEmitterInstance* Instance = EmitterInstances(Index);
+			if (Instance)
+			{
+				FDynamicEmitterDataBase* Packet = Instance->GetDynamicData(bSelected);
+				if (Packet)
+				{
+					ParticleDynamicData->DynamicEmitterDataArray.AddItem(Packet);
+				}
+			}
+		}
+	}
+#else
 	if (Template)
 	{
 		ParticleDynamicData->SystemPositionForMacroUVs = LocalToWorld.TransformFVector(Template->MacroUVPosition);
@@ -4676,6 +2886,7 @@ FParticleDynamicData* UParticleSystemComponent::CreateDynamicData()
 		}
 	}
 
+#endif
 	return ParticleDynamicData;
 }
 
@@ -4683,6 +2894,36 @@ FParticleDynamicData* UParticleSystemComponent::CreateDynamicData()
 
 void UParticleSystemComponent::UpdateDynamicData(FParticleSystemSceneProxy* Proxy)
 {
+#if UE3_RETAIL_TD
+	if (Proxy)
+	{
+		if (Template && EmitterInstances.Num() &&
+			(bOverrideLODMethod ? LODMethod : Template->LODMethod) == PARTICLESYSTEMLODMETHOD_Automatic)
+		{
+			const FLOAT PendingDistance = Proxy->GetPendingLODDistance();
+			INT BestLOD = 0;
+			while (BestLOD + 1 < Template->LODDistances.Num() &&
+				PendingDistance >= Template->LODDistances(BestLOD + 1))
+			{
+				++BestLOD;
+			}
+			if (LODLevel != BestLOD)
+			{
+				SetLODLevel(BestLOD);
+			}
+		}
+		for (INT Index = 0; Index < EmitterInstances.Num(); ++Index)
+		{
+			const FParticleEmitterInstance* Instance = EmitterInstances(Index);
+			if (Instance && Instance->ActiveParticles > 0)
+			{
+				Proxy->UpdateData(CreateDynamicData());
+				return;
+			}
+		}
+		Proxy->UpdateData(NULL);
+	}
+#else
 	if (Proxy)
 	{
 		if (EmitterInstances.Num() > 0)
@@ -4729,6 +2970,7 @@ void UParticleSystemComponent::UpdateDynamicData(FParticleSystemSceneProxy* Prox
 			Proxy->UpdateData(NULL);
 		}
 	}
+#endif
 }
 
 void UParticleSystemComponent::UpdateViewRelevance(FParticleSystemSceneProxy* Proxy)
@@ -4748,7 +2990,9 @@ void UParticleSystemComponent::UpdateViewRelevance(FParticleSystemSceneProxy* Pr
 		Proxy->UpdateViewRelevance(TempViewRel);
 	}
 
+#if !UE3_RETAIL_TD
 	bRecacheViewRelevance = FALSE;
+#endif
 }
 
 void UParticleSystemComponent::UpdateLODInformation()
@@ -4933,7 +3177,11 @@ void UParticleSystemComponent::PostEditChangeChainProperty(FPropertyChangedChain
 							if (InstIdx < ColorArray->Num())
 							{
 								FParticleSysParam& PSysParam = InstanceParameters(InstIdx);
-								if ((PSysParam.ParamType == PSPT_Vector) || (PSysParam.ParamType == PSPT_VectorRand))
+								if (PSysParam.ParamType == PSPT_Vector
+#if !UE3_RETAIL_TD
+									|| PSysParam.ParamType == PSPT_VectorRand
+#endif
+								)
 								{
 									//@HACK. See if the colors have been changed
 									if ((InstIdx < GPsysParamColors.Num()) && 
@@ -4968,8 +3216,10 @@ void UParticleSystemComponent::PostEditChangeChainProperty(FPropertyChangedChain
 
 void UParticleSystemComponent::UpdateBounds()
 {
+#if !UE3_RETAIL_TD
 	if (bSkipBoundsUpdate == FALSE)
 	{
+#endif
 		FBox BoundingBox;
 		BoundingBox.Init();
 
@@ -4997,7 +3247,9 @@ void UParticleSystemComponent::UpdateBounds()
 		}
 
 		Bounds = FBoxSphereBounds(BoundingBox);
+#if !UE3_RETAIL_TD
 	}
+#endif
 }
 
 void UParticleSystemComponent::Tick(FLOAT DeltaTime)
@@ -5059,16 +3311,19 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 			{
 				bForcedInActive = TRUE;
 
+#if !UE3_RETAIL_TD
 				SpawnEvents.Empty();
 				DeathEvents.Empty();
 				CollisionEvents.Empty();
 				KismetEvents.Empty();
 				AttractorCollisionEvents.Empty();
 
+#endif
 				return;
 			}
 		}
 
+#if !UE3_RETAIL_TD
 		AccumLODDistanceCheckTime += DeltaTime;
 		if ((GIsGame == TRUE) &&  (GbEnableGameThreadLODCalculation == TRUE))
 		{
@@ -5094,9 +3349,11 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 				bLODUpdatePending = FALSE;
 			}
 		}
+#endif
+
 	}
 
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_TD
 	INT LocalEditorDetailMode = GSystemSettings.DetailMode;
 	if (GIsEditor && !GIsGame)
 	{
@@ -5108,7 +3365,11 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 #endif
 
 	bForcedInActive = FALSE;
+#if UE3_RETAIL_TD
+	DeltaTime *= GetOwner() ? GetOwner()->CustomTimeDilation : 1.0f;
+#else
 	DeltaTime *= (GetOwner() ? GetOwner()->CustomTimeDilation : 1.f) * CustomTimeDilation;
+#endif
 
 	AccumTickTime += DeltaTime;
 
@@ -5131,24 +3392,28 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// Orient the Z axis toward the camera
 	if (Template->bOrientZAxisTowardCamera)
 	{
 		OrientZAxisTowardCamera();
 	}
 
+#endif
 	if (Template->SystemUpdateMode == EPSUM_FixedTime)
 	{
 		// Use the fixed delta time!
 		DeltaTime = Template->UpdateTime_Delta;
 	}
 
+#if !UE3_RETAIL_TD
 	// Clear out the events.
 	SpawnEvents.Empty();
 	DeathEvents.Empty();
 	CollisionEvents.Empty();
 	AttractorCollisionEvents.Empty();
 
+#endif
 	// Tick Subemitters.
 	INT TotalActiveParticles = 0;
 	INT EmitterIndex;
@@ -5179,6 +3444,7 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// Now, process any events that have occurred.
 	for (EmitterIndex = 0; EmitterIndex < EmitterInstances.Num(); EmitterIndex++)
 	{
@@ -5203,6 +3469,7 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 	// Clear out the Kismet events, as they should have been processed by now...
 	KismetEvents.Empty();
 
+#endif
 	// Indicate that we have been ticked since being attached.
 	bJustAttached = FALSE;
 
@@ -5251,6 +3518,13 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 			}
 		}
 
+#if UE3_RETAIL_TD
+		const FBox NewBounds = Bounds.GetBox() + BoundingBox;
+		if (NewBounds.Min != Bounds.GetBox().Min || NewBounds.Max != Bounds.GetBox().Max)
+		{
+			ConditionalUpdateTransform();
+		}
+#else
 		TimeSinceLastForceUpdateTransform += DeltaTime;
 		// Only update the primitive's bounding box in the octree if the system bounding box has gotten larger.
 		if(!Bounds.GetBox().IsInside(BoundingBox.Min) 
@@ -5261,6 +3535,8 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 			ConditionalUpdateTransform();
 			TimeSinceLastForceUpdateTransform = 0.0f;
 		}
+#endif
+
 	}
 
 	PartSysVelocity = (LocalToWorld.GetOrigin() - OldPosition) / DeltaTime;
@@ -5283,7 +3559,7 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
 	}
 #endif
 
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_TD
 	if (GIsEditor && !GIsGame)
 	{
 		// Reset the global Detail Level setting that was altered earlier in this function
@@ -5298,6 +3574,7 @@ void UParticleSystemComponent::Tick(FLOAT DeltaTime)
  *
  * @return TRUE if the primitive supports motion blur velocity rendering in its generated meshes
  */
+#if !UE3_RETAIL_TD
 UBOOL UParticleSystemComponent::HasMotionBlurVelocityMeshes() const
 {
 	for( INT InstanceIndex=0; InstanceIndex<EmitterInstances.Num(); InstanceIndex++ )
@@ -5362,6 +3639,7 @@ UBOOL UParticleSystemComponent::LODLevelHasMotionBlurVelocityMeshes(INT InLODInd
 }
 
 // If particles have not already been initialised (ie. EmitterInstances created) do it now.
+#endif
 void UParticleSystemComponent::InitParticles()
 {
 	if (IsTemplate() == TRUE)
@@ -5372,10 +3650,12 @@ void UParticleSystemComponent::InitParticles()
 	if (Template != NULL)
 	{
 		WarmupTime = Template->WarmupTime;
+#if !UE3_RETAIL_TD
 		WarmupTickRate = Template->WarmupTickRate;
 
 		bSkipSpawnCountCheck = Template->bSkipSpawnCountCheck;
 
+#endif
 		// If nothing is initialized, create EmitterInstances here.
 		if (EmitterInstances.Num() == 0)
 		{
@@ -5408,6 +3688,7 @@ void UParticleSystemComponent::InitParticles()
 		}
 		else
 		{
+#if !UE3_RETAIL_TD
 			// create new instances as needed
 			for (INT Idx = 0; Idx < Template->Emitters.Num(); Idx++)
 			{
@@ -5417,6 +3698,7 @@ void UParticleSystemComponent::InitParticles()
 					Instance->SetHaltSpawning(FALSE);
 				}
 			}
+#endif
 			while (EmitterInstances.Num() < Template->Emitters.Num())
 			{
 				INT					Index	= EmitterInstances.Num();
@@ -5658,8 +3940,12 @@ void UParticleSystemComponent::SetTemplate(class UParticleSystem* NewTemplate)
 				InitializeSystem();
 			}
 
+#if UE3_RETAIL_TD
+			bAcceptsLights = NewTemplate->bLit;
+#else
 			bAcceptsLights = (LODLevel >= 0 && LODLevel < NewTemplate->LODSettings.Num() && NewTemplate->LODSettings.Num() > 0) ? 
 				NewTemplate->LODSettings(LODLevel).bLit : FALSE;
+#endif
 
 			if ((SceneInfo == NULL) || bResetInstances)
 			{
@@ -5723,6 +4009,7 @@ if (Template)
 
 	if( GIsAllowingParticles && bDetailModeAllowsRendering )
 	{
+#if !UE3_RETAIL_TD
 		// Force an LOD update
 		if ((GIsGame == TRUE) && (LODMethod == PARTICLESYSTEMLODMETHOD_DirectSet))
 		{
@@ -5747,6 +4034,7 @@ if (Template)
 			bLODUpdatePending = TRUE;
 		}
 
+#endif
 		if (bFlagAsJustAttached)
 		{
 			bJustAttached = TRUE;
@@ -5766,6 +4054,17 @@ if (Template)
 			BeginDeferredUpdateTransform();
 		}
 
+#if UE3_RETAIL_TD
+		if (EmitterInstances.Num() && !GIsGame)
+		{
+			RewindEmitterInstances();
+		}
+		else
+		{
+			InitializeSystem();
+		}
+
+#else
 		// if no instances, or recycling
 		if (EmitterInstances.Num() == 0 || (GIsGame && (!bAutoActivate || bHasBeenActivated)))
 		{
@@ -5787,6 +4086,7 @@ if (Template)
 		// Flag the system as having been activated at least once
 		bHasBeenActivated = TRUE;
 
+#endif
 		INT DesiredLODLevel = 0;
 		UBOOL bCalculateLODLevel = 
 			(bOverrideLODMethod == TRUE) ? (LODMethod != PARTICLESYSTEMLODMETHOD_DirectSet) : 
@@ -5837,6 +4137,12 @@ if (Template)
 			bWarmingUp = TRUE;
 			ResetBurstLists();
 
+#if UE3_RETAIL_TD
+			const FLOAT NativeWarmupTimeStep = 0.096f;
+			WarmupTime = Min(WarmupTime, 4.0f);
+			FLOAT WarmupElapsed = 0.0f;
+			const FLOAT WarmupTimestep = NativeWarmupTimeStep;
+#else
 			FLOAT WarmupElapsed = 0.f;
 			FLOAT WarmupTimestep = 0.032f;
 			if (WarmupTickRate > 0)
@@ -5844,6 +4150,7 @@ if (Template)
 				WarmupTimestep = (WarmupTickRate <= WarmupTime) ? WarmupTickRate : WarmupTime;
 			}
 
+#endif
 			while (WarmupElapsed < WarmupTime)
 			{
 				Tick(WarmupTimestep);
@@ -5946,6 +4253,7 @@ void UParticleSystemComponent::ResetToDefaults()
 	}
 }
 
+#if !UE3_RETAIL_TD
 void UParticleSystemComponent::SetStopSpawning(INT InEmitterIndex,UBOOL bInStopSpawning)
 {
 	if ((InEmitterIndex >= 0) && (InEmitterIndex < EmitterInstances.Num()))
@@ -5969,9 +4277,17 @@ void UParticleSystemComponent::SetStopSpawning(INT InEmitterIndex,UBOOL bInStopS
 	}
 }
 
+#endif
 void UParticleSystemComponent::UpdateInstances()
 {
 	SCOPE_CYCLE_COUNTER(STAT_ParticleUpdateInstancesTime);
+
+	// Editing an emitter notifies every referencing component, including those
+	// stored in an asset. Attach initializes those instances when a scene owns them.
+	if (!IsAttached())
+	{
+		return;
+	}
 
 	ResetParticles();
 
@@ -5991,6 +4307,7 @@ UBOOL UParticleSystemComponent::HasCompleted()
 {
 	UBOOL bHasCompleted = TRUE;
 
+#if !UE3_RETAIL_TD
 	// If we're currently capturing or replaying captured frames, then we'll stay active for that
 	if( ReplayState != PRS_Disabled )
 	{
@@ -5999,6 +4316,7 @@ UBOOL UParticleSystemComponent::HasCompleted()
 		// the scene, so we'll force the system to stay alive!
 		return FALSE;
 	}
+#endif
 
 	for (INT i=0; i<EmitterInstances.Num(); i++)
 	{
@@ -6083,6 +4401,7 @@ void UParticleSystemComponent::InitializeSystem()
 			return;
 		}
 
+#if !UE3_RETAIL_TD
 		if( Template != NULL )
 		{
 			EmitterDelay = Template->Delay;
@@ -6094,6 +4413,7 @@ void UParticleSystemComponent::InitializeSystem()
 			}
 		}
 
+#endif
 		// Allocate the emitter instances and particle data
 		InitParticles();
 		if (IsAttached())
@@ -6334,7 +4654,9 @@ void UParticleSystemComponent::CacheViewRelevanceFlags(class UParticleSystem* Ne
 			}
 		}
 		bIsViewRelevanceDirty = FALSE;
+#if !UE3_RETAIL_TD
 		bRecacheViewRelevance = TRUE;
+#endif
 	}
 }
 
@@ -6688,7 +5010,11 @@ INT UParticleSystemComponent::DetermineLODLevelForLocation(const FVector& Effect
 
 				if (PlayerController->PlayerCamera != NULL)
 				{
+#if UE3_RETAIL_TD
+					POVLoc = PlayerController->PlayerCamera->CameraCache.POV.Location;
+#else
 					POVLoc = PlayerController->PlayerCamera->LastFrameCameraCache.POV.Location;
+#endif
 				}
 				else
 				{
@@ -6737,7 +5063,11 @@ FLOAT UParticleSystemComponent::GetMaxLifespan()
 {
 	if (Template != NULL)
 	{
+#if UE3_RETAIL_TD
+		return Template->GetMaxLifespan(0.0f);
+#else
 		return Template->GetMaxLifespan(EmitterDelay);
+#endif
 	}
 	return 0.0f;
 }
@@ -6763,6 +5093,11 @@ void UParticleSystemComponent::SetLODLevel(INT InLODLevel)
 	INT NewLODLevel = Clamp(InLODLevel + GSystemSettings.ParticleLODBias,0,Template->GetLODLevelCount()-1);
 	if (LODLevel != NewLODLevel)
 	{
+#if UE3_RETAIL_TD
+		LODLevel = NewLODLevel;
+		bIsViewRelevanceDirty = TRUE;
+
+#else
 		bRecacheViewRelevance = TRUE;
 
 		const UBOOL bHasMotionBlur = LODLevelHasMotionBlurVelocityMeshes(LODLevel);
@@ -6785,6 +5120,7 @@ void UParticleSystemComponent::SetLODLevel(INT InLODLevel)
 			BeginDeferredReattach();
 		}
 
+#endif
 		for (INT i=0; i<EmitterInstances.Num(); i++)
 		{
 			FParticleEmitterInstance* Instance = EmitterInstances(i);
@@ -6899,6 +5235,7 @@ void UParticleSystemComponent::SetFloatParameter(FName Name, FLOAT Param)
 	InstanceParameters(NewParamIndex).Scalar = Param;
 }
 
+#if !UE3_RETAIL_TD
 /** 
  *	Set a named random float instance parameter on this ParticleSystemComponent. 
  *	Updates the parameter if it already exists, or creates a new entry if not. 
@@ -6929,6 +5266,7 @@ void UParticleSystemComponent::SetFloatRandParameter(FName ParameterName,FLOAT P
 	InstanceParameters(NewParamIndex).Scalar = Param;
 	InstanceParameters(NewParamIndex).Scalar_Low = ParamLow;
 }
+#endif
 
 /** 
  *	Set a named vector instance parameter on this ParticleSystemComponent. 
@@ -6959,6 +5297,7 @@ void UParticleSystemComponent::SetVectorParameter(FName Name, FVector Param)
 	InstanceParameters(NewParamIndex).Vector = Param;
 }
 
+#if !UE3_RETAIL_TD
 /** 
  *	Set a named random vector instance parameter on this ParticleSystemComponent. 
  *	Updates the parameter if it already exists, or creates a new entry if not. 
@@ -6989,6 +5328,7 @@ void UParticleSystemComponent::SetVectorRandParameter(FName ParameterName,const 
 	InstanceParameters(NewParamIndex).Vector = Param;
 	InstanceParameters(NewParamIndex).Vector_Low = ParamLow;
 }
+#endif
 
 /** 
  *	Set a named color instance parameter on this ParticleSystemComponent. 
@@ -7106,11 +5446,13 @@ UBOOL UParticleSystemComponent::GetFloatParameter(const FName InName,FLOAT& OutF
 				OutFloat = Param.Scalar;
 				return TRUE;
 			}
+#if !UE3_RETAIL_TD
 			else if (Param.ParamType == PSPT_ScalarRand)
 			{
 				OutFloat = Param.Scalar + (Param.Scalar_Low - Param.Scalar) * appSRand();
 				return TRUE;
 			}
+#endif
 		}
 	}
 
@@ -7144,12 +5486,14 @@ UBOOL UParticleSystemComponent::GetVectorParameter(const FName InName,FVector& O
 				OutVector = Param.Vector;
 				return TRUE;
 			}
+#if !UE3_RETAIL_TD
 			else if (Param.ParamType == PSPT_VectorRand)
 			{
 				FVector RandValue(appSRand(), appSRand(), appSRand());
 				OutVector = Param.Vector + (Param.Vector_Low - Param.Vector) * RandValue;
 				return TRUE;
 			}
+#endif
 		}
 	}
 
@@ -7383,6 +5727,7 @@ void UParticleSystemComponent::GetUsedMaterials( TArray<UMaterialInterface*>& Ou
  *	@param	InLocation			The location of the particle when the event fired.
  *	@param	InVelocity			The velocity of the particle when the event fired.
  */
+#if !UE3_RETAIL_TD
 void UParticleSystemComponent::ReportEventSpawn(FName& InEventName, FLOAT InEmitterTime, 
 	FVector& InLocation, FVector& InVelocity)
 {
@@ -7503,6 +5848,7 @@ void UParticleSystemComponent::ReportEventKismet(FName& InEventName, FLOAT InEmi
 	KismetData->Normal = InNormal;
 }
 
+#endif
 void UParticleSystemComponent::KillParticlesForced()
 {
 	for (INT EmitterIndex=0;EmitterIndex<EmitterInstances.Num();EmitterIndex++)
@@ -7552,6 +5898,7 @@ UBOOL UParticleSystemComponent::GetSkipUpdateDynamicDataDuringTick()
 /**
  *	Function for setting the bSkipBoundsUpdate flag.
  */
+#if !UE3_RETAIL_TD
 void UParticleSystemComponent::SetSkipBoundsUpdate(UBOOL bInSkipBoundsUpdate)
 {
 	bSkipBoundsUpdate = bInSkipBoundsUpdate;
@@ -7595,6 +5942,7 @@ UParticleSystemReplay* UParticleSystemComponent::FindReplayClipForIDNumber( cons
  *
  * @param AnimNotifyData The AnimNotify_Trails which will have all of the various params on it
  */
+#endif
 void UParticleSystemComponent::TrailsNotify(const UAnimNotify_Trails* AnimNotifyData)
 {
 	for (INT InstIdx = 0; InstIdx < EmitterInstances.Num(); InstIdx++)
@@ -7641,6 +5989,7 @@ void UParticleSystemComponent::TrailsNotifyEnd(const UAnimNotify_Trails* AnimNot
 	}
 }
 
+#if !UE3_RETAIL_TD
 /** UParticleSystemReplay serialization */
 void UParticleSystemReplay::Serialize( FArchive& Ar )
 {
@@ -7743,6 +6092,9 @@ FArchive& operator<<( FArchive& Ar, FParticleEmitterReplayFrame& Obj )
 }
 
 
+#endif
+
+#if !UE3_RETAIL_TD
 void AEmitterCameraLensEffectBase::UpdateLocation(const FVector& CamLoc, const FRotator& CamRot, FLOAT CamFOVDeg)
 {
 	FRotationMatrix M(CamRot);
@@ -7767,3 +6119,4 @@ void AEmitterCameraLensEffectBase::UpdateLocation(const FVector& CamLoc, const F
 	// the camera.
 	ConditionalUpdateComponents();
 }
+#endif

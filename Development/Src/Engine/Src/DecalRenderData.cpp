@@ -7,8 +7,6 @@
 #include "EngineDecalClasses.h"
 #include "ScenePrivate.h"
 
-IMPLEMENT_CLASS(UDecalMaterial);
-
 /**
  * Helper function for determining when to render opaque and transparent decals
  * 
@@ -45,6 +43,11 @@ void GetDrawDecalFilters(const UBOOL bSurfaceOpaqueRelevance, const UBOOL bSurfa
  */
 FArchive& operator<<(FArchive& Ar, FDecalVertex& DecalVertex)
 {
+#if UE3_RETAIL_TD
+	return Ar << DecalVertex.Position << DecalVertex.TangentX << DecalVertex.TangentZ
+		<< DecalVertex.ProjectedTexCoord << DecalVertex.LightMapCoordinate
+		<< DecalVertex.NormalTransform[0] << DecalVertex.NormalTransform[1];
+#else
 	Ar << DecalVertex.Position;
 	if( Ar.Ver() < VER_DECAL_VERTEX_FACTORY_VER1 )
 	{
@@ -74,6 +77,7 @@ FArchive& operator<<(FArchive& Ar, FDecalVertex& DecalVertex)
 		Ar << LegacyNormalTransform[1];
 	}
 	return Ar;
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -185,8 +189,10 @@ FDecalRenderData::~FDecalRenderData()
 	// ReleaseResources_RenderingThread() will assert we're in the rendering thread.
 	ReleaseResources_RenderingThread();
 
+#if !UE3_RETAIL_TD
 	delete DecalVertexFactory;
 	DecalVertexFactory = NULL;
+#endif
 
 	// Delete receiver resource structs.  These will assert if any resources are still initialized.
 	for ( INT Index = 0 ; Index < ReceiverResources.Num() ; ++Index )
@@ -205,6 +211,30 @@ void FDecalRenderData::InitResources_GameThread()
 	check(IsInGameThread()); 
 	if( NumTriangles > 0 )
 	{
+#if UE3_RETAIL_TD
+		if (bUsesVertexResources)
+		{
+			NumVerticesInitialized = Vertices.Num();
+			INC_DWORD_STAT_BY(STAT_DecalVertexMemory, NumVerticesInitialized * sizeof(FDecalVertex));
+			BeginInitResource(&DecalVertexBuffer);
+			ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
+				InitDecalVertexFactory,
+				FLocalVertexFactory*, VertexFactory, &VertexFactory,
+				FDecalVertexBuffer*, VertexBuffer, &DecalVertexBuffer,
+				{
+					FLocalVertexFactory::DataType Data;
+					Data.PositionComponent = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, Position, VET_Float3);
+					Data.TangentBasisComponents[0] = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, TangentX, VET_PackedNormal);
+					Data.TangentBasisComponents[1] = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, TangentZ, VET_PackedNormal);
+					Data.TextureCoordinates.AddItem(STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, ProjectedTexCoord, VET_Float2));
+					Data.TextureCoordinates.AddItem(STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, NormalTransform[0], VET_Float2));
+					Data.TextureCoordinates.AddItem(STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, NormalTransform[1], VET_Float2));
+					Data.ShadowMapCoordinateComponent = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(VertexBuffer, FDecalVertex, LightMapCoordinate, VET_Float2);
+					VertexFactory->SetData(Data);
+				});
+			BeginInitResource(&VertexFactory);
+		}
+#else
 		if( ReceiverVertexFactory )
 		{
 			check(!DecalVertexFactory);
@@ -247,6 +277,7 @@ void FDecalRenderData::InitResources_GameThread()
 				});
 			BeginInitResource( DecalVertexFactory->CastToFVertexFactory() );
 		}
+#endif
 		if ( bUsesIndexResources )
 		{
 			NumIndicesInitialized = IndexBuffer.Indices.Num();
@@ -256,7 +287,8 @@ void FDecalRenderData::InitResources_GameThread()
 		}
 	}
 
-	if (LightMap1D != NULL)
+#if !UE3_RETAIL_TD
+	if (IsValidRef(LightMap1D))
 	{
 		LightMap1D->InitResources();
 	}
@@ -280,6 +312,7 @@ void FDecalRenderData::InitResources_GameThread()
 			DecalRenderData->IndexBuffer.Indices.Empty();
 		});
 	}
+#endif
 }
 
 /**
@@ -293,6 +326,9 @@ void FDecalRenderData::ReleaseResources_RenderingThread()
 	{
 		if( bUsesVertexResources )
 		{
+#if UE3_RETAIL_TD
+			VertexFactory.ReleaseResource();
+#endif
 			DecalVertexBuffer.ReleaseResource();			
 		}
 		if( bUsesIndexResources )
@@ -300,10 +336,12 @@ void FDecalRenderData::ReleaseResources_RenderingThread()
 			IndexBuffer.ReleaseResource();
 		}
 	}
+#if !UE3_RETAIL_TD
 	if( DecalVertexFactory )
 	{
 		DecalVertexFactory->CastToFVertexFactory()->ReleaseResource();				
 	}
+#endif
 	// Release any receiver-specific resources.
 	for ( INT Index = 0 ; Index < ReceiverResources.Num() ; ++Index )
 	{
@@ -372,7 +410,9 @@ INT FDecalRenderData::GetMemoryUsage()
 	ArCountMem << ShadowMap1D;
 	ArCountMem << RigidVertices;
 	ArCountMem << SoftVertices;
+#if !UE3_RETAIL_TD
 	ArCountMem << SampleRemapping;
+#endif
 	MemoryCount += ArCountMem.GetMax();
 
 	// Account for memory that's actually in RHI buffers
@@ -407,6 +447,7 @@ FArchive& operator<<(FArchive& Ar, FStaticReceiverData& Tgt)
 	Tgt.Indices.BulkSerialize(Ar);
 	Ar << Tgt.NumTriangles;
 	Ar << Tgt.LightMap1D;
+#if !UE3_RETAIL_TD
 	if (Ar.Ver() >= VER_DECAL_SHADOWMAPS)
 	{
 		Ar << Tgt.ShadowMap1D;
@@ -419,6 +460,7 @@ FArchive& operator<<(FArchive& Ar, FStaticReceiverData& Tgt)
 	{
 		Ar << Tgt.InstanceIndex;
 	}
+#endif
 	return Ar;
 }
 
@@ -450,140 +492,6 @@ public:
 		return ParentInstance->GetTextureValue( ParameterName, OutValue, Context );
 	}
 };
-
-/*-----------------------------------------------------------------------------
-	FDecalMaterial
------------------------------------------------------------------------------*/
-
-namespace {
-
-struct FDecalMaterial : public FMaterialResource
-{
-public:
-	FDecalMaterial(UMaterial* InMaterial)
-		:	FMaterialResource(InMaterial)
-	{}
-
-	virtual UBOOL IsDecalMaterial() const
-	{
-		return TRUE;
-	}
-
-	virtual UBOOL IsUsedWithDecals() const
-	{
-		return TRUE;
-	}
-
-	/**
-	 * Should the shader for this material with the given platform, shader type and vertex 
-	 * factory type combination be compiled.
-	 *
-	 * @param	Platform			The platform currently being compiled for.
-	 * @param	ShaderType			Which shader is being compiled.
-	 * @param	VertexFactory		Which vertex factory is being compiled (can be NULL).
-	 *
-	 * @return						TRUE if the shader should be compiled.
-	 */
-	virtual UBOOL ShouldCache(EShaderPlatform Platform, const FShaderType* ShaderType, const FVertexFactoryType* VertexFactoryType) const
-	{
-		// Don't compile decal materials for HitProxy shaders.
-
-#if 0
-		// AJS: I disabled this to solve a crash when a decal material is applied directly to a mesh.
-		// Is that the right fix?
-		if ( appStristr(ShaderType->GetName(), TEXT("HitProxy")) )
-		{
-			return FALSE;
-		}
-#endif
-	
-		return TRUE;
-	}
-
-	/** Entry point for compiling a specific material property.  This must call SetMaterialProperty. */
-	INT CompileProperty(EMaterialProperty Property,FMaterialCompiler* Compiler) const
-	{
-		// If the property is not active, don't compile it
-		if (!IsActiveMaterialProperty(Material, Property))
-		{
-			return INDEX_NONE;
-		}
-		
-		const EShaderFrequency ShaderFrequency = GetMaterialPropertyShaderFrequency(Property);
-		Compiler->SetMaterialProperty(Property);
-		INT SelectionColorIndex = INDEX_NONE;
-		if (ShaderFrequency == SF_Pixel)
-		{
-			SelectionColorIndex = Compiler->Mul(Compiler->ComponentMask(Compiler->VectorParameter(NAME_SelectionColor,FLinearColor::Black),1,1,1,0), Compiler->PerInstanceSelectionMask());
-		}
-
-		switch(Property)
-		{
-		case MP_EmissiveColor: 
-			return Compiler->Add(Compiler->ForceCast(Material->EmissiveColor.Compile(Compiler,FColor(0,0,0)),MCT_Float3),SelectionColorIndex);
-		case MP_Opacity: return Material->Opacity.Compile(Compiler,1.0f);
-		case MP_OpacityMask: return Material->OpacityMask.Compile(Compiler,1.0f);
-		case MP_Distortion: return Material->Distortion.Compile(Compiler,FVector2D(0,0));
-		case MP_TwoSidedLightingMask: return Compiler->Mul(Compiler->ForceCast(Material->TwoSidedLightingMask.Compile(Compiler,0.0f),MCT_Float),Material->TwoSidedLightingColor.Compile(Compiler,FColor(255,255,255)));
-		case MP_DiffuseColor: 
-			return Compiler->Mul(Compiler->ForceCast(Material->DiffuseColor.Compile(Compiler,FColor(128,128,128)),MCT_Float3),Compiler->Sub(Compiler->Constant(1.0f),SelectionColorIndex));
-		case MP_DiffusePower: return Material->DiffusePower.Compile(Compiler,1.0f);
-		case MP_SpecularColor: return Material->SpecularColor.Compile(Compiler,FColor(0,0,0));
-		case MP_SpecularPower: return Material->SpecularPower.Compile(Compiler,15.0f);
-		case MP_Normal: return Material->Normal.Compile(Compiler,FVector(0,0,1));
-		case MP_CustomLighting: return Material->CustomLighting.Compile(Compiler,FColor(0,0,0));
-		case MP_CustomLightingDiffuse: return Material->CustomSkylightDiffuse.Compile(Compiler,FColor(0,0,0));
-		case MP_AnisotropicDirection: return Material->AnisotropicDirection.Compile(Compiler,FVector(0,1,0));
-		default:
-			return INDEX_NONE;
-		};
-	}
-};
-
-} // namespace
-
-/*-----------------------------------------------------------------------------
-	UDecalMaterial
------------------------------------------------------------------------------*/
-
-FMaterialResource* UDecalMaterial::AllocateResource()
-{
-	return new FDecalMaterial(this);
-}
-
-void UDecalMaterial::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	// make sure usage flag is set for decals
-	CheckMaterialUsage(MATUSAGE_Decals);
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
-void UDecalMaterial::PreSave()
-{
-	Super::PreSave();
-}
-
-void UDecalMaterial::PostLoad()
-{
-	Super::PostLoad();
-}
-
-void UDecalMaterial::Serialize(FArchive& Ar)
-{
-	Super::Serialize(Ar);
-
-	// force recompile materials based on decal version
-	if( Ar.Ver() < VER_MIN_COMPILEDMATERIAL_DECAL || Ar.LicenseeVer() < LICENSEE_VER_MIN_COMPILEDMATERIAL_DECAL )
-	{
-		for( INT Idx=0; Idx < MSQ_MAX; Idx++ )
-		{
-			if( MaterialResources[Idx] != NULL )
-			{
-				MaterialResources[Idx]->bValidCompilationOutput = FALSE;
-			}
-		}
-	}
-}
 
 /*-----------------------------------------------------------------------------
 	FDecalPoly
@@ -728,14 +636,6 @@ FDecalState
 /**
  * Transforms the decal frustum vertices by the specified matrix.
  */
-void FDecalState::TransformFrustumVerts(const FMatrix& FrustumVertexTransform)
-{
-	// Transform decal frustum verts by the specified matrix.
-	for ( INT Index = 0 ; Index < 8 ; ++Index )
-	{
-		FrustumVerts[Index] = FrustumVertexTransform.TransformFVector( FrustumVerts[Index] );
-	}
-}
 void FDecalState::TransformFrustumVerts(const FBoneAtom& FrustumVertexTransform)
 {
 	// Transform decal frustum verts by the specified matrix.
@@ -771,182 +671,10 @@ DWORD FDecalState::GetMemoryFootprint()
  	FArchiveCountMem ArCountMem(NULL);
  	ArCountMem << Planes;
  	ArCountMem << HitNodeIndices;
+#if UE3_RETAIL_TD
+	ArCountMem << SampleRemapping;
+#endif
  	return ArCountMem.GetMax() + sizeof(*this);
-}
-
-/**
- * Computes an axis-aligned bounding box of the decal frustum vertices projected to the screen.
- *
- * @param		SceneView				Scene projection
- * @param		OutMin					[out] Min vertex of the screen AABB.
- * @param		OutMax					[out] Max vertex of the screen AABB.
- * @param		FrustumVertexTransform	A transform applied to the frustum verts before screen projection.
- * @return								FALSE if the AABB has zero area, TRUE otherwise.
- */
-UBOOL FDecalState::QuadToClippedScreenSpaceAABB(const FSceneView* SceneView, FVector2D& OutMin, FVector2D& OutMax, const FMatrix& FrustumVertexTransform) const
-{
-	#define GEnableScissorTestForDecals TRUE
-	#define GShowFullyVisible           TRUE
-	#define GShowPartiallyVisible       TRUE
-
-	const FVector2D MinView(SceneView->ClipX, SceneView->ClipY);
-	const FVector2D MaxView(SceneView->ClipX + SceneView->SizeX, SceneView->ClipY + SceneView->SizeY);
-
-	if ( !GEnableScissorTestForDecals )
-	{
-		OutMin = MinView;
-		OutMax = MaxView;
-		return TRUE;
-	}
-
-	enum {
-		Front        = 0x01,
-		Back         = 0x02,
-		FrontAndBack = Front | Back,
-	};
-
-	FVector4 ScreenPoints[8];
-	INT Sides[8];
-	INT TotalSide = 0;
-
-	// Transform decal frustum verts to screen space and classify sidedness w.r.t the near clipping plane.
-	for ( INT Index = 0 ; Index < 8 ; ++Index )
-	{
-		ScreenPoints[Index] = SceneView->WorldToScreen( FrustumVertexTransform.TransformFVector(FrustumVerts[Index]) );
-		Sides[Index] = (ScreenPoints[Index].W > SceneView->NearClippingDistance) ? Front : Back;
-		TotalSide |= Sides[Index];
-	}
-
-	// Return if all verts project behind the near clipping plane.
-	if ( TotalSide == Back )
-	{
-		return FALSE;
-	}
-
-	FVector2D MinCorner(FLT_MAX, FLT_MAX);
-	FVector2D MaxCorner(-FLT_MAX, -FLT_MAX);
-
-	const FLOAT HalfWidth  = SceneView->SizeX * 0.5f;
-	const FLOAT HalfHeight = SceneView->SizeY * 0.5f;
-
-	const FLOAT X = SceneView->ClipX + HalfWidth;
-	const FLOAT Y = SceneView->ClipY + HalfHeight;
-
-	// If all verts project in front of the near clipping plane . . .
-	if ( GShowFullyVisible && (TotalSide == Front) )
-	{
-		for ( INT Index = 0 ; Index < 8 ; ++Index )
-		{
-			const FLOAT InvW = 1.0f / ScreenPoints[Index].W;
-			const FVector2D Pixel(
-			X + ScreenPoints[Index].X * InvW * HalfWidth,
-			Y - ScreenPoints[Index].Y * InvW * HalfHeight );
-
-			MinCorner.X = Min(Pixel.X, MinCorner.X);
-			MinCorner.Y = Min(Pixel.Y, MinCorner.Y);
-			MaxCorner.X = Max(Pixel.X, MaxCorner.X);
-			MaxCorner.Y = Max(Pixel.Y, MaxCorner.Y);
-		}
-	}
-	else
-	// If some verts verts project in front and some project in back . . .
-	if ( GShowPartiallyVisible && (TotalSide == FrontAndBack) )
-	{
-		// decal frustum verts (near)
-		// 0 1
-		// 3 2
-
-		// decal frustum verts (far)
-		// 4 5
-		// 7 6
-
-		for ( INT Index = 0 ; Index < 8 ; ++Index )
-		{
-			// 8 individual points
-			if ( Sides[Index] == Front )
-			{
-				// project from clip space to pixel
-				const FLOAT InvW = 1.0f / ScreenPoints[Index].W;
-				const FVector2D Pixel(
-					X + ScreenPoints[Index].X * InvW * HalfWidth,
-					Y - ScreenPoints[Index].Y * InvW * HalfHeight );
-
-				// get min,max screen bounds
-				MinCorner.X = Min(Pixel.X, MinCorner.X);
-				MinCorner.Y = Min(Pixel.Y, MinCorner.Y);
-				MaxCorner.X = Max(Pixel.X, MaxCorner.X);
-				MaxCorner.Y = Max(Pixel.Y, MaxCorner.Y);
-			}
-
-			const INT NextIndex = (Index & ~3) | ((Index + 1) & 3);
-
-			// 8 edges normal to the projection direction
-			if ( (Sides[Index] | Sides[NextIndex]) == FrontAndBack )
-			{
-				// find intersection point on the near plane for the two points
-				const FLOAT T = (SceneView->NearClippingDistance -
-					ScreenPoints[Index].W) / (ScreenPoints[NextIndex].W -
-					ScreenPoints[Index].W);
-				const FVector2D ClipPoint(
-					ScreenPoints[Index].X * (1 - T) + ScreenPoints[NextIndex].X * T,
-					ScreenPoints[Index].Y * (1 - T) + ScreenPoints[NextIndex].Y * T );
-
-				// project from clip space to pixel
-				const FLOAT InvW = 1.0f / SceneView->NearClippingDistance;
-				const FVector2D Pixel(
-					X + ClipPoint.X * InvW * HalfWidth,
-					Y - ClipPoint.Y * InvW * HalfHeight );
-
-				// get min,max screen bounds
-				MinCorner.X = Min(Pixel.X, MinCorner.X);
-				MinCorner.Y = Min(Pixel.Y, MinCorner.Y);
-				MaxCorner.X = Max(Pixel.X, MaxCorner.X);
-				MaxCorner.Y = Max(Pixel.Y, MaxCorner.Y);
-			}
-		}
-
-		for ( INT Index = 0 ; Index < 4 ; ++Index )
-		{
-			const INT NextIndex = (Index + 4) & 7;
-
-			// 4 remaining edges
-			if ( (Sides[Index] | Sides[NextIndex]) == FrontAndBack )
-			{
-				// find intersection point on the near plane for the two points
-				const FLOAT T = (SceneView->NearClippingDistance - ScreenPoints[Index].W) / (ScreenPoints[NextIndex].W - ScreenPoints[Index].W);
-				const FVector2D ClipPoint(
-					ScreenPoints[Index].X * (1 - T) + ScreenPoints[NextIndex].X * T,
-					ScreenPoints[Index].Y * (1 - T) + ScreenPoints[NextIndex].Y * T );
-
-				// project from clip space to pixel
-				const FLOAT InvW = 1.0f / SceneView->NearClippingDistance;
-				const FVector2D Pixel(
-					X + ClipPoint.X * InvW * HalfWidth,
-					Y - ClipPoint.Y * InvW * HalfHeight );
-
-				// get min,max screen bounds
-				MinCorner.X = Min(Pixel.X, MinCorner.X);
-				MinCorner.Y = Min(Pixel.Y, MinCorner.Y);
-				MaxCorner.X = Max(Pixel.X, MaxCorner.X);
-				MaxCorner.Y = Max(Pixel.Y, MaxCorner.Y);
-			}
-		}
-	}
-	else if( !GShowPartiallyVisible )
-	{
-		// fullscreen
-		OutMin = MinView;
-		OutMax = MaxView;
-		return TRUE;	
-	}
-
-	OutMin.X = Clamp( MinCorner.X, MinView.X, MaxView.X );
-	OutMin.Y = Clamp( MinCorner.Y, MinView.Y, MaxView.Y );
-
-	OutMax.X = Clamp( MaxCorner.X, MinView.X, MaxView.X );
-	OutMax.Y = Clamp( MaxCorner.Y, MinView.Y, MaxView.Y );
-
-	return (OutMin.X < OutMax.X) && (OutMin.Y < OutMax.Y);
 }
 
 /*-----------------------------------------------------------------------------
@@ -954,72 +682,11 @@ UBOOL FDecalState::QuadToClippedScreenSpaceAABB(const FSceneView* SceneView, FVe
 -----------------------------------------------------------------------------*/
 
 /** 
-* Default Constructor 
-*/
-FDecalInteraction::FDecalInteraction()
-:	Decal(NULL)
-,	RenderData(NULL)
-,	DecalStaticMesh(NULL)
-{}
-
-/** 
-* Constructor 
-* @param InDecal - decal component for this interaction
-* @param InRenderData - render data generated for this interaction
-*/
-FDecalInteraction::FDecalInteraction(UDecalComponent* InDecal, FDecalRenderData* InRenderData)
-:	Decal(InDecal)
-,	RenderData(InRenderData)
-,	DecalStaticMesh(NULL)
-{}
-
-/** 
-* Copy Constructor  
-*/
-FDecalInteraction::FDecalInteraction(const FDecalInteraction& Copy)
-:	Decal(NULL)
-,	RenderData(NULL)
-,	DecalStaticMesh(NULL)
-{
-	SafeCopy(Copy);
-}
-
-/**
-* Assignment
-*/
-FDecalInteraction& FDecalInteraction::operator=(const FDecalInteraction& Other)
-{
-	SafeCopy(Other);
-	return *this;
-}
-
-/**
-* Destructor
-*/
-FDecalInteraction::~FDecalInteraction()
-{
-	delete DecalStaticMesh;
-}
-
-/**
-* Copies all the decal members except and deletes the existing DecalStaticMesh
-* @param Copy - other decal interaction to copy from
-*/
-void FDecalInteraction::SafeCopy(const FDecalInteraction& Copy)
-{
-	Decal = Copy.Decal;
-	RenderData = Copy.RenderData;
-	DecalState = Copy.DecalState;
-
-	delete DecalStaticMesh;
-	DecalStaticMesh = NULL;
-}
-
-/** 
 * Generate the static mesh using the render proxy of the receiver the decal is attaching to 
 * Updates DecalStaticMesh and also adds it to the list of DecalSTaticMeshes in FScene
 * @param PrimitiveSceneInfo - primitive info for the receiving mesh
 */
+#if !UE3_RETAIL_TD
 void FDecalInteraction::CreateDecalStaticMesh(FPrimitiveSceneInfo* PrimitiveSceneInfo)
 {
 	check(IsInRenderingThread());
@@ -1102,3 +769,4 @@ void FDecalInteraction::CreateDecalStaticMesh(FPrimitiveSceneInfo* PrimitiveScen
 		}
 	}
 }
+#endif

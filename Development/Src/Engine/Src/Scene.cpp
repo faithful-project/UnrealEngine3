@@ -8,13 +8,17 @@
 #include "EngineFogVolumeClasses.h"
 #include "EngineMeshClasses.h"
 #include "EngineFluidClasses.h"
+#if !UE3_RETAIL_TD
 #include "FluidSurfaceGPUSimulation.h"
+#endif
 
 #define TRACK_GAME_THREAD_RENDER_MALLOCS		0
 
 EShowFlags SHOW_Collision_Any;
 EShowFlags SHOW_ViewMode_Lit;
+#if !UE3_RETAIL_TD
 EShowFlags SHOW_EditorOnly_Mask;
+#endif
 EShowFlags SHOW_ViewMode_Wireframe;
 EShowFlags SHOW_ViewMode_BrushWireframe;
 EShowFlags SHOW_ViewMode_Unlit;
@@ -22,8 +26,12 @@ EShowFlags SHOW_ViewMode_LightingOnly;
 EShowFlags SHOW_ViewMode_LightComplexity;
 EShowFlags SHOW_ViewMode_ShaderComplexity;
 EShowFlags SHOW_ViewMode_TextureDensity;
+#if !UE3_RETAIL_TD
 EShowFlags SHOW_ViewMode_LightMapDensity;
+#endif
+#if !UE3_RETAIL_TD
 EShowFlags SHOW_ViewMode_LitLightmapDensity;
+#endif
 EShowFlags SHOW_DefaultGame;
 EShowFlags SHOW_DefaultEditor;
 EShowFlags SHOW_ViewMode_Mask;
@@ -49,6 +57,7 @@ IMPLEMENT_CLASS(UScene);
 
 SIZE_T FStaticMeshDrawListBase::TotalBytesUsed = 0;
 
+#if !UE3_RETAIL_TD
 /** The motion blur info entries for the frame. Accessed on Renderthread only! */
 TArray<FMotionBlurInfo> FScene::MotionBlurInfoArray;
 /** Stack of indices for available entries in MotionBlurInfoArray. Accessed on Renderthread only! */
@@ -57,10 +66,26 @@ TArray<INT> FScene::MotionBlurFreeEntries;
 TArray<FPrimitiveSceneInfo*> FScene::PrimitiveSceneInfosToUpdateAtFrameEnd;
 /** Unique "frame number" counter to make sure we don't double update */
 UINT FScene::CacheUpdateCount = 0;
+#endif
 
 // This function is necessary to get a defined initialization order for the global variables.
 void appInitShowFlags()
 {
+#if UE3_RETAIL_TD
+	SHOW_Collision_Any = SHOW_CollisionNonZeroExtent | SHOW_CollisionZeroExtent | SHOW_CollisionRigidBody;
+	SHOW_ViewMode_Lit = SHOW_BSPTriangles | SHOW_Fog | SHOW_Materials | SHOW_Lighting | SHOW_PostProcess;
+	SHOW_ViewMode_Wireframe = SHOW_Wireframe | SHOW_BSPTriangles;
+	SHOW_ViewMode_BrushWireframe = SHOW_Wireframe | SHOW_Brushes;
+	SHOW_ViewMode_Unlit = SHOW_BSPTriangles | SHOW_Fog | SHOW_Materials | SHOW_PostProcess;
+	SHOW_ViewMode_LightingOnly = SHOW_BSPTriangles | SHOW_Lighting | SHOW_PostProcess;
+	SHOW_ViewMode_LightComplexity = SHOW_BSPTriangles | SHOW_LightComplexity;
+	SHOW_ViewMode_ShaderComplexity = SHOW_BSPTriangles | SHOW_Materials | SHOW_Lighting | SHOW_ShaderComplexity | SHOW_Decals;
+	SHOW_ViewMode_TextureDensity = SHOW_BSPTriangles | SHOW_Materials | SHOW_TextureDensity;
+	SHOW_ViewMode_Mask = SHOW_Wireframe | SHOW_BSPTriangles | SHOW_Lighting | SHOW_Materials |
+		SHOW_LightComplexity | SHOW_Brushes | SHOW_TextureDensity | SHOW_PostProcess | SHOW_ShaderComplexity | SHOW_Fog;
+	SHOW_DefaultGame = MakeRetailShowFlags(RetailDefaultGameShowMask);
+	SHOW_DefaultEditor = MakeRetailShowFlags(RetailDefaultEditorShowMask);
+#else
 	// The following code defines combined EShowFlag constants.
 
 	SHOW_Collision_Any = SHOW_CollisionNonZeroExtent | SHOW_CollisionZeroExtent | SHOW_CollisionRigidBody;
@@ -95,9 +120,10 @@ void appInitShowFlags()
 	EShowFlags SHOW_ViewMode_Mask_Part1 = SHOW_InstancedStaticMeshes | SHOW_Wireframe | SHOW_BSPTriangles | SHOW_Lighting | SHOW_Materials | SHOW_LightComplexity;
 	EShowFlags SHOW_ViewMode_Mask_Part2 = SHOW_Brushes | SHOW_TextureDensity | SHOW_PostProcess | SHOW_ShaderComplexity | SHOW_LightMapDensity | SHOW_VertexColors;
 	SHOW_ViewMode_Mask = SHOW_ViewMode_Mask_Part1 | SHOW_ViewMode_Mask_Part2;
+#endif
 }
 
-#if WITH_SLI
+#if WITH_SLI && !UE3_RETAIL_TD
 void FPrimitiveOcclusionHistory::ReleaseQueries(FOcclusionQueryPool& Pool)
 {
 	for (INT QueryIndex = 0; QueryIndex < NumBufferedFrames; QueryIndex++)
@@ -258,7 +284,7 @@ UBOOL FSynchronizedActorVisibilityHistory::GetActorVisibility(const AActor* Acto
 
 void FSynchronizedActorVisibilityHistory::SetStates(FActorVisibilityHistoryInterface* NewStates)
 {
-#if USE_ACTOR_VISIBILITY_HISTORY
+#if UE3_RETAIL_TD || USE_ACTOR_VISIBILITY_HISTORY
 	FScopeLock Lock(CriticalSection);
 	delete States;
 	States = NewStates;
@@ -331,6 +357,10 @@ FVector4 CreateInvDeviceZToWorldZTransform(FMatrix const & ProjectionMatrix, UBO
 		DepthAdd = - DepthAdd;
 	}
 
+#if UE3_RETAIL_TD
+	const FLOAT InvDepthAdd = 1.0f / DepthAdd;
+	return FVector4(-DepthAdd / DepthMul, DepthMul, InvDepthAdd, DepthMul * InvDepthAdd);
+#else
 	FLOAT SubtractValue = DepthMul / DepthAdd;
 
 	// Subtract a tiny number to avoid divide by 0 errors in the shader when a very far distance is decided from the deph buffer.
@@ -343,8 +373,118 @@ FVector4 CreateInvDeviceZToWorldZTransform(FMatrix const & ProjectionMatrix, UBO
 		1.f / DepthAdd,				// New projection method
 		SubtractValue
 		);
+#endif
 }
 
+#if UE3_RETAIL_TD
+FSceneView::FSceneView(
+	const FSceneViewFamily* InFamily,
+	FSceneViewStateInterface* InState,
+	INT InParentViewIndex,
+	const FSceneViewFamily* InParentViewFamily,
+	FSynchronizedActorVisibilityHistory* InActorVisibilityHistory,
+	const AActor* InViewActor,
+	const UPostProcessChain* InPostProcessChain,
+	const FPostProcessSettings* InPostProcessSettings,
+	FViewElementDrawer* InDrawer,
+	FLOAT InX,
+	FLOAT InY,
+	FLOAT InSizeX,
+	FLOAT InSizeY,
+	const FMatrix& InViewMatrix,
+	const FMatrix& InProjectionMatrix,
+	const FLinearColor& InBackgroundColor,
+	const FLinearColor& InOverlayColor,
+	const FLinearColor& InColorScale,
+	const TArray<FPrimitiveSceneInfo*>& InHiddenPrimitives,
+	FLOAT InLODDistanceFactor,
+	FLOAT InMaxViewDistanceSquaredOverride,
+	UBOOL bInLiteMirror,
+	UBOOL bUseNearFrustumPlane
+	):
+	Family(InFamily),
+	State(InState),
+	ParentViewIndex(InParentViewIndex),
+	ParentViewFamily(InParentViewFamily),
+	ActorVisibilityHistory(InActorVisibilityHistory),
+	ViewActor(InViewActor),
+	PostProcessChain(InPostProcessChain),
+	PostProcessSettings(InPostProcessSettings),
+	Drawer(InDrawer),
+	X(InX),
+	Y(InY),
+	ClipX(InX),
+	ClipY(InY),
+	SizeX(InSizeX),
+	SizeY(InSizeY),
+	RenderTargetX(0),
+	RenderTargetY(0),
+	RenderTargetSizeX(Family->RenderTarget->GetSizeX()),
+	RenderTargetSizeY(Family->RenderTarget->GetSizeY()),
+	FrameNumber(UINT_MAX),
+	ViewMatrix(InViewMatrix),
+	ProjectionMatrix(InProjectionMatrix),
+	BackgroundColor(InBackgroundColor),
+	OverlayColor(InOverlayColor),
+	ColorScale(InColorScale),
+	DiffuseOverrideParameter(FVector4(0,0,0,1)),
+	SpecularOverrideParameter(FVector4(0,0,0,1)),
+	HiddenPrimitives(InHiddenPrimitives),
+	ScreenDoorRandomOffset(0.0f, 0.0f),
+	TranslatedViewMatrix(ViewMatrix),
+	PreViewTranslation(0,0,0),
+	TemporalAAParameters(),
+	LODDistanceFactor(InLODDistanceFactor),
+	LODDistanceFactorSquared(Square(InLODDistanceFactor)),
+	bCameraCut(FALSE),
+	bUseLDRSceneColor(FALSE),
+	bIsGameView(GIsGame),
+	bForceLowestMassiveLOD(FALSE),
+	bRenderTemporalAA(FALSE),
+	bForceClear(FALSE),
+	RenderingOverrides(E_ForceInit),
+#if !CONSOLE
+	EditorViewBitflag(1),
+	OverrideLODViewOrigin(0,0,0,0),
+	bAllowTranslucentPrimitivesInHitProxy(TRUE),
+#endif
+	MaxViewDistanceSquaredOverride(InMaxViewDistanceSquaredOverride),
+	bLiteMirror(bInLiteMirror)
+{
+	check(SizeX > 0.0f);
+	check(SizeY > 0.0f);
+
+	ViewProjectionMatrix = ViewMatrix * ProjectionMatrix;
+	InvProjectionMatrix = ProjectionMatrix.Inverse();
+	InvViewMatrix = ViewMatrix.Inverse();
+	InvViewProjectionMatrix = InvProjectionMatrix * InvViewMatrix;
+	TranslatedViewProjectionMatrix = ViewProjectionMatrix;
+	InvTranslatedViewProjectionMatrix = InvViewProjectionMatrix;
+
+	if (ProjectionMatrix.M[3][3] < 1.0f)
+	{
+		ViewOrigin = FVector4(InvViewMatrix.GetOrigin(), 1.0f);
+	}
+	else
+	{
+		ViewOrigin = FVector4(InvViewMatrix.TransformNormal(FVector(0,0,-1)).SafeNormal(), 0.0f);
+	}
+
+	GetViewFrustumBounds(ViewFrustum, ViewProjectionMatrix, bUseNearFrustumPlane);
+	bHasNearClippingPlane = ViewProjectionMatrix.GetFrustumNearPlane(NearClippingPlane);
+	NearClippingDistance = Abs(ProjectionMatrix.M[2][2]) > DELTA
+		? -ProjectionMatrix.M[3][2] / ProjectionMatrix.M[2][2] : 0.0f;
+	bReverseCulling = IsNegativeFloat(ViewMatrix.Determinant());
+
+	InvDeviceZToWorldZTransform = CreateInvDeviceZToWorldZTransform(ProjectionMatrix, GUsesInvertedZ);
+	ScreenPositionScaleBias.Set(
+		0.5f * SizeX / RenderTargetSizeX,
+		-0.5f * SizeY / RenderTargetSizeY,
+		(0.5f * SizeY + RenderTargetY + GPixelCenterOffset) / RenderTargetSizeY,
+		(0.5f * SizeX + RenderTargetX + GPixelCenterOffset) / RenderTargetSizeX
+		);
+}
+#else
 FSceneView::FSceneView(
 	const FSceneViewFamily* InFamily,
 	FSceneViewStateInterface* InState,
@@ -626,10 +766,7 @@ void FSceneView::Initialize()
 		);
 }
 
-FVector4 FSceneView::WorldToScreen(const FVector& WorldPoint) const
-{
-	return ViewProjectionMatrix.TransformFVector4(FVector4(WorldPoint,1));
-}
+#endif
 
 FVector FSceneView::ScreenToWorld(const FVector4& ScreenPoint) const
 {
@@ -741,6 +878,10 @@ void FSceneView::DeprojectFVector2D(const FVector2D& ScreenPos, FVector& out_Wor
 	out_WorldDirection = RayDirWorldSpace.SafeNormal();
 }
 
+#if UE3_RETAIL_TD
+static_assert(offsetof(FSceneViewFamily, DynamicShadowStats) == 0x28);
+#endif
+
 FSceneViewFamily::FSceneViewFamily(
 	const FRenderTarget* InRenderTarget,
 	FSceneInterface* InScene,
@@ -748,14 +889,21 @@ FSceneViewFamily::FSceneViewFamily(
 	FLOAT InCurrentWorldTime,
 	FLOAT InDeltaWorldTime,
 	FLOAT InCurrentRealTime,
+#if UE3_RETAIL_TD
+	TArray<TArray<FString> >* InDynamicShadowStats,
+#else
 	UBOOL InbRealtimeUpdate,
-	UBOOL InbAllowAmbientOcclusion,
+#endif
+	UBOOL InbAllowViewEffect,
 	UBOOL InbDeferClear,
 	UBOOL InbClearScene,
 	UBOOL InbResolveScene,
-	FLOAT InGammaCorrection,
-	UBOOL InbWriteOpacityToAlpha,
-	UBOOL InbScreenCaptureRenderTarget)
+	FLOAT InGammaCorrection
+#if !UE3_RETAIL_TD
+	, UBOOL InbWriteOpacityToAlpha
+	, UBOOL InbScreenCaptureRenderTarget
+#endif
+	)
 	:
 	RenderTarget(InRenderTarget),
 	Scene(InScene),
@@ -763,15 +911,26 @@ FSceneViewFamily::FSceneViewFamily(
 	CurrentWorldTime(InCurrentWorldTime),
 	DeltaWorldTime(InDeltaWorldTime),
 	CurrentRealTime(InCurrentRealTime),
+#if UE3_RETAIL_TD
+	DynamicShadowStats(InDynamicShadowStats),
+#else
 	bRealtimeUpdate(InbRealtimeUpdate),
-	bAllowAmbientOcclusion(InbAllowAmbientOcclusion),
+#endif
+#if UE3_RETAIL_TD
+	bAllowMotionBlur(InbAllowViewEffect),
+#else
+	bAllowAmbientOcclusion(InbAllowViewEffect),
+#endif
 	bDeferClear(InbDeferClear),
 	bClearScene(InbClearScene),
 	bResolveScene(InbResolveScene),
+#if !UE3_RETAIL_TD
 	bWriteOpacityToAlpha(InbWriteOpacityToAlpha),
 	bScreenCaptureRenderTarget(InbScreenCaptureRenderTarget),
+#endif
 	GammaCorrection(InGammaCorrection)
 {
+#if !UE3_RETAIL_TD
 #if !FINAL_RELEASE
 	static IConsoleVariable* CVar = GConsoleManager->FindConsoleVariable(TEXT("RenderTimeFrozen")); 
 	INT Value = CVar->GetInt();
@@ -799,6 +958,7 @@ FSceneViewFamily::FSceneViewFamily(
 
 	bDrawBaseInfo = TRUE;
 #endif
+#endif // !UE3_RETAIL_TD
 }
 
 FSceneViewFamilyContext::~FSceneViewFamilyContext()
@@ -836,13 +996,19 @@ SIZE_T FScene::GetSizeBytes() const
 		+ ExponentialFogs.GetAllocatedSize()
 		+ WindSources.GetAllocatedSize()
 		+ FogVolumes.GetAllocatedSize()
+#if !UE3_RETAIL_TD
 		+ ImageReflections.GetAllocatedSize()
 		+ ImageReflectionShadowPlanes.GetAllocatedSize()
+#endif
 		+ LightEnvironments.GetAllocatedSize()
 		+ ShadowGroups.GetAllocatedSize()
+#if !UE3_RETAIL_TD
 		+ RadialBlurInfos.GetAllocatedSize()
+#endif
 		+ CachedPreshadows.GetAllocatedSize()
+#if !UE3_RETAIL_TD
 		+ LightOctree.GetSizeBytes()
+#endif
 		+ PrimitiveOctree.GetSizeBytes();
 }
 
@@ -858,6 +1024,9 @@ void FScene::AddPrimitiveSceneInfo_RenderThread(FPrimitiveSceneInfo* PrimitiveSc
 	PrimitiveSceneInfo->LinkShadowParent();
 
 	// Add the primitive to the scene.
+#if UE3_RETAIL_TD
+	PrimitiveSceneInfo->Proxy->CreateRenderThreadResources();
+#endif
 	PrimitiveSceneInfo->AddToScene();
 	
 	if(PrimitiveSceneInfo->LightEnvironment)
@@ -918,6 +1087,7 @@ void FScene::AddPrimitive(UPrimitiveComponent* Primitive)
 		return;
 	}
 
+#if !UE3_RETAIL_TD
 	// Create any RenderThreadResources required.
 	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
 		FCreateRenderThreadResourcesCommand,
@@ -925,6 +1095,7 @@ void FScene::AddPrimitive(UPrimitiveComponent* Primitive)
 	{
 		PrimitiveSceneProxy->CreateRenderThreadResources();
 	});
+#endif
 
 	// Cache the primitive's initial transform.
 	Proxy->SetTransform(Primitive->LocalToWorld,Primitive->LocalToWorldDeterminant);
@@ -938,7 +1109,7 @@ void FScene::AddPrimitive(UPrimitiveComponent* Primitive)
 	// Verify the primitive is valid (this will compile away to a nop without CHECK_FOR_PIE_PRIMITIVE_ATTACH_SCENE_MISMATCH)
 	VerifyProperPIEScene(Primitive, World);
 
-#if !CONSOLE
+#if !CONSOLE && !UE3_RETAIL_TD
 	// Make sure deferred shader compiling is completed before exposing shader maps to the rendering thread
 	GShaderCompilingThreadManager->FinishDeferredCompilation();
 #endif
@@ -974,12 +1145,17 @@ public:
 	/** Called in the rendering thread to apply the updated transform. */
 	void Apply()
 	{
+#if UE3_RETAIL_TD
+		PrimitiveSceneInfo->Scene->UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, FALSE);
+#endif
+
 		// Remove the primitive from the scene at its old location
 		// (note that the octree update relies on the bounds not being modified yet).
 		PrimitiveSceneInfo->RemoveFromScene();
 
-		// Update the primitive's motion blur information.
-		FScene::UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, LocalToWorld, FALSE);		
+#if !UE3_RETAIL_TD
+		FScene::UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, LocalToWorld, FALSE);
+#endif
 
 		// Update the primitive's transform.
 		PrimitiveSceneInfo->Proxy->SetTransform(LocalToWorld,LocalToWorldDeterminant);
@@ -1048,6 +1224,7 @@ void FScene::UpdatePrimitiveTransform(UPrimitiveComponent* Primitive)
 	}
 }
 
+#if !UE3_RETAIL_TD
 /** 
  * Updates the AffectingDominantLight property of a primitive. 
  * Note: this function assumes that NewAffectingDominantLight is in fact a dominant light.
@@ -1073,7 +1250,7 @@ void FScene::UpdatePrimitiveAffectingDominantLight(UPrimitiveComponent* Primitiv
 		});
 	}
 }
-
+#endif
 void FScene::RemovePrimitiveSceneInfo_RenderThread(FPrimitiveSceneInfo* PrimitiveSceneInfo)
 {
 	SCOPE_CYCLE_COUNTER(STAT_RemoveScenePrimitiveTime);
@@ -1091,9 +1268,11 @@ void FScene::RemovePrimitiveSceneInfo_RenderThread(FPrimitiveSceneInfo* Primitiv
 		}
 	}
 
-	// Update the primitive's motion blur information.
-	// FrameNumber = 0 as for removing the paramater is not needed
-	UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, FMatrix::Identity, TRUE);		
+#if UE3_RETAIL_TD
+	UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, TRUE);
+#else
+	UpdatePrimitiveMotionBlur(PrimitiveSceneInfo, FMatrix::Identity, TRUE);
+#endif
 
 	Primitives.Remove(PrimitiveSceneInfo->Id);
 
@@ -1159,9 +1338,11 @@ void FScene::AddLight(ULightComponent* Light)
 {
 	// Whether the light has entirely precomputed lighting and therefore doesn't need to be added to the world.
 	UBOOL bHasEntirelyPrecomputedLighting = FALSE;	
-	if( Light->UseDirectLightMap && Light->HasStaticLighting() 
-		// Have to attach lights with light shafts even if they are fully lightmapped
-		&& !Light->bRenderLightShafts )
+	if( Light->UseDirectLightMap && Light->HasStaticLighting()
+#if !UE3_RETAIL_TD
+		&& !Light->bRenderLightShafts
+#endif
+		)
 	{
 		if( !Light->bCanAffectDynamicPrimitivesOutsideDynamicChannel )
 		{
@@ -1217,7 +1398,9 @@ void FScene::AddLight(ULightComponent* Light)
 		check(LightSceneInfo);
 		
 		INC_DWORD_STAT(STAT_SceneLights);
+#if !UE3_RETAIL_TD
 		INC_DWORD_STAT(STAT_NumSceneLights);
+#endif
 
 		// Send a command to the rendering thread to add the light to the scene.
 		ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
@@ -1354,7 +1537,9 @@ void FScene::RemoveLight(ULightComponent* Light)
 	if(LightSceneInfo)
 	{
 		DEC_DWORD_STAT(STAT_SceneLights);
+#if !UE3_RETAIL_TD
 		DEC_DWORD_STAT(STAT_NumSceneLights);
+#endif
 
 		// Disassociate the primitive's render info.
 		Light->SceneInfo = NULL;
@@ -1561,6 +1746,7 @@ void FScene::RemoveFogVolume(const UPrimitiveComponent* MeshComponent)
 	});
 }
 
+#if !UE3_RETAIL_TD
 /** Adds an image based reflection component to the scene. */
 void FScene::AddImageReflection(const UActorComponent* Component, UTexture2D* InReflectionTexture, FLOAT ReflectionScale, const FLinearColor& InReflectionColor, UBOOL bInTwoSided, UBOOL bEnabled)
 {
@@ -1721,6 +1907,7 @@ void FScene::EndPreventIRReallocation()
 		Scene->ImageReflectionTextureArray.EndPreventReallocation();
 	});
 }
+#endif
 
 /**
  * Retrieves the lights interacting with the passed in primitive and adds them to the out array.
@@ -1788,8 +1975,10 @@ void FScene::AddSceneCapture(USceneCaptureComponent* CaptureComponent)
         // Add the game thread copy of the scene capture info
 		CaptureInfo->GameThreadId = SceneCapturesGameThread.AddItem(CaptureInfo);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// Copy the post-process scene proxies that were created during the capture component's attach phase.
 		SceneProbe->SetPostProcessProxies(CaptureComponent->PostProcessProxies);
+#endif
 		
 		// Send a command to the rendering thread to add the capture to the scene.
 		ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
@@ -1844,6 +2033,7 @@ void FScene::AddFluidSurface(UFluidSurfaceComponent* FluidComponent)
 {
 	FluidSurfacesGameThread.AddItem( FluidComponent );
 
+#if !UE3_RETAIL_TD
 	const FFluidGPUResource* FluidResource = FluidComponent->GetFluidGPUResource();
 	if (FluidResource)
 	{
@@ -1856,6 +2046,7 @@ void FScene::AddFluidSurface(UFluidSurfaceComponent* FluidComponent)
 			Scene->FluidSurfacesRenderThread.Set(FluidComponent, FluidResource);
 		});
 	}
+#endif
 }
 
 /**
@@ -1867,6 +2058,7 @@ void FScene::RemoveFluidSurface(UFluidSurfaceComponent* FluidComponent)
 {
 	FluidSurfacesGameThread.RemoveItem( FluidComponent );
 
+#if !UE3_RETAIL_TD
 	ENQUEUE_UNIQUE_RENDER_COMMAND_TWOPARAMETER(
 		FRemoveFluidSurfaceCommand,
 		FScene*,Scene,this,
@@ -1874,6 +2066,7 @@ void FScene::RemoveFluidSurface(UFluidSurfaceComponent* FluidComponent)
 	{
 		Scene->FluidSurfacesRenderThread.Remove(FluidComponent);
 	});
+#endif
 }
 
 /**
@@ -1890,11 +2083,13 @@ const TArray<UFluidSurfaceComponent*>* FScene::GetFluidSurfaces()
 const FTexture2DRHIRef* FScene::GetFluidDetailNormal() const
 {
 	checkSlow(IsInRenderingThread());
+#if !UE3_RETAIL_TD
 	for (TMap<const UFluidSurfaceComponent*, const FFluidGPUResource*>::TConstIterator It(FluidSurfacesRenderThread); It; ++It)
 	{
 		//@todo - allow the material to specify which fluid surface to use
 		return &(It.Value()->GetNormalTexture());
 	}
+#endif
 
 	return NULL;
 }
@@ -1958,6 +2153,68 @@ UBOOL FScene::RequiresHitProxies() const
 	return (GIsEditor && !GIsCooking && bRequiresHitProxies);
 }
 
+#if UE3_RETAIL_TD
+void FScene::UpdatePrimitiveMotionBlur(FPrimitiveSceneInfo* PrimitiveSceneInfo, UBOOL bRemoving)
+{
+	check(IsInRenderingThread());
+	const FPrimitiveSceneProxy* Proxy = PrimitiveSceneInfo->Proxy;
+	UPrimitiveComponent* Component = PrimitiveSceneInfo->Component;
+	if (!Proxy || !Component || !Proxy->IsMovable())
+	{
+		return;
+	}
+
+	INT& Index = Component->MotionBlurInfoIndex;
+	if (MotionBlurInfoArray.IsValidIndex(Index) && MotionBlurInfoArray(Index).Component == Component)
+	{
+		MotionBlurInfoArray(Index).PrimitiveSceneInfo = bRemoving ? NULL : PrimitiveSceneInfo;
+	}
+	else
+	{
+		// The first transform command carries the previous pose across all updates in this render.
+		FMotionBlurInfo Info;
+		Info.Component = Component;
+		Info.PrimitiveSceneInfo = bRemoving ? NULL : PrimitiveSceneInfo;
+		Info.PreviousLocalToWorld = bRemoving ? Component->LocalToWorld : Proxy->GetLocalToWorld();
+		Index = MotionBlurInfoArray.AddItem(Info);
+	}
+}
+
+void FScene::ClearMotionBlurInfo()
+{
+	check(IsInRenderingThread());
+	for (INT Index = 0; Index < MotionBlurInfoArray.Num(); ++Index)
+	{
+		const FMotionBlurInfo& Info = MotionBlurInfoArray(Index);
+		if (Info.PrimitiveSceneInfo)
+		{
+			Info.Component->MotionBlurInfoIndex = INDEX_NONE;
+		}
+	}
+	MotionBlurInfoArray.Empty();
+}
+
+UBOOL FScene::GetPrimitiveMotionBlurInfo(const FPrimitiveSceneInfo* PrimitiveSceneInfo, const FMotionBlurInfo*& OutInfo) const
+{
+	check(IsInRenderingThread());
+	if (PrimitiveSceneInfo && PrimitiveSceneInfo->Component)
+	{
+		UPrimitiveComponent* Component = PrimitiveSceneInfo->Component;
+		const INT Index = Component->MotionBlurInfoIndex;
+		if (MotionBlurInfoArray.IsValidIndex(Index))
+		{
+			const FMotionBlurInfo& Info = MotionBlurInfoArray(Index);
+			if (Info.Component == Component)
+			{
+				OutInfo = &Info;
+				return TRUE;
+			}
+			Component->MotionBlurInfoIndex = INDEX_NONE;
+		}
+	}
+	return FALSE;
+}
+#else
 /** 
  *	Set the primitives motion blur info
  * 
@@ -2199,6 +2456,8 @@ UBOOL FScene::GetPrimitiveMotionBlurInfo(const FPrimitiveSceneInfo* PrimitiveSce
 	return FALSE;
 }
 
+#endif
+
 /**
  *	Add the scene captures view info to the streaming manager
  *
@@ -2343,6 +2602,7 @@ void FScene::DumpLightIteractions( FOutputDevice& Ar ) const
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Creates a unique radial blur proxy for the given component and adds it to the scene.
  *
@@ -2395,6 +2655,7 @@ void FScene::RemoveRadialBlur(URadialBlurComponent* RadialBlurComponent)
 		});
 	}
 }
+#endif
 
 /**
  * Exports the scene.
@@ -2454,8 +2715,10 @@ public:
 		return NullWindSources;
 	}
 	virtual FVector4 GetWindParameters(const FVector& Position) const { return FVector4(0,0,1,0); }
+#if !UE3_RETAIL_TD
 	virtual void AddRadialBlur(class URadialBlurComponent* RadialBlurComponent) {}
 	virtual void RemoveRadialBlur(class URadialBlurComponent* RadialBlurComponent) {}
+#endif
 
 	virtual void Release(){}
 
@@ -2539,6 +2802,9 @@ FPrimitiveSceneProxy* Scene_GetProxyFromInfo(FPrimitiveSceneInfo* Info)
 
 UBOOL FSceneViewFamily::ShouldDrawShadows() const
 {
+#if UE3_RETAIL_TD
+	return (ShowFlags & SHOW_DynamicShadows) && GetRetailRenderSettings().bAllowDynamicShadows;
+#else
 	// Shadows are on?
 	UBOOL bDrawShadows = (ShowFlags & SHOW_DynamicShadows) 
 		&& GSystemSettings.bAllowDynamicShadows;
@@ -2552,6 +2818,7 @@ UBOOL FSceneViewFamily::ShouldDrawShadows() const
 #endif
 
 	return bDrawShadows;
+#endif
 }
 
 /*-----------------------------------------------------------------------------

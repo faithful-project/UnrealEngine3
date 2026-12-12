@@ -44,6 +44,9 @@ public:
 	void AddSpawnInstance(FParticleEmitterInstance* InSpawnInstance);
 	void RemoveSpawnInstance(FParticleEmitterInstance* InSpawnInstance);
 	FBox GetWorldBounds();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void AddForceField(FForceApplicator& Applicator, const FBox& Bounds);
+#endif
 
 	FORCEINLINE INT GetSpawnInstanceRefsNum() { return SpawnInstanceRefs.Num(); }
 	void PreSyncPhysXData();
@@ -100,7 +103,7 @@ public:
 		PhysXParticleEx& ParticleEx = ParticlesEx[Id];
 		check(ParticleEx.Index != 0xffff);
 
-		check(NumParticleFlagUpdates < Params.MaxParticles + Params.ParticleSpawnReserve);
+		check(NumParticleFlagUpdates < Params.MaxParticles + Params.GetParticleReserve());
 		PhysXParticleFlagUpdate& ParticleUpdate = ParticleFlagUpdates[NumParticleFlagUpdates++];
 		ParticleUpdate.Id = Id;
 		ParticleUpdate.Flags = NX_FP_DELETE;
@@ -124,6 +127,9 @@ public:
 private:
 
 	void InitState();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	TMap<UINT, INT> ForceUpdateById;
+#endif
 
 	struct Packet
 	{
