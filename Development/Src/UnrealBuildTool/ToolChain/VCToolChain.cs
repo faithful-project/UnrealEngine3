@@ -233,12 +233,6 @@ namespace UnrealBuildTool
 			// Prevents the linker from displaying its logo for each invocation.
 			Result += " /NOLOGO";
 
-			if( LinkEnvironment.bCreateDebugInfo )
-			{
-				// Output debug info for the linked executable.
-				Result += " /DEBUG";
-			}
-
 			// Prompt the user before reporting internal errors to Microsoft.
 			Result += " /errorReport:prompt";
 
@@ -365,7 +359,8 @@ namespace UnrealBuildTool
 
 		public static CPPOutput CompileCPPFiles(CPPEnvironment CompileEnvironment, List<FileItem> SourceFiles)
 		{
-			string Arguments = GetCLArguments_Global(CompileEnvironment);
+			bool sdk = CompileEnvironment.CompilerPath != null;
+			string Arguments = sdk ? " /nologo /c" : GetCLArguments_Global(CompileEnvironment);
 
 			// Add include paths to the argument list.
 			foreach (string IncludePath in CompileEnvironment.IncludePaths)
@@ -374,7 +369,7 @@ namespace UnrealBuildTool
 			}
 			foreach (string IncludePath in CompileEnvironment.SystemIncludePaths)
 			{
-				Arguments += string.Format(" /I \"{0}\"", IncludePath);
+				Arguments += string.Format(sdk ? " -imsvc\"{0}\"" : " /I \"{0}\"", IncludePath);
 			}
 
 
@@ -418,6 +413,7 @@ namespace UnrealBuildTool
 
 				// Add the C++ source file and its included files to the prerequisite item list.
 				CompileAction.PrerequisiteItems.Add(SourceFile);
+				CompileAction.PrerequisiteItems.AddRange(CompileEnvironment.PrerequisiteFiles);
 				foreach (FileItem IncludedFile in CompileEnvironment.GetIncludeDependencies(SourceFile))
 				{
 					CompileAction.PrerequisiteItems.Add(IncludedFile);
@@ -485,7 +481,7 @@ namespace UnrealBuildTool
 				// create PDBs per-file when not using debug info, otherwise it will try to share a PDB file, which causes
 				// PCH creation to be serial rather than parallel (when debug info is disabled)
 				// See https://udn.epicgames.com/lists/showpost.php?id=50619&list=unprog3
-				if (!CompileEnvironment.bCreateDebugInfo || BuildConfiguration.bUsePDBFiles)
+				if (!sdk && (!CompileEnvironment.bCreateDebugInfo || BuildConfiguration.bUsePDBFiles))
 				{
 					string PDBFileName;
 					bool bActionProducesPDB = false;
@@ -534,11 +530,11 @@ namespace UnrealBuildTool
 				}
 				else
 				{
-					FileArguments += GetCLArguments_CPP( CompileEnvironment );
+					FileArguments += sdk ? " /TP" : GetCLArguments_CPP( CompileEnvironment );
 				}
 
 				CompileAction.WorkingDirectory = Path.GetFullPath(".");
-				CompileAction.CommandPath = GetVCToolPath(CompileEnvironment.TargetPlatform, CompileEnvironment.TargetConfiguration, "cl");
+				CompileAction.CommandPath = CompileEnvironment.CompilerPath ?? GetVCToolPath(CompileEnvironment.TargetPlatform, CompileEnvironment.TargetConfiguration, "cl");
 				CompileAction.bIsVCCompiler = true;
 				CompileAction.CommandArguments = Arguments + FileArguments + CompileEnvironment.AdditionalArguments;
 				CompileAction.StatusDescription = string.Format("{0}", Path.GetFileName(SourceFile.AbsolutePath));
@@ -609,6 +605,7 @@ namespace UnrealBuildTool
 				CompileAction.CommandArguments += string.Format(" \"{0}\"", RCFile.AbsolutePath);
 
 				// Add the files included by the RC file as prerequisites of the action.
+				CompileAction.PrerequisiteItems.AddRange(Environment.PrerequisiteFiles);
 				foreach (FileItem IncludedFile in Environment.GetIncludeDependencies(RCFile))
 				{
 					CompileAction.PrerequisiteItems.Add(IncludedFile);
@@ -625,10 +622,10 @@ namespace UnrealBuildTool
 			LinkAction.bIsLinker = true;
 			LinkAction.PrerequisiteItems.AddRange(LinkEnvironment.PrerequisiteFiles);
 			LinkAction.WorkingDirectory = Path.GetFullPath(".");
-			LinkAction.CommandPath = GetVCToolPath(LinkEnvironment.TargetPlatform, LinkEnvironment.TargetConfiguration, "link");
+			LinkAction.CommandPath = LinkEnvironment.LinkerPath ?? GetVCToolPath(LinkEnvironment.TargetPlatform, LinkEnvironment.TargetConfiguration, "link");
             
 			// Get link arguments.
-			LinkAction.CommandArguments = GetLinkArguments(LinkEnvironment);
+			LinkAction.CommandArguments = LinkEnvironment.LinkArguments ?? GetLinkArguments(LinkEnvironment);
 
 			// Add delay loaded DLLs.
 			if( LinkEnvironment.TargetPlatform == CPPTargetPlatform.Win32 || LinkEnvironment.TargetPlatform == CPPTargetPlatform.Win64 )
@@ -661,7 +658,7 @@ namespace UnrealBuildTool
 			List<string> InputFileNames = new List<string>();
 			foreach (FileItem InputFile in LinkEnvironment.InputFiles)
 			{
-				InputFileNames.Add(string.Format("\"{0}\"", InputFile.AbsolutePath));
+				InputFileNames.Add((LinkEnvironment.WholeArchiveInputs.Contains(InputFile.AbsolutePath) ? "/WHOLEARCHIVE:" : "") + string.Format("\"{0}\"", InputFile.AbsolutePath));
 				LinkAction.PrerequisiteItems.Add(InputFile);
 			}
 			foreach (string AdditionalLibrary in LinkEnvironment.AdditionalLibraries)
@@ -669,7 +666,9 @@ namespace UnrealBuildTool
 				InputFileNames.Add(string.Format("\"{0}\"", AdditionalLibrary));
 			}
 			string ResponseFileName = Path.Combine( LinkEnvironment.OutputDirectory, Path.GetFileName( LinkEnvironment.OutputFilePath ) + ".response" );
-			LinkAction.CommandArguments += string.Format( " @\"{0}\"", ResponseFile.Create( ResponseFileName, InputFileNames ) );
+			FileItem response = FileItem.CreateIntermediateTextFile(Path.GetFullPath(ResponseFileName), String.Join(Environment.NewLine, InputFileNames) + Environment.NewLine);
+			LinkAction.PrerequisiteItems.Add(response);
+			LinkAction.CommandArguments += string.Format(" @\"{0}\"", response.AbsolutePath);
 
 			// Add the output file to the command-line.
 			LinkAction.CommandArguments += string.Format(" /OUT:\"{0}\"", OutputFile.AbsolutePath);
@@ -681,15 +680,21 @@ namespace UnrealBuildTool
 				);
 			FileItem ImportLibraryFile = FileItem.GetItemByPath( ImportLibraryFilePath );
 			LinkAction.CommandArguments += string.Format( " /IMPLIB:\"{0}\"", ImportLibraryFilePath );
-			LinkAction.ProducedItems.Add( ImportLibraryFile );
+			if (LinkEnvironment.LinkerPath == null)
+				LinkAction.ProducedItems.Add( ImportLibraryFile );
 
 			// An export file is written to the output directory implicitly; add it to the produced items list.
 			string ExportFilePath = Path.ChangeExtension( ImportLibraryFilePath, ".exp" );
 			FileItem ExportFile = FileItem.GetItemByPath( ExportFilePath );
-			LinkAction.ProducedItems.Add( ExportFile );
+			if (LinkEnvironment.LinkerPath == null)
+				LinkAction.ProducedItems.Add( ExportFile );
 
 			if( LinkEnvironment.bCreateDebugInfo )
 			{
+				// The SDK supplies its own base linker arguments, so request symbols at the PDB output.
+				LinkAction.CommandArguments += " /DEBUG";
+				if (LinkEnvironment.LinkArguments != null && LinkEnvironment.TargetConfiguration == CPPTargetConfiguration.Release)
+					LinkAction.CommandArguments += " /OPT:REF /OPT:ICF";
 				// Write the PDB file to the output directory.			
 				string PDBFilePath = Path.Combine(LinkEnvironment.OutputDirectory,Path.GetFileNameWithoutExtension(OutputFile.AbsolutePath) + ".pdb");
 				FileItem PDBFile = FileItem.GetItemByPath(PDBFilePath);
@@ -851,7 +856,7 @@ namespace UnrealBuildTool
 		}
 
 		/** Accesses the directory for .NET Framework binaries such as MSBuild */
-		static string GetDotNetFrameworkToolPath(CPPTargetPlatform Platform, string ToolName)
+		internal static string GetDotNetFrameworkToolPath(CPPTargetPlatform Platform, string ToolName)
 		{
 			// Initialize environment variables required for spawned tools.
 			InitializeEnvironmentVariables(Platform);

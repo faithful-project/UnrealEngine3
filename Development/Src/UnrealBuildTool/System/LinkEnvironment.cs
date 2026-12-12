@@ -61,6 +61,9 @@ namespace UnrealBuildTool
 
 		/** Additional arguments to pass to the linker. */
 		public string AdditionalArguments = "";
+		public string LinkerPath;
+		public string LinkArguments;
+		public HashSet<string> WholeArchiveInputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
 		/** Whether the produced binary is going to ship to consumers. */
 		public bool bIsShippingBinary = false;
@@ -89,6 +92,9 @@ namespace UnrealBuildTool
 			PrerequisiteFiles.AddRange(InCopyEnvironment.PrerequisiteFiles);
 			RuntimeDependencies.AddRange(InCopyEnvironment.RuntimeDependencies);
 			AdditionalArguments = InCopyEnvironment.AdditionalArguments;
+			LinkerPath = InCopyEnvironment.LinkerPath;
+			LinkArguments = InCopyEnvironment.LinkArguments;
+			WholeArchiveInputs.UnionWith(InCopyEnvironment.WholeArchiveInputs);
 			bIsShippingBinary = InCopyEnvironment.bIsShippingBinary;
 		}
 

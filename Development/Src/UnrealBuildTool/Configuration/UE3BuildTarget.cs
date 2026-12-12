@@ -11,6 +11,13 @@ using System.IO;
 namespace UnrealBuildTool
 {
 	/** An interface implemented by UE3 games to define their build behavior. */
+	interface IInstalledEngineGame
+	{
+		string Root { get; }
+		string ExecutablePath { get; }
+		void SetProjectRoot(string root);
+	}
+
 	interface UE3BuildGame
 	{
 		/** Returns the singular name of the game being built ("ExampleGame", "UDKGame", etc) */
@@ -71,6 +78,7 @@ namespace UnrealBuildTool
 	{
 		/** The project path and file name */
 		public string ProjectPath;
+		public VCProject.Inventory BuildItems;
 
 		/** The type of project */
 		public UnrealProjectType ProjectType;
@@ -132,6 +140,7 @@ namespace UnrealBuildTool
 	{
 		/** Game we're building. */
 		UE3BuildGame Game = null;
+		Win32GameSdk InstalledEngine;
 		
 		/** Platform as defined by the VCProject and passed via the command line. Not the same as internal config names. */
 		UnrealTargetPlatform Platform = UnrealTargetPlatform.Unknown;
@@ -360,6 +369,9 @@ namespace UnrealBuildTool
 					case "EXAMPLEGAME":
 						Game = new UE3BuildExampleGame();
 						break;
+					case "TDGAME":
+						Game = new UE3BuildTdGame();
+						break;
                     case "DUKEGAME":
                         Game = new UE3BuildDukeGame();
                         break;
@@ -534,7 +546,30 @@ namespace UnrealBuildTool
 				}
 			}
 
-			// Verify that the required parameters have been found.
+			string gameRoot = null;
+			string engineSdk = null;
+			foreach (string argument in Arguments)
+			{
+				if (argument.StartsWith("-gameroot=", StringComparison.OrdinalIgnoreCase))
+					gameRoot = argument.Substring(10);
+				if (argument.StartsWith("-enginesdk=", StringComparison.OrdinalIgnoreCase))
+					engineSdk = argument.Substring(11);
+			}
+			var installedGame = Game as IInstalledEngineGame;
+			if (installedGame != null)
+			{
+				if (Platform != UnrealTargetPlatform.Win32)
+					throw new BuildException("The installed engine SDK targets Win32.");
+				if (!Path.IsPathRooted(gameRoot) || !Path.IsPathRooted(engineSdk))
+					throw new BuildException("An installed game requires absolute -gameroot and -enginesdk paths.");
+				installedGame.SetProjectRoot(Path.GetFullPath(gameRoot));
+				InstalledEngine = new Win32GameSdk(engineSdk);
+				if (OutputPath == null)
+					OutputPath = installedGame.ExecutablePath;
+			}
+			else if (gameRoot != null || engineSdk != null)
+				throw new BuildException("This source target does not consume an installed engine SDK.");
+
 			if (Game == null)
 			{
 				throw new BuildException("Couldn't determine game name.");
@@ -620,13 +655,20 @@ namespace UnrealBuildTool
 			}
 
 			// Determine the directory to store intermediate files in for this target.
-			GlobalCPPEnvironment.OutputDirectory = Path.Combine( BuildConfiguration.BaseIntermediatePath, GetGameName() );
+			string intermediateRoot = InstalledEngine == null ? BuildConfiguration.BaseIntermediatePath :
+				Path.Combine(((IInstalledEngineGame)Game).Root, "Development", "Intermediate");
+			GlobalCPPEnvironment.OutputDirectory = Path.Combine(intermediateRoot, GetGameName());
 			GlobalCPPEnvironment.OutputDirectory = Path.Combine( GlobalCPPEnvironment.OutputDirectory, PlatformString );
 			GlobalCPPEnvironment.OutputDirectory = Path.Combine( GlobalCPPEnvironment.OutputDirectory, Configuration.ToString() );
 
 			// By default, shadow source files for this target in the root OutputDirectory
 			GlobalCPPEnvironment.LocalShadowDirectory = GlobalCPPEnvironment.OutputDirectory;
 
+			if (InstalledEngine != null)
+			{
+				GlobalCPPEnvironment.Definitions.AddRange(AdditionalDefinitions);
+				return;
+			}
 			GlobalCPPEnvironment.Definitions.Add("UNICODE");
 			GlobalCPPEnvironment.Definitions.Add("_UNICODE");
 			GlobalCPPEnvironment.Definitions.Add("__UNREAL__");
@@ -826,6 +868,17 @@ namespace UnrealBuildTool
 
 		void SetUpConfigurationEnvironment()
 		{
+			if (InstalledEngine != null)
+			{
+				CPPTargetConfiguration config;
+				if (!Enum.TryParse(Configuration.ToString(), out config))
+					throw new BuildException("Unsupported SDK configuration: {0}", Configuration);
+				GlobalCPPEnvironment.TargetConfiguration = FinalLinkEnvironment.TargetConfiguration = config;
+				FinalLinkEnvironment.bCreateDebugInfo = !BuildConfiguration.bDisableDebugInfo &&
+					DebugInfoHeuristic.ShouldCreateDebugInfo(Platform, Configuration);
+				return;
+			}
+
 			// Determine the C++ compile/link configuration based on the Unreal configuration.
 			CPPTargetConfiguration CompileConfiguration;
 			switch (Configuration)
@@ -922,6 +975,16 @@ namespace UnrealBuildTool
 			// Set up the game-specific environment.
 			CPPEnvironment GameCPPEnvironment = new CPPEnvironment(GlobalCPPEnvironment);
 			Game.SetUpGameEnvironment(GameCPPEnvironment, FinalLinkEnvironment, GameProjects);
+			if (InstalledEngine != null)
+			{
+				VCProject.ResolveReferences(GameProjects, Configuration.ToString());
+				foreach (UE3ProjectDesc project in GameProjects)
+				{
+					string include = Path.Combine(Path.GetDirectoryName(project.ProjectPath), "Inc");
+					if (Directory.Exists(include))
+						GameCPPEnvironment.IncludePaths.Add(include);
+				}
+			}
 
 			// Compile the game-dependent projects.
 			Utils.CompileProjects(GameCPPEnvironment, FinalLinkEnvironment, GameProjects);
