@@ -4072,6 +4072,7 @@ public:
 	virtual void TickSpecial( FLOAT DeltaSeconds );
 	virtual UBOOL PlayerControlled();
 	virtual UBOOL IsNetRelevantFor(APlayerController* RealViewer, AActor* Viewer, const FVector& SrcLocation);
+	virtual UBOOL DelayScriptReplication(FLOAT LastFullUpdateTime);
 
 	/**
 	 * Check if this actor is the owner when doing relevancy checks for actors marked bOnlyRelevantToOwner
@@ -4103,7 +4104,11 @@ public:
 	 *
 	 * @param	SoundLocation	the location to play the sound; if not specified, uses the actor's location.
 	 */
+#if UE3_RETAIL_TD
+	void PlaySound(class USoundCue* InSoundCue, UBOOL bNotReplicated = FALSE, UBOOL bNoRepToOwner = FALSE, UBOOL bStopWhenOwnerDestroyed = FALSE, FVector* SoundLocation = NULL, UBOOL bNoRepToRelevant = FALSE, UBOOL bPlayOnSelf = TRUE);
+#else
 	void PlaySound(class USoundCue* InSoundCue, UBOOL bNotReplicated = FALSE, UBOOL bNoRepToOwner = FALSE, UBOOL bStopWhenOwnerDestroyed = FALSE, FVector* SoundLocation = NULL, UBOOL bNoRepToRelevant = FALSE);
+#endif
 
 	// Physics functions.
 	virtual void setPhysics(BYTE NewPhysics, AActor *NewFloor = NULL, FVector NewFloorV = FVector(0,0,1) );
@@ -4194,7 +4199,11 @@ public:
 	virtual void ModifyNxActorDesc(NxActorDesc& ActorDesc,UPrimitiveComponent* PrimComp, const class NxGroupsMask& GroupsMask, UINT MatIndex) {}
 	virtual void PostInitRigidBody(NxActor* nActor, NxActorDesc& ActorDesc, UPrimitiveComponent* PrimComp) {}
 	virtual void PreTermRigidBody(NxActor* nActor) {}
+#endif
+#if UE3_GENERIC_EDITOR || WITH_NOVODEX
 	virtual void SyncActorToRBPhysics();
+#endif
+#if WITH_NOVODEX
 	void SyncActorToClothPhysics();
 #endif // WITH_NOVODEX
 
@@ -15844,7 +15853,7 @@ public:
 	/** Get list of FaceFX animations in this AnimSet. Names are in the form GroupName.AnimName.*/
 	void GetSequenceNames(TArray<FString>& OutNames);
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	/** Returns the internal FaceFX representation of this FaceFX AnimSet. */
 	class OC3Ent::Face::FxAnimSet* GetFxAnimSet( void );
 #endif
@@ -15922,7 +15931,7 @@ public:
 	 */
 	void GetSequenceNames(UBOOL bExcludeMountedGroups, TArray<FString>& OutNames);
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	/** Returns the internal FaceFX representation of this FaceFX Asset. */
 	class OC3Ent::Face::FxActor* GetFxActor( void );
 #endif
@@ -16364,17 +16373,7 @@ public:
     //## END PROPS ForceFeedbackWaveform
 
     DECLARE_CLASS(UForceFeedbackWaveform,UObject,0,Engine)
-	void Serialize( FArchive& Ar )
-	{
-		Super::Serialize(Ar);
-		if (Ar.IsLoading() && Ar.Ver() < VER_FORCEFEEDBACKWAVERFORM_NOEXPORT_CHANGE)
-		{
-			INT TempIsLooping = 0;
-			Ar << TempIsLooping;
-			bIsLooping = (TempIsLooping == 0) ? FALSE : TRUE;
-			Ar << Samples;
-		}
-	}
+	virtual void Serialize(FArchive& Ar) override;
 };
 
 #define UCONST_HeaderFlags_NoEventStrings 1
@@ -18287,19 +18286,33 @@ public:
     INT MaxSearchResults;
     struct FLocalizedStringSetting Query;
     BITFIELD bIsLanQuery:1;
+#if UE3_RETAIL_TD
+    BITFIELD bIsListPlayQuery:1;
+#endif
     BITFIELD bUsesArbitration:1;
     BITFIELD bIsSearchInProgress:1;
+#if UE3_RETAIL_TD
+    BITFIELD bIsListPlaySearchInProgress:1;
+    INT NumListPlayServersAvailable;
+    INT NumGoldOnlyListPlayServersAvailable;
+    INT NumJoinableListPlayServersAvailable;
+#endif
     class UClass* GameSettingsClass;
     TArrayNoInit<struct FOnlineGameSearchResult> Results;
+#if !UE3_RETAIL_TD
     struct FOverrideSkill ManualSkillOverride;
+#endif
     TArrayNoInit<struct FNamedObjectProperty> NamedProperties;
     struct FOnlineGameSearchQuery FilterQuery;
     FStringNoInit AdditionalSearchCriteria;
+#if !UE3_RETAIL_TD
     INT PingBucketSize;
     INT NumPingProbes;
     INT MaxPingBytes;
+#endif
     //## END PROPS OnlineGameSearch
 
+#if !UE3_RETAIL_TD
     virtual void SortSearchResults();
     DECLARE_FUNCTION(execSortSearchResults)
     {
@@ -18310,6 +18323,7 @@ public:
     {
         ProcessEvent(FindFunctionChecked(ENGINE_SortSearchResults),NULL);
     }
+#endif
     DECLARE_CLASS(UOnlineGameSearch,USettings,0,Engine)
     NO_DEFAULT_CONSTRUCTOR(UOnlineGameSearch)
 };
@@ -20574,6 +20588,8 @@ public:
 	 */
 	void Tick( FLOAT DeltaTime );
 
+	UBOOL IsDisplayingUIMouseCursor() const { return bDisplayHardwareMouseCursor; }
+
 	// FViewportClient interface.
 	virtual void RedrawRequested(FViewport* InViewport) {}
 
@@ -21642,7 +21658,9 @@ AUTOGENERATE_FUNCTION(USettings,-1,execSetSettingsDataBlob);
 AUTOGENERATE_FUNCTION(USettings,-1,execSetSettingsDataDateTime);
 AUTOGENERATE_FUNCTION(USettings,-1,execSetSettingsDataInt);
 AUTOGENERATE_FUNCTION(USettings,-1,execSetSettingsDataFloat);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UOnlineGameSearch,-1,execSortSearchResults);
+#endif
 AUTOGENERATE_FUNCTION(USoundCue,-1,execGetCueDuration);
 AUTOGENERATE_FUNCTION(USurface,-1,execGetSurfaceHeight);
 AUTOGENERATE_FUNCTION(USurface,-1,execGetSurfaceWidth);
@@ -22876,7 +22894,9 @@ FNativeFunctionLookup GEngineUSettingsNatives[] =
 
 FNativeFunctionLookup GEngineUOnlineGameSearchNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UOnlineGameSearch, execSortSearchResults)
+#endif
 	{NULL, NULL}
 };
 
@@ -23601,8 +23621,10 @@ VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,Texture)
 VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,CoordinateScale)
 VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,CoordinateBias)
 VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,LightGuid)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,Component)
 VERIFY_CLASS_OFFSET_NODIE(UShadowMap2D,ShadowMap2D,InstanceIndex)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UShadowMap2D)
 VERIFY_CLASS_OFFSET_NODIE(USoundCue,SoundCue,SoundClass)
 VERIFY_CLASS_OFFSET_NODIE(USoundCue,SoundCue,SoundGroup_DEPRECATED)

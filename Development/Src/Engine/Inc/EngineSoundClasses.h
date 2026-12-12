@@ -53,10 +53,22 @@ enum EDecompressionType
     DTYPE_Preview           =2,
     DTYPE_Native            =3,
     DTYPE_RealTime          =4,
+#if UE3_RETAIL_TD
+    DTYPE_MAX               =5,
+#else
     DTYPE_Procedural        =5,
     DTYPE_Xenon             =6,
     DTYPE_MAX               =7,
+#endif
 };
+#if UE3_RETAIL_TD
+#define FOREACH_ENUM_EDECOMPRESSIONTYPE(op) \
+    op(DTYPE_Setup) \
+    op(DTYPE_Invalid) \
+    op(DTYPE_Preview) \
+    op(DTYPE_Native) \
+    op(DTYPE_RealTime)
+#else
 #define FOREACH_ENUM_EDECOMPRESSIONTYPE(op) \
     op(DTYPE_Setup) \
     op(DTYPE_Invalid) \
@@ -64,7 +76,8 @@ enum EDecompressionType
     op(DTYPE_Native) \
     op(DTYPE_RealTime) \
     op(DTYPE_Procedural) \
-    op(DTYPE_Xenon) 
+    op(DTYPE_Xenon)
+#endif 
 
 #endif // !INCLUDED_ENGINE_SOUND_ENUMS
 #endif // !NO_ENUMS
@@ -130,6 +143,7 @@ public:
     #include "AAmbientSoundNonLoop.h"
 };
 
+#if !UE3_RETAIL_TD
 class AAmbientSoundSimpleToggleable : public AAmbientSoundSimple
 {
 public:
@@ -156,6 +170,7 @@ public:
     DECLARE_CLASS(AAmbientSoundNonLoopingToggleable,AAmbientSoundSimpleToggleable,0,Engine)
     NO_DEFAULT_CONSTRUCTOR(AAmbientSoundNonLoopingToggleable)
 };
+#endif
 
 class AAmbientSoundSpline : public AAmbientSound
 {
@@ -252,6 +267,17 @@ class USoundNodeAttenuation : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeAttenuation
+#if UE3_RETAIL_TD
+    BYTE DistanceModel;
+    FRawDistributionFloat MinRadius;
+    FRawDistributionFloat MaxRadius;
+    FLOAT dBAttenuationAtMax;
+    FRawDistributionFloat LPFMinRadius;
+    FRawDistributionFloat LPFMaxRadius;
+    BITFIELD bSpatialize:1;
+    BITFIELD bAttenuate:1;
+    BITFIELD bAttenuateWithLowPassFilter:1;
+#else
     BITFIELD bAttenuate:1;
     BITFIELD bSpatialize:1;
     BITFIELD bAttenuateWithLPF:1;
@@ -263,6 +289,7 @@ public:
     FLOAT RadiusMax;
     FLOAT LPFRadiusMin;
     FLOAT LPFRadiusMax;
+#endif
     //## END PROPS SoundNodeAttenuation
 
     DECLARE_CLASS(USoundNodeAttenuation,USoundNode,0,Engine)
@@ -289,6 +316,19 @@ class USoundNodeAmbient : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeAmbient
+#if UE3_RETAIL_TD
+    BYTE DistanceModel;
+    FRawDistributionFloat MinRadius;
+    FRawDistributionFloat MaxRadius;
+    FRawDistributionFloat LPFMinRadius;
+    FRawDistributionFloat LPFMaxRadius;
+    BITFIELD bSpatialize:1;
+    BITFIELD bAttenuate:1;
+    BITFIELD bAttenuateWithLowPassFilter:1;
+    USoundNodeWave* Wave;
+    FRawDistributionFloat VolumeModulation;
+    FRawDistributionFloat PitchModulation;
+#else
     BITFIELD bAttenuate:1;
     BITFIELD bSpatialize:1;
     BITFIELD bAttenuateWithLPF:1;
@@ -303,6 +343,7 @@ public:
     FLOAT VolumeMin;
     FLOAT VolumeMax;
     TArrayNoInit<struct FAmbientSoundSlot> SoundSlots;
+#endif
     //## END PROPS SoundNodeAmbient
 
     DECLARE_CLASS(USoundNodeAmbient,USoundNode,0,Engine)
@@ -313,9 +354,14 @@ class USoundNodeAmbientNonLoop : public USoundNodeAmbient
 {
 public:
     //## BEGIN PROPS SoundNodeAmbientNonLoop
+#if UE3_RETAIL_TD
+    FRawDistributionFloat DelayTime;
+    TArrayNoInit<FAmbientSoundSlot> SoundSlots;
+#else
     FLOAT DelayMin;
     FLOAT DelayMax;
     struct FRawDistributionFloat DelayTime_DEPRECATED;
+#endif
     //## END PROPS SoundNodeAmbientNonLoop
 
     DECLARE_CLASS(USoundNodeAmbientNonLoop,USoundNodeAmbient,0,Engine)
@@ -383,9 +429,13 @@ class USoundNodeDelay : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeDelay
+#if UE3_RETAIL_TD
+    FRawDistributionFloat DelayDuration;
+#else
     FLOAT DelayMin;
     FLOAT DelayMax;
     struct FRawDistributionFloat DelayDuration_DEPRECATED;
+#endif
     //## END PROPS SoundNodeDelay
 
     DECLARE_CLASS(USoundNodeDelay,USoundNode,0,Engine)
@@ -466,10 +516,15 @@ class USoundNodeLooping : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeLooping
+#if UE3_RETAIL_TD
+    BITFIELD bLoopIndefinitely:1;
+    FRawDistributionFloat LoopCount;
+#else
     BITFIELD bLoopIndefinitely:1;
     FLOAT LoopCountMin;
     FLOAT LoopCountMax;
     struct FRawDistributionFloat LoopCount_DEPRECATED;
+#endif
     //## END PROPS SoundNodeLooping
 
     DECLARE_CLASS(USoundNodeLooping,USoundNode,0,Engine)
@@ -501,12 +556,17 @@ class USoundNodeModulator : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeModulator
+#if UE3_RETAIL_TD
+    FRawDistributionFloat VolumeModulation;
+    FRawDistributionFloat PitchModulation;
+#else
     FLOAT PitchMin;
     FLOAT PitchMax;
     FLOAT VolumeMin;
     FLOAT VolumeMax;
     struct FRawDistributionFloat PitchModulation_DEPRECATED;
     struct FRawDistributionFloat VolumeModulation_DEPRECATED;
+#endif
     //## END PROPS SoundNodeModulator
 
     DECLARE_CLASS(USoundNodeModulator,USoundNode,0,Engine)
@@ -529,6 +589,14 @@ class USoundNodeOscillator : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeOscillator
+#if UE3_RETAIL_TD
+    FRawDistributionFloat Amplitude;
+    FRawDistributionFloat Frequency;
+    FRawDistributionFloat Offset;
+    FRawDistributionFloat Center;
+    BITFIELD bModulatePitch:1;
+    BITFIELD bModulateVolume:1;
+#else
     BITFIELD bModulateVolume:1;
     BITFIELD bModulatePitch:1;
     FLOAT AmplitudeMin;
@@ -543,6 +611,7 @@ public:
     struct FRawDistributionFloat Frequency_DEPRECATED;
     struct FRawDistributionFloat Offset_DEPRECATED;
     struct FRawDistributionFloat Center_DEPRECATED;
+#endif
     //## END PROPS SoundNodeOscillator
 
     DECLARE_CLASS(USoundNodeOscillator,USoundNode,0,Engine)
@@ -554,7 +623,9 @@ class USoundNodeRandom : public USoundNode
 public:
     //## BEGIN PROPS SoundNodeRandom
     TArrayNoInit<FLOAT> Weights;
+#if !UE3_RETAIL_TD
     INT PreselectAtLevelLoad;
+#endif
     BITFIELD bRandomizeWithoutReplacement:1;
     TArrayNoInit<UBOOL> HasBeenUsed;
     INT NumRandomUsed;
@@ -576,6 +647,41 @@ class USoundNodeWave : public USoundNode
 {
 public:
     //## BEGIN PROPS SoundNodeWave
+#if UE3_RETAIL_TD
+    INT CompressionQuality;
+    BITFIELD bForceRealTimeDecompression:1;
+    BITFIELD bDynamicResource:1;
+    BITFIELD bOneTimeUse:1;
+    BITFIELD bUseTTS:1;
+    BITFIELD bAlwaysLocalise:1;
+    BITFIELD bSuppressSubtitles:1;
+    BITFIELD bMature:1;
+    BITFIELD bManualWordWrap:1;
+    BITFIELD bUseVolatileMemory:1;
+    BYTE TTSSpeaker;
+    BYTE DecompressionType;
+    FStringNoInit SpokenText;
+    FLOAT Volume;
+    FLOAT Pitch;
+    FLOAT Duration;
+    INT NumChannels;
+    INT SampleRate;
+    INT SampleDataSize;
+    TArrayNoInit<INT> ChannelOffsets;
+    TArrayNoInit<INT> ChannelSizes;
+    FByteBulkData RawData;
+    BYTE* RawPCMData;
+    FAsyncVorbisDecompress* VorbisDecompressor;
+    TArrayNoInit<BYTE> PCMData;
+    FByteBulkData CompressedPCData;
+    FByteBulkData CompressedXbox360Data;
+    FByteBulkData CompressedPS3Data;
+    INT ResourceID;
+    INT ResourceSize;
+    BYTE* ResourceData;
+    TArrayNoInit<struct FSubtitleCue> Subtitles;
+    FStringNoInit Comment;
+#else
     INT CompressionQuality;
     BITFIELD bForceRealTimeDecompression:1;
     BITFIELD bLoopingSound:1;
@@ -621,8 +727,19 @@ public:
     FStringNoInit SourceFilePath;
     FStringNoInit SourceFileTimestamp;
 #endif // WITH_EDITORONLY_DATA
+#endif
     //## END PROPS SoundNodeWave
 
+    INT& GetSampleDataSize()
+    {
+#if UE3_RETAIL_TD
+        return SampleDataSize;
+#else
+        return RawPCMDataSize;
+#endif
+    }
+
+#if !UE3_RETAIL_TD
     void eventGeneratePCMData(TArray<BYTE>& Buffer,INT SamplesNeeded)
     {
         SoundNodeWave_eventGeneratePCMData_Parms Parms(EC_EventParm);
@@ -631,10 +748,12 @@ public:
         ProcessEvent(FindFunctionChecked(ENGINE_GeneratePCMData),&Parms);
         Buffer=Parms.Buffer;
     }
+#endif
     DECLARE_CLASS(USoundNodeWave,USoundNode,0,Engine)
     #include "USoundNodeWave.h"
 };
 
+#if !UE3_RETAIL_TD
 struct SoundNodeWaveStreaming_eventAvailableAudioBytes_Parms
 {
     INT ReturnValue;
@@ -731,6 +850,8 @@ public:
     #include "USoundNodeWaveStreaming.h"
 };
 
+#endif
+
 class USoundNodeWaveParam : public USoundNode
 {
 public:
@@ -749,11 +870,13 @@ public:
 #endif // !INCLUDED_ENGINE_SOUND_CLASSES
 #endif // !NAMES_ONLY
 
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(USoundNodeWaveStreaming,-1,execGeneratePCMData);
 AUTOGENERATE_FUNCTION(USoundNodeWaveStreaming,-1,execAvailableAudioBytes);
 AUTOGENERATE_FUNCTION(USoundNodeWaveStreaming,-1,execResetAudio);
 AUTOGENERATE_FUNCTION(USoundNodeWaveStreaming,-1,execQueueSilence);
 AUTOGENERATE_FUNCTION(USoundNodeWaveStreaming,-1,execQueueAudio);
+#endif
 
 #ifndef NAMES_ONLY
 #undef AUTOGENERATE_FUNCTION
@@ -823,10 +946,13 @@ VERIFY_CLASS_OFFSET_NODIE(AAmbientSoundSimple,AmbientSoundSimple,AmbientProperti
 VERIFY_CLASS_OFFSET_NODIE(AAmbientSoundSimple,AmbientSoundSimple,SoundNodeInstance)
 VERIFY_CLASS_SIZE_NODIE(AAmbientSoundSimple)
 VERIFY_CLASS_SIZE_NODIE(AAmbientSoundNonLoop)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(AAmbientSoundSimpleToggleable,AmbientSoundSimpleToggleable,FadeInDuration)
 VERIFY_CLASS_OFFSET_NODIE(AAmbientSoundSimpleToggleable,AmbientSoundSimpleToggleable,FadeOutVolumeLevel)
 VERIFY_CLASS_SIZE_NODIE(AAmbientSoundSimpleToggleable)
 VERIFY_CLASS_SIZE_NODIE(AAmbientSoundNonLoopingToggleable)
+#endif
+
 #if WITH_EDITORONLY_DATA
 VERIFY_CLASS_OFFSET_NODIE(AAmbientSoundSpline,AmbientSoundSpline,DistanceBetweenPoints)
 #endif
@@ -853,15 +979,29 @@ VERIFY_CLASS_OFFSET_NODIE(USoundNode,SoundNode,NodeUpdateHint)
 VERIFY_CLASS_OFFSET_NODIE(USoundNode,SoundNode,ChildNodes)
 VERIFY_CLASS_SIZE_NODIE(USoundNode)
 VERIFY_CLASS_SIZE_NODIE(UForcedLoopSoundNode)
+#if UE3_RETAIL_TD
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbient,SoundNodeAmbient,MinRadius)
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbient,SoundNodeAmbient,Wave)
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbient,SoundNodeAmbient,PitchModulation)
+VERIFY_CLASS_SIZE_NODIE(USoundNodeAmbient)
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbientNonLoop,SoundNodeAmbientNonLoop,DelayTime)
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbientNonLoop,SoundNodeAmbientNonLoop,SoundSlots)
+VERIFY_CLASS_SIZE_NODIE(USoundNodeAmbientNonLoop)
+#else
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbient,SoundNodeAmbient,dBAttenuationAtMax)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbient,SoundNodeAmbient,SoundSlots)
 VERIFY_CLASS_SIZE_NODIE(USoundNodeAmbient)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbientNonLoop,SoundNodeAmbientNonLoop,DelayMin)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAmbientNonLoop,SoundNodeAmbientNonLoop,DelayTime_DEPRECATED)
 VERIFY_CLASS_SIZE_NODIE(USoundNodeAmbientNonLoop)
+#endif
 VERIFY_CLASS_SIZE_NODIE(USoundNodeAmbientNonLoopToggle)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAttenuation,SoundNodeAttenuation,dBAttenuationAtMax)
+#if UE3_RETAIL_TD
+VERIFY_CLASS_OFFSET_NODIE(USoundNodeAttenuation,SoundNodeAttenuation,LPFMaxRadius)
+#else
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAttenuation,SoundNodeAttenuation,LPFRadiusMax)
+#endif
 VERIFY_CLASS_SIZE_NODIE(USoundNodeAttenuation)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAttenuationAndGain,SoundNodeAttenuationAndGain,dBAttenuationAtMax)
 VERIFY_CLASS_OFFSET_NODIE(USoundNodeAttenuationAndGain,SoundNodeAttenuationAndGain,LPFRadiusMax)

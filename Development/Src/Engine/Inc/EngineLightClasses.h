@@ -53,7 +53,15 @@ class ALight : public AActor
 public:
     //## BEGIN PROPS Light
     class ULightComponent* LightComponent;
+#if UE3_RETAIL_TD
+    FColor BakerColor;
+    FLOAT BakerBrightness;
+    BITFIELD bUseBakerColorAndBrightness:1;
     BITFIELD bEnabled:1;
+    FLOAT SampleFactor;
+#else
+    BITFIELD bEnabled:1;
+#endif
     SCRIPT_ALIGN;
     //## END PROPS Light
 
@@ -64,7 +72,7 @@ public:
 	 * Function that gets called from within Map_Check to allow this actor to check itself
 	 * for any potential errors and register them with map check dialog.
 	 */
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 	virtual void CheckForErrors();
 #endif
 
@@ -93,11 +101,7 @@ public:
 	 *
 	 * @return For 'toggleable' lights, returns true
 	 */
-	virtual UBOOL IsToggleable() const
-	{
-		// By default, lights are not toggleable.  You can override this in derived classes.
-		return FALSE;
-	}
+	virtual UBOOL IsToggleable() const;
 
     /** Invalidates lighting for a lighting rebuild. */
     void InvalidateLightingForRebuild(UBOOL bOnlyVisible = FALSE);
@@ -116,12 +120,14 @@ public:
 	 **/
 	virtual void DetermineAndSetEditorIcon();
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Called from within SpawnActor, setting up the default value for the Lightmass light source angle.
 	 */
 	virtual void Spawned();
 
 	virtual void PostLoad();
+#endif
 };
 
 class ADirectionalLightToggleable : public ADirectionalLight
@@ -193,7 +199,7 @@ public:
     //## END PROPS PointLight
 
     DECLARE_CLASS(APointLight,ALight,0,Engine)
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 	// AActor interface.
 	virtual void EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown);
 #endif
@@ -208,12 +214,14 @@ public:
 	 */
 	virtual void PostEditImport();
 
+#if !UE3_RETAIL_TD
 	virtual void PostLoad();
 
 	/**
 	 * Called from within SpawnActor, setting up the default value for the Lightmass light source radius.
 	 */
 	virtual void Spawned();
+#endif
 };
 
 class ADominantPointLight : public APointLight
@@ -245,6 +253,7 @@ public:
 	 **/
 	virtual void DetermineAndSetEditorIcon();
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Returns true if the light supports being toggled off and on on-the-fly
 	 *
@@ -255,6 +264,7 @@ public:
 		// PointLightMovable supports being toggled on the fly!
 		return TRUE;
 	}
+#endif
 };
 
 class APointLightToggleable : public APointLight
@@ -311,11 +321,7 @@ public:
 	 *
 	 * @return For 'toggleable' lights, returns true
 	 **/
-	virtual UBOOL IsToggleable() const
-	{
-		// SkyLightToggleable supports being toggled on the fly!
-		return TRUE;
-	}
+	virtual UBOOL IsToggleable() const;
 };
 
 class ASpotLight : public ALight
@@ -325,7 +331,7 @@ public:
     //## END PROPS SpotLight
 
     DECLARE_CLASS(ASpotLight,ALight,0,Engine)
-#if WITH_EDITOR
+#if WITH_EDITOR || UE3_RETAIL_TD
 	// AActor interface.
 	virtual void EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown);
 #endif
@@ -340,12 +346,14 @@ public:
 	 */
 	virtual void PostEditImport();
 
+#if !UE3_RETAIL_TD
 	virtual void PostLoad();
 
     /**
 	 * Called from within SpawnActor, setting up the default value for the Lightmass light source radius.
 	 */
 	virtual void Spawned();
+#endif
 };
 
 class ADominantSpotLight : public ASpotLight
@@ -387,6 +395,7 @@ public:
 	 **/
 	virtual void DetermineAndSetEditorIcon();
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Returns true if the light supports being toggled off and on on-the-fly
 	 *
@@ -397,7 +406,7 @@ public:
 		// SpotLightMovable supports being toggled on the fly!
 		return TRUE;
 	}
-
+#endif
 };
 
 class ASpotLightToggleable : public ASpotLight
@@ -460,11 +469,18 @@ class UDirectionalLightComponent : public ULightComponent
 {
 public:
     //## BEGIN PROPS DirectionalLightComponent
+#if UE3_RETAIL_TD
+    FLOAT SoftShadowAngle;
+    INT Photons;
+    FLOAT PhotonIntensity;
+    FLOAT TraceDistance;
+#else
     FLOAT TraceDistance;
     FLOAT WholeSceneDynamicShadowRadius;
     INT NumWholeSceneDynamicShadowCascades;
     FLOAT CascadeDistributionExponent;
     struct FLightmassDirectionalLightSettings LightmassSettings;
+#endif
     //## END PROPS DirectionalLightComponent
 
     DECLARE_CLASS(UDirectionalLightComponent,ULightComponent,0,Engine)
@@ -472,12 +488,14 @@ public:
 	virtual FVector4 GetPosition() const;
 	virtual ELightComponentType GetLightType() const;
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Called after property has changed via e.g. property window or set command.
 	 *
 	 * @param	PropertyThatChanged	UProperty that has been changed, NULL if unknown
 	 */
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#endif
 };
 
 class UDominantDirectionalLightComponent : public UDirectionalLightComponent
@@ -519,6 +537,20 @@ class UPointLightComponent : public ULightComponent
 {
 public:
     //## BEGIN PROPS PointLightComponent
+#if UE3_RETAIL_TD
+    FLOAT ShadowRadiusMultiplier;
+    FLOAT PointLightRadius;
+    BITFIELD bUseBakerCutOffRadius:1;
+    FLOAT BakerCutOffRadius;
+    INT Photons;
+    INT PhotonIntensity;
+    FLOAT Radius;
+    FLOAT FalloffExponent;
+    FLOAT ShadowFalloffExponent;
+    FMatrix CachedParentToWorld;
+    FVector Translation;
+    class UDrawLightRadiusComponent* PreviewLightRadius;
+#else
     FLOAT ShadowRadiusMultiplier;
     FLOAT Radius;
     FLOAT FalloffExponent;
@@ -530,15 +562,11 @@ public:
     class UDrawLightRadiusComponent* PreviewLightRadius;
     struct FLightmassPointLightSettings LightmassSettings;
     class UDrawLightRadiusComponent* PreviewLightSourceRadius;
+#endif
     //## END PROPS PointLightComponent
 
     void SetTranslation(FVector NewTranslation);
-    DECLARE_FUNCTION(execSetTranslation)
-    {
-        P_GET_STRUCT(FVector,NewTranslation);
-        P_FINISH;
-        this->SetTranslation(NewTranslation);
-    }
+    DECLARE_FUNCTION(execSetTranslation);
     DECLARE_CLASS(UPointLightComponent,ULightComponent,0,Engine)
 protected:
 	/**
@@ -572,8 +600,10 @@ public:
 
 	virtual void PostLoad();
 
+#if !UE3_RETAIL_TD
 	/** Update the PreviewLightSourceRadius */
 	virtual void UpdatePreviewLightSourceRadius();
+#endif
 };
 
 class UDominantPointLightComponent : public UPointLightComponent
@@ -598,14 +628,23 @@ class USpotLightComponent : public UPointLightComponent
 {
 public:
     //## BEGIN PROPS SpotLightComponent
+#if UE3_RETAIL_TD
+    FLOAT InnerConeAngle;
+    FLOAT OuterConeAngle;
+    class UDrawLightConeComponent* PreviewInnerCone;
+    class UDrawLightConeComponent* PreviewOuterCone;
+    FLOAT SpotLightPenumbraAngle;
+#else
     FLOAT InnerConeAngle;
     FLOAT OuterConeAngle;
     FLOAT LightShaftConeAngle;
     class UDrawLightConeComponent* PreviewInnerCone;
     class UDrawLightConeComponent* PreviewOuterCone;
     FRotator Rotation;
+#endif
     //## END PROPS SpotLightComponent
 
+#if !UE3_RETAIL_TD
     void SetRotation(FRotator NewRotation);
     DECLARE_FUNCTION(execSetRotation)
     {
@@ -613,6 +652,7 @@ public:
         P_FINISH;
         this->SetRotation(NewRotation);
     }
+#endif
     DECLARE_CLASS(USpotLightComponent,UPointLightComponent,0,Engine)
 	// UActorComponent interface.
 	virtual void Attach();
@@ -624,8 +664,10 @@ public:
 	virtual ELightComponentType GetLightType() const;
 	virtual void PostLoad();
 
+#if !UE3_RETAIL_TD
 	// update the LocalToWorld matrix
 	virtual void SetTransformedToWorld();
+#endif
 };
 
 class UDominantSpotLightComponent : public USpotLightComponent
@@ -688,8 +730,10 @@ class USphericalHarmonicLightComponent : public ULightComponent
 public:
     //## BEGIN PROPS SphericalHarmonicLightComponent
     FSHVectorRGB WorldSpaceIncidentLighting;
+#if !UE3_RETAIL_TD
     BITFIELD bRenderBeforeModShadows:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS SphericalHarmonicLightComponent
 
     DECLARE_CLASS(USphericalHarmonicLightComponent,ULightComponent,0,Engine)
@@ -706,6 +750,9 @@ public:
 protected:
     BITFIELD bEnabled:1;
 public:
+#if UE3_RETAIL_TD
+    FLOAT LastRenderTime;
+#else
     BITFIELD bForceNonCompositeDynamicLights:1;
     BITFIELD bAllowDynamicShadowsOnTranslucency:1;
 protected:
@@ -715,21 +762,19 @@ protected:
     class ULightComponent* AffectingDominantLight;
     TArrayNoInit<class UPrimitiveComponent*> AffectedComponents;
 public:
+#endif
     //## END PROPS LightEnvironmentComponent
 
     void SetEnabled(UBOOL bNewEnabled);
     UBOOL IsEnabled() const;
-    DECLARE_FUNCTION(execSetEnabled)
-    {
-        P_GET_UBOOL(bNewEnabled);
-        P_FINISH;
-        this->SetEnabled(bNewEnabled);
-    }
+    DECLARE_FUNCTION(execSetEnabled);
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execIsEnabled)
     {
         P_FINISH;
         *(UBOOL*)Result=this->IsEnabled();
     }
+#endif
     DECLARE_CLASS(ULightEnvironmentComponent,UActorComponent,0,Engine)
 	/**
 	 * Signals to the light environment that a light has changed, so the environment may need to be updated.
@@ -737,6 +782,7 @@ public:
 	 */
 	virtual void UpdateLight(const ULightComponent* Light) {}
 
+#if !UE3_RETAIL_TD
 	// Methods that update AffectedComponents
 	void AddAffectedComponent(UPrimitiveComponent* NewComponent);
 	void RemoveAffectedComponent(UPrimitiveComponent* OldComponent);
@@ -752,11 +798,49 @@ public:
 
 	/** Adds lights that affect this Light Environment to RelevantLightList. */
 	virtual void AddRelevantLights(TArray<ALight*>& RelevantLightList, UBOOL bDominantOnly) const {}
+#endif
 
 	friend class FDynamicLightEnvironmentState;
 	friend void DrawLightEnvironmentDebugInfo(const FSceneView* View,FPrimitiveDrawInterface* PDI);
 };
 
+#if UE3_RETAIL_TD
+class UDynamicLightEnvironmentComponent : public ULightEnvironmentComponent
+{
+public:
+    class FDynamicLightEnvironmentState* State;
+    FLOAT InvisibleUpdateTime;
+    FLOAT MinTimeBetweenFullUpdates;
+    INT NumVolumeVisibilitySamples;
+    FLinearColor AmbientShadowColor;
+    FVector AmbientShadowSourceDirection;
+    FLinearColor AmbientGlow;
+    FLOAT LightDesaturation;
+    FLOAT LightDistance;
+    FLOAT ShadowDistance;
+    BITFIELD bCastShadows:1;
+    BITFIELD bDynamic:1;
+    BITFIELD bSynthesizePointLight:1;
+    BITFIELD bSynthesizeSHLight:1;
+    FLOAT ModShadowFadeoutTime;
+    FLOAT ModShadowFadeoutExponent;
+    BYTE ShadowFilterQuality;
+    BYTE LightShadowMode;
+    FLOAT BouncedLightingIntensity;
+    FLOAT BouncedLightingDesaturation;
+
+    DECLARE_CLASS(UDynamicLightEnvironmentComponent,ULightEnvironmentComponent,0,Engine)
+
+    virtual void FinishDestroy();
+    virtual void AddReferencedObjects(TArray<UObject*>& ObjectArray);
+    virtual void Serialize(FArchive& Ar);
+    virtual void Tick(FLOAT DeltaTime);
+    virtual void Attach();
+    virtual void UpdateTransform();
+    virtual void Detach(UBOOL bWillReattach = FALSE);
+    virtual void UpdateLight(const ULightComponent* Light);
+};
+#else
 class UDynamicLightEnvironmentComponent : public ULightEnvironmentComponent
 {
 public:
@@ -903,6 +987,7 @@ protected:
      */
 	virtual FString GetDetailedInfoInternal() const;
 };
+#endif
 
 class UDrawLightConeComponent : public UDrawConeComponent
 {
@@ -918,13 +1003,24 @@ public:
 	virtual FPrimitiveSceneProxy* CreateSceneProxy();
 };
 
+#if UE3_RETAIL_TD
+class ALightVolume : public AVolume
+{
+public:
+    DECLARE_CLASS(ALightVolume,AVolume,0,Engine)
+    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+};
+#endif
+
 class ULightFunction : public UObject
 {
 public:
     //## BEGIN PROPS LightFunction
     class UMaterialInterface* SourceMaterial;
     FVector Scale;
+#if !UE3_RETAIL_TD
     FLOAT DisabledBrightness;
+#endif
     //## END PROPS LightFunction
 
     DECLARE_CLASS(ULightFunction,UObject,0,Engine)
@@ -939,10 +1035,16 @@ public:
 #endif // !NAMES_ONLY
 
 AUTOGENERATE_FUNCTION(UPointLightComponent,-1,execSetTranslation);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(USpotLightComponent,-1,execSetRotation);
+#endif
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(ULightEnvironmentComponent,-1,execIsEnabled);
+#endif
 AUTOGENERATE_FUNCTION(ULightEnvironmentComponent,-1,execSetEnabled);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UDynamicLightEnvironmentComponent,-1,execResetEnvironment);
+#endif
 
 #ifndef NAMES_ONLY
 #undef AUTOGENERATE_FUNCTION
@@ -1019,7 +1121,9 @@ FNativeFunctionLookup GEngineUSpotLightComponentNatives[] =
 
 FNativeFunctionLookup GEngineULightEnvironmentComponentNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(ULightEnvironmentComponent, execIsEnabled)
+#endif
 	MAP_NATIVE(ULightEnvironmentComponent, execSetEnabled)
 	{NULL, NULL}
 };
@@ -1109,11 +1213,13 @@ VERIFY_CLASS_OFFSET_NODIE(ULightEnvironmentComponent,LightEnvironmentComponent,D
 VERIFY_CLASS_OFFSET_NODIE(ULightEnvironmentComponent,LightEnvironmentComponent,AffectedComponents)
 VERIFY_CLASS_SIZE_NODIE(ULightEnvironmentComponent)
 VERIFY_CLASS_OFFSET_NODIE(UDynamicLightEnvironmentComponent,DynamicLightEnvironmentComponent,State)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(UDynamicLightEnvironmentComponent,DynamicLightEnvironmentComponent,OverriddenLightComponents)
 VERIFY_CLASS_SIZE_NODIE(UDynamicLightEnvironmentComponent)
 VERIFY_CLASS_OFFSET_NODIE(UParticleLightEnvironmentComponent,ParticleLightEnvironmentComponent,ReferenceCount)
 VERIFY_CLASS_OFFSET_NODIE(UParticleLightEnvironmentComponent,ParticleLightEnvironmentComponent,SharedParticleSystem)
 VERIFY_CLASS_SIZE_NODIE(UParticleLightEnvironmentComponent)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UDrawLightConeComponent)
 VERIFY_CLASS_SIZE_NODIE(UDrawLightRadiusComponent)
 VERIFY_CLASS_OFFSET_NODIE(ULightFunction,LightFunction,SourceMaterial)

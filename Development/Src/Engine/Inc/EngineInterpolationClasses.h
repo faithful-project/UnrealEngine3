@@ -69,14 +69,25 @@ enum ETrackToggleAction
     ETTA_Off                =0,
     ETTA_On                 =1,
     ETTA_Toggle             =2,
+#if UE3_RETAIL_NATIVE_LOOKUP
+    ETTA_MAX                =3,
+#else
     ETTA_Trigger            =3,
     ETTA_MAX                =4,
+#endif
 };
+#if UE3_RETAIL_NATIVE_LOOKUP
+#define FOREACH_ENUM_ETRACKTOGGLEACTION(op) \
+    op(ETTA_Off) \
+    op(ETTA_On) \
+    op(ETTA_Toggle)
+#else
 #define FOREACH_ENUM_ETRACKTOGGLEACTION(op) \
     op(ETTA_Off) \
     op(ETTA_On) \
     op(ETTA_Toggle) \
-    op(ETTA_Trigger) 
+    op(ETTA_Trigger)
+#endif
 enum EVisibilityTrackCondition
 {
     EVTC_Always             =0,
@@ -131,17 +142,23 @@ public:
 	 *
 	 * @param InData			Data to filter.
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	virtual void FilterData(class USeqAct_Interp* InData, TArray<class UInterpGroup*>& OutGroups);
+#else
 	virtual void FilterData(class USeqAct_Interp* InData);
+#endif
 };
 
 class UInterpFilter_Classes : public UInterpFilter
 {
 public:
     //## BEGIN PROPS InterpFilter_Classes
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
     class UClass* ClassToFilterBy;
+#endif
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit<class UClass*> TrackClasses;
-#endif // WITH_EDITORONLY_DATA
+#endif
     //## END PROPS InterpFilter_Classes
 
     DECLARE_CLASS(UInterpFilter_Classes,UInterpFilter,0,Engine)
@@ -150,14 +167,18 @@ public:
 	 *
 	 * @param InData			Data to filter.
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	virtual void FilterData(class USeqAct_Interp* InData, TArray<class UInterpGroup*>& OutGroups);
+#else
 	virtual void FilterData(class USeqAct_Interp* InData);
+#endif
 };
 
 class UInterpFilter_Custom : public UInterpFilter
 {
 public:
     //## BEGIN PROPS InterpFilter_Custom
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit<class UInterpGroup*> GroupsToInclude;
 #endif // WITH_EDITORONLY_DATA
     //## END PROPS InterpFilter_Custom
@@ -168,7 +189,11 @@ public:
 	 *
 	 * @param InData			Data to filter.
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	virtual void FilterData(class USeqAct_Interp* InData, TArray<class UInterpGroup*>& OutGroups);
+#else
 	virtual void FilterData(class USeqAct_Interp* InData);
+#endif
 };
 
 class UInterpGroup : public UObject, public FInterpEdInputInterface
@@ -303,7 +328,9 @@ public:
     class UInterpGroup* Group;
     class AActor* GroupActor;
     TArrayNoInit<class UInterpTrackInst*> TrackInst;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FPostProcessSettings* CachedCamOverridePostProcess;
+#endif
     //## END PROPS InterpGroupInst
 
     DECLARE_CLASS(UInterpGroupInst,UObject,0,Engine)
@@ -342,6 +369,7 @@ public:
 	/** Force any actors attached to this group's actor to update their position using their relative location/rotation. */
 	void UpdateAttachedActors();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Caches or Restores the PPS at the Start/End of the matinee sequence */
 	UBOOL HasPPS( void );
 	void CreatePPS( void );
@@ -349,6 +377,7 @@ public:
 	void RestorePPS( FPostProcessSettings& PPSettings );
 	void DestroyPPS( void );
 	void FreePPS( void );
+#endif
 };
 
 class UInterpGroupInstAI : public UInterpGroupInst
@@ -599,7 +628,9 @@ class UInterpTrackDirector : public UInterpTrack
 public:
     //## BEGIN PROPS InterpTrackDirector
     TArrayNoInit<struct FDirectorTrackCut> CutTrack;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BITFIELD bSimulateCameraCutsOnClients:1;
+#endif
     SCRIPT_ALIGN;
     //## END PROPS InterpTrackDirector
 
@@ -701,6 +732,7 @@ struct FFaceFXTrackKey
     }
 };
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 struct FFaceFXSoundCueKey
 {
     class USoundCue* FaceFXSoundCue;
@@ -712,6 +744,7 @@ struct FFaceFXSoundCueKey
         appMemzero(this, sizeof(FFaceFXSoundCueKey));
     }
 };
+#endif
 
 class UInterpTrackFaceFX : public UInterpTrack
 {
@@ -720,7 +753,9 @@ public:
     TArrayNoInit<class UFaceFXAnimSet*> FaceFXAnimSets;
     TArrayNoInit<struct FFaceFXTrackKey> FaceFXSeqs;
     class UFaceFXAsset* CachedActorFXAsset;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit<struct FFaceFXSoundCueKey> FaceFXSoundCueKeys;
+#endif
     //## END PROPS InterpTrackFaceFX
 
     DECLARE_CLASS(UInterpTrackFaceFX,UInterpTrack,0,Engine)
@@ -750,12 +785,21 @@ public:
 	virtual class UMaterial* GetTrackIcon() const;
 	virtual void DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const FInterpTrackDrawParams& Params );
 	
-	// InterpTrackFaceFX interface
-	void GetSeqInfoForTime( FLOAT InTime, FString& OutGroupName, FString& OutSeqName, FLOAT& OutPosition, FLOAT& OutSeqStart, USoundCue*& OutSoundCue );
+	UBOOL GetFaceFXClipDuration(const FFaceFXTrackKey& Key, FLOAT& OutDuration) const;
 
+	// InterpTrackFaceFX interface
+	void GetSeqInfoForTime(FLOAT InTime, FString& OutGroupName, FString& OutSeqName,
+		FLOAT& OutPosition, FLOAT& OutSeqStart
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		, USoundCue*& OutSoundCue
+#endif
+	);
+
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Updates references to sound cues for all of this track's FaceFX animation keys.  Should be called at
 		load time in the editor as well as whenever the track's data is changed. */
 	void UpdateFaceFXSoundCueReferences( class UFaceFXAsset* FaceFXAsset );
+#endif
 };
 
 class UInterpTrackFloatBase : public UInterpTrack
@@ -800,11 +844,13 @@ public:
 	virtual void	SetKeyInterpMode(INT KeyIndex, EInterpCurveMode NewMode);
 	virtual void	SetTangents(INT SubIndex, INT KeyIndex, FLOAT ArriveTangent, FLOAT LeaveTangent);
 
+#if !UE3_RETAIL_TD
 	/** Returns TRUE if this curve uses legacy tangent/interp algorithms and may be 'upgraded' */
 	virtual UBOOL	UsingLegacyInterpMethod() const;
 
 	/** 'Upgrades' this curve to use the latest tangent/interp algorithms (usually, will 'bake' key tangents.) */
 	virtual void	UpgradeInterpMethod();
+#endif
 };
 
 struct FAnimControlTrackKey
@@ -833,9 +879,11 @@ public:
     TArrayNoInit<class UAnimSet*> AnimSets;
     FName SlotName;
     TArrayNoInit<struct FAnimControlTrackKey> AnimSeqs;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bEnableRootMotion:1;
     BITFIELD bSkipAnimNotifiers:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS InterpTrackAnimControl
 
     DECLARE_CLASS(UInterpTrackAnimControl,UInterpTrackFloatBase,0,Engine)
@@ -878,10 +926,12 @@ public:
 	// InterpTrackAnimControl interface
 	class UAnimSequence* FindAnimSequenceFromName(FName InName);
 	const class UAnimSequence* FindAnimSequenceFromName(FName InName) const;
-	/** Get Animation for the given Time 
-	 *  @return TRUE if it needs the animation to advance timer (from Previous to Current Time for Root Motion
-	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void GetAnimForTime(FLOAT InTime, FName& OutAnimSeqName, FLOAT& OutPosition, UBOOL& bOutLooping);
+#else
+	// Stock additionally reports a reset for its later root-motion preview.
 	UBOOL GetAnimForTime(FLOAT InTime, FName& OutAnimSeqName, FLOAT& OutPosition, UBOOL& bOutLooping);
+#endif
 	FLOAT GetWeightForTime(FLOAT InTime);
 	INT SplitKeyAtPosition(FLOAT InPosition);
 
@@ -946,19 +996,25 @@ class UInterpTrackFloatMaterialParam : public UInterpTrackFloatBase
 {
 public:
     //## BEGIN PROPS InterpTrackFloatMaterialParam
+#if !UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit<struct FMaterialReferenceList> Materials;
     class UMaterialInterface* Material_DEPRECATED;
+#endif
     FName ParamName;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bNeedsMaterialRefsUpdate:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS InterpTrackFloatMaterialParam
 
     DECLARE_CLASS(UInterpTrackFloatMaterialParam,UInterpTrackFloatBase,0,Engine)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void PreSave();
 	virtual void PostLoad();
 	virtual void PreEditChange(UProperty* PropertyThatWillChange);
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void PostDuplicate();
+#endif
 
 	// InterpTrack interface
 	virtual INT AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode);
@@ -1097,7 +1153,9 @@ public:
     BITFIELD bShowTranslationOnCurveEd:1;
     BITFIELD bShowRotationOnCurveEd:1;
     BITFIELD bHide3DTrack:1;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bUseRawActorTMforRelativeToInitial:1;
+#endif
     SCRIPT_ALIGN;
     BYTE MoveFrame;
     BYTE RotMode;
@@ -1117,6 +1175,7 @@ public:
 	virtual FLOAT GetKeyframeTime(INT KeyIndex) const;
 	virtual INT AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode);
 	
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
      * Adds a keyframe to a child track 
 	 *
@@ -1126,9 +1185,11 @@ public:
 	 * @param InitInterpMode	The initial interp mode for the keyframe?	 
 	 */
 	virtual INT AddChildKeyframe(class UInterpTrack* ChildTrack, FLOAT Time, UInterpTrackInst* TrackInst, EInterpCurveMode InitInterpMode);
+#endif
 
 	virtual void UpdateKeyframe(INT KeyIndex, UInterpTrackInst* TrInst);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
      * Updates a child track keyframe
 	 *
@@ -1137,6 +1198,7 @@ public:
 	 * @param TrackInst			The track instance of the parent track(this track)
 	 */
 	virtual void UpdateChildKeyframe( class UInterpTrack* ChildTrack, INT KeyIndex, UInterpTrackInst* TrackInst );
+#endif
 
 	virtual INT SetKeyframeTime(INT KeyIndex, FLOAT NewKeyTime, UBOOL bUpdateOrder=true);
 	virtual void RemoveKeyframe(INT KeyIndex);
@@ -1192,11 +1254,13 @@ public:
 	virtual void	SetKeyInterpMode(INT KeyIndex, EInterpCurveMode NewMode);
 	virtual void	SetTangents(INT SubIndex, INT KeyIndex, FLOAT ArriveTangent, FLOAT LeaveTangent);
 
+#if !UE3_RETAIL_TD
 	/** Returns TRUE if this curve uses legacy tangent/interp algorithms and may be 'upgraded' */
 	virtual UBOOL	UsingLegacyInterpMethod() const;
 
 	/** 'Upgrades' this curve to use the latest tangent/interp algorithms (usually, will 'bake' key tangents.) */
 	virtual void	UpgradeInterpMethod();
+#endif
 
 
 	// InterpTrackMove interface
@@ -1284,7 +1348,9 @@ public:
 	 *
 	 * @param bCopy	If subtracks are being added as a result of a copy
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void CreateSubTracks( UBOOL bCopy );
+#endif
 
 	/**
 	 * Splits this movment track in to seperate tracks for translation and rotation
@@ -1529,11 +1595,13 @@ public:
 	virtual void	SetKeyInterpMode(INT KeyIndex, EInterpCurveMode NewMode);
 	virtual void	SetTangents(INT SubIndex, INT KeyIndex, FLOAT ArriveTangent, FLOAT LeaveTangent);
 
+#if !UE3_RETAIL_TD
 	/** Returns TRUE if this curve uses legacy tangent/interp algorithms and may be 'upgraded' */
 	virtual UBOOL	UsingLegacyInterpMethod() const;
 
 	/** 'Upgrades' this curve to use the latest tangent/interp algorithms (usually, will 'bake' key tangents.) */
 	virtual void	UpgradeInterpMethod();
+#endif
 };
 
 class UInterpTrackLinearColorProp : public UInterpTrackLinearColorBase
@@ -1706,11 +1774,16 @@ class UInterpTrackToggle : public UInterpTrack
 public:
     //## BEGIN PROPS InterpTrackToggle
     TArrayNoInit<struct FToggleTrackKey> ToggleTrack;
+#if UE3_RETAIL_NATIVE_LOOKUP
+    BITFIELD bFireEventsWhenJumpingForwards:1;
+    BITFIELD bActivateSystemEachUpdate:1;
+#else
     BITFIELD bActivateSystemEachUpdate:1;
     BITFIELD bActivateWithJustAttachedFlag:1;
     BITFIELD bFireEventsWhenForwards:1;
     BITFIELD bFireEventsWhenBackwards:1;
     BITFIELD bFireEventsWhenJumpingForwards:1;
+#endif
     SCRIPT_ALIGN;
     //## END PROPS InterpTrackToggle
 
@@ -1805,11 +1878,13 @@ public:
 	virtual void	SetKeyInterpMode(INT KeyIndex, EInterpCurveMode NewMode);
 	virtual void	SetTangents(INT SubIndex, INT KeyIndex, FLOAT ArriveTangent, FLOAT LeaveTangent);
 
+#if !UE3_RETAIL_TD
 	/** Returns TRUE if this curve uses legacy tangent/interp algorithms and may be 'upgraded' */
 	virtual UBOOL	UsingLegacyInterpMethod() const;
 
 	/** 'Upgrades' this curve to use the latest tangent/interp algorithms (usually, will 'bake' key tangents.) */
 	virtual void	UpgradeInterpMethod();
+#endif
 };
 
 class UInterpTrackAudioMaster : public UInterpTrackVectorBase
@@ -1947,19 +2022,25 @@ class UInterpTrackVectorMaterialParam : public UInterpTrackVectorBase
 {
 public:
     //## BEGIN PROPS InterpTrackVectorMaterialParam
+#if !UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit<struct FMaterialReferenceList> Materials;
     class UMaterialInterface* Material_DEPRECATED;
+#endif
     FName ParamName;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bNeedsMaterialRefsUpdate:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS InterpTrackVectorMaterialParam
 
     DECLARE_CLASS(UInterpTrackVectorMaterialParam,UInterpTrackVectorBase,0,Engine)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void PreSave();
 	virtual void PostLoad();
 	virtual void PreEditChange(UProperty* PropertyThatWillChange);
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void PostDuplicate();
+#endif
 
 	// InterpTrack interface
 	virtual INT AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode);
@@ -2077,7 +2158,7 @@ class UInterpTrackInstAnimControl : public UInterpTrackInst
 public:
     //## BEGIN PROPS InterpTrackInstAnimControl
     FLOAT LastUpdatePosition;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_NATIVE_LOOKUP
     FVector InitPosition;
     FRotator InitRotation;
 #endif // WITH_EDITORONLY_DATA
@@ -2087,8 +2168,11 @@ public:
 	/** Initialise this Track instance. Called in-game before doing any interpolation. */
 	virtual void InitTrackInst(UInterpTrack* Track);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Called when interpolation is done. Should not do anything else with this TrackInst after this. */
 	virtual void TermTrackInst(UInterpTrack* Track);
+#endif
+
 };
 
 class UInterpTrackInstAudioMaster : public UInterpTrackInst
@@ -2119,7 +2203,9 @@ class UInterpTrackInstDirector : public UInterpTrackInst
 public:
     //## BEGIN PROPS InterpTrackInstDirector
     class AActor* OldViewTarget;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     struct FRenderingPerformanceOverrides OldRenderingOverrides;
+#endif
     //## END PROPS InterpTrackInstDirector
 
     DECLARE_CLASS(UInterpTrackInstDirector,UInterpTrackInst,0,Engine)
@@ -2187,13 +2273,19 @@ class UInterpTrackInstFloatMaterialParam : public UInterpTrackInst
 {
 public:
     //## BEGIN PROPS InterpTrackInstFloatMaterialParam
+#if UE3_RETAIL_NATIVE_LOOKUP
+    FLOAT ResetFloat;
+#else
     TArrayNoInit<struct FFloatMaterialParamMICData> MICInfos;
     class UInterpTrackFloatMaterialParam* InstancedTrack;
+#endif
     //## END PROPS InterpTrackInstFloatMaterialParam
 
     DECLARE_CLASS(UInterpTrackInstFloatMaterialParam,UInterpTrackInst,0,Engine)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void InitTrackInst(UInterpTrack* Track);
 	virtual void TermTrackInst(UInterpTrack* Track);
+#endif
 	virtual void SaveActorState(UInterpTrack* Track);
 	virtual void RestoreActorState(UInterpTrack* Track);
 };
@@ -2369,7 +2461,9 @@ public:
     //## BEGIN PROPS InterpTrackInstFloatProp
     FPointer FloatProp;
     FLOAT ResetFloat;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     FPointer DistributionProp;
+#endif
     //## END PROPS InterpTrackInstFloatProp
 
     DECLARE_CLASS(UInterpTrackInstFloatProp,UInterpTrackInstProperty,0,Engine)
@@ -2377,7 +2471,9 @@ public:
 	virtual void RestoreActorState(UInterpTrack* Track);
 
 	virtual void InitTrackInst(UInterpTrack* Track);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void TermTrackInst(UInterpTrack* Track);
+#endif
 };
 
 class UInterpTrackInstLinearColorProp : public UInterpTrackInstProperty
@@ -2478,13 +2574,14 @@ public:
     //## BEGIN PROPS InterpTrackInstToggle
     BYTE Action;
     FLOAT LastUpdatePosition;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bSavedActiveState:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS InterpTrackInstToggle
 
     DECLARE_CLASS(UInterpTrackInstToggle,UInterpTrackInst,0,Engine)
-	/** 
-	 */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void InitTrackInst(UInterpTrack* Track);
 
 	/** Called before Interp editing to put object back to its original state. */
@@ -2492,6 +2589,7 @@ public:
 
 	/** Restore the saved state of this Actor. */
 	virtual void RestoreActorState(UInterpTrack* Track);
+#endif
 };
 
 struct FVectorMaterialParamMICData
@@ -2511,13 +2609,19 @@ class UInterpTrackInstVectorMaterialParam : public UInterpTrackInst
 {
 public:
     //## BEGIN PROPS InterpTrackInstVectorMaterialParam
+#if UE3_RETAIL_NATIVE_LOOKUP
+    FVector ResetVector;
+#else
     TArrayNoInit<struct FVectorMaterialParamMICData> MICInfos;
     class UInterpTrackVectorMaterialParam* InstancedTrack;
+#endif
     //## END PROPS InterpTrackInstVectorMaterialParam
 
     DECLARE_CLASS(UInterpTrackInstVectorMaterialParam,UInterpTrackInst,0,Engine)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void InitTrackInst(UInterpTrack* Track);
 	virtual void TermTrackInst(UInterpTrack* Track);
+#endif
 	virtual void SaveActorState(UInterpTrack* Track);
 	virtual void RestoreActorState(UInterpTrack* Track);
 };
@@ -2632,11 +2736,13 @@ public:
 #ifdef VERIFY_CLASS_SIZES
 VERIFY_CLASS_OFFSET_NODIE(UInterpFilter,InterpFilter,Caption)
 VERIFY_CLASS_SIZE_NODIE(UInterpFilter)
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpFilter_Classes,InterpFilter_Classes,ClassToFilterBy)
 #endif
 #if WITH_EDITORONLY_DATA
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpFilter_Classes,InterpFilter_Classes,TrackClasses)
+#endif
 #endif
 VERIFY_CLASS_SIZE_NODIE(UInterpFilter_Classes)
 #if WITH_EDITORONLY_DATA
@@ -2676,8 +2782,11 @@ VERIFY_CLASS_SIZE_NODIE(UInterpTrackDirector)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackEvent,InterpTrackEvent,EventTrack)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackEvent)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFaceFX,InterpTrackFaceFX,FaceFXAnimSets)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFaceFX,InterpTrackFaceFX,FaceFXSoundCueKeys)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackFaceFX)
+
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFloatBase,InterpTrackFloatBase,FloatTrack)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFloatBase,InterpTrackFloatBase,CurveTension)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackFloatBase)
@@ -2685,7 +2794,9 @@ VERIFY_CLASS_OFFSET_NODIE(UInterpTrackAnimControl,InterpTrackAnimControl,AnimSet
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackAnimControl,InterpTrackAnimControl,AnimSeqs)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackAnimControl)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackFade)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFloatMaterialParam,InterpTrackFloatMaterialParam,Materials)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFloatMaterialParam,InterpTrackFloatMaterialParam,ParamName)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackFloatMaterialParam)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackFloatParticleParam,InterpTrackFloatParticleParam,ParamName)
@@ -2732,7 +2843,9 @@ VERIFY_CLASS_SIZE_NODIE(UInterpTrackColorProp)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackColorScale)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackSound,InterpTrackSound,Sounds)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackSound)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackVectorMaterialParam,InterpTrackVectorMaterialParam,Materials)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackVectorMaterialParam,InterpTrackVectorMaterialParam,ParamName)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackVectorMaterialParam)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackVectorProp,InterpTrackVectorProp,PropertyName)
@@ -2741,7 +2854,7 @@ VERIFY_CLASS_OFFSET_NODIE(UInterpTrackVisibility,InterpTrackVisibility,Visibilit
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackVisibility)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInst)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstAnimControl,InterpTrackInstAnimControl,LastUpdatePosition)
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstAnimControl,InterpTrackInstAnimControl,InitRotation)
 #endif
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstAnimControl)
@@ -2781,7 +2894,9 @@ VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstColorProp,InterpTrackInstColorProp,Col
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstColorProp,InterpTrackInstColorProp,ResetColor)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstColorProp)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstFloatProp,InterpTrackInstFloatProp,FloatProp)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstFloatProp,InterpTrackInstFloatProp,DistributionProp)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstFloatProp)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstLinearColorProp,InterpTrackInstLinearColorProp,ColorProp)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstLinearColorProp,InterpTrackInstLinearColorProp,ResetColor)
@@ -2799,8 +2914,16 @@ VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstSound)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstToggle,InterpTrackInstToggle,Action)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstToggle,InterpTrackInstToggle,LastUpdatePosition)
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstToggle)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstVectorMaterialParam,InterpTrackInstVectorMaterialParam,MICInfos)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstVectorMaterialParam,InterpTrackInstVectorMaterialParam,InstancedTrack)
+#endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstFloatMaterialParam,InterpTrackInstFloatMaterialParam,ResetFloat)
+VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstVectorMaterialParam,InterpTrackInstVectorMaterialParam,ResetVector)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UInterpTrackInstVectorMaterialParam)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstVisibility,InterpTrackInstVisibility,Action)
 VERIFY_CLASS_OFFSET_NODIE(UInterpTrackInstVisibility,InterpTrackInstVisibility,LastUpdatePosition)

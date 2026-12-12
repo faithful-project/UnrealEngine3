@@ -84,6 +84,12 @@ public:
 
 	/** Constructors */
 	FUIRangeData() {}
+
+#if UE3_RETAIL_TD
+	FUIRangeData(FLOAT InValue, FLOAT InMin, FLOAT InMax, FLOAT InNudge, UBOOL bInIntRange)
+		: CurrentValue(InValue), MinValue(InMin), MaxValue(InMax), NudgeValue(InNudge), bIntRange(bInIntRange != FALSE)
+	{}
+#endif
 	FUIRangeData(EEventParm)
 	: CurrentValue(0.f), MinValue(0.f), MaxValue(0.f), NudgeValue(0.f), bIntRange(FALSE)
 	{}
@@ -101,12 +107,18 @@ public:
 	/**
 	 * Returns true if any values in this struct are non-zero.
 	 */
-	UBOOL HasValue() const;
+	UBOOL HasValue() const
+	{
+		return CurrentValue != 0.f || MinValue != 0.f || MaxValue != 0.f || NudgeValue != 0.f || bIntRange == TRUE;
+	}
 
 	/**
 	 * Returns the amount that this range should be incremented/decremented when nudging.
 	 */
-	FLOAT GetNudgeValue() const;
+	FLOAT GetNudgeValue() const
+	{
+		return NudgeValue == 0.f ? (MaxValue - MinValue) * 0.01 : NudgeValue;
+	}
 
 	/**
 	 * Sets the NudgeValue for this UIRangeData to the value specified.
@@ -119,7 +131,10 @@ public:
 	/**
 	 * Returns the current value of this UIRange.
 	 */
-	FLOAT GetCurrentValue() const;
+	FLOAT GetCurrentValue() const
+	{
+		return bIntRange == TRUE ? appRound(CurrentValue) : CurrentValue;
+	}
 
 	/**
 	 * Sets the value of this UIRange.
@@ -130,7 +145,23 @@ public:
 	 * @return	TRUE if the value was successfully assigned.  FALSE if NewValue was outside the valid range and
 	 *			bClampInvalidValues was FALSE or MinValue <= MaxValue.
 	 */
-	UBOOL SetCurrentValue( FLOAT NewValue, UBOOL bClampInvalidValues=TRUE );
+	UBOOL SetCurrentValue(FLOAT NewValue, UBOOL bClampInvalidValues=TRUE)
+	{
+		if (bClampInvalidValues == TRUE && MaxValue > MinValue)
+		{
+			NewValue = Clamp<FLOAT>(NewValue, MinValue, MaxValue);
+		}
+		if (bIntRange == TRUE)
+		{
+			NewValue = appRound(NewValue);
+		}
+		if (NewValue >= MinValue && NewValue <= MaxValue)
+		{
+			CurrentValue = NewValue;
+			return TRUE;
+		}
+		return FALSE;
+	}
 
 };
 
@@ -181,6 +212,24 @@ struct FTextureCoordinates
 
 };
 
+#if UE3_RETAIL_TD
+struct FInputKeyAction
+{
+    FName InputKeyName;
+    BYTE InputKeyState;
+    TArray<class USequenceAction*> ActionsToExecute;
+
+    FInputKeyAction() {}
+    FInputKeyAction(EEventParm)
+    : InputKeyName(NAME_None), InputKeyState(IE_Released)
+    {}
+
+    UBOOL operator==(const FInputKeyAction& Other) const
+    {
+        return InputKeyName == Other.InputKeyName && InputKeyState == Other.InputKeyState;
+    }
+};
+#else
 struct FInputKeyAction
 {
     FName InputKeyName;
@@ -222,6 +271,7 @@ struct FInputKeyAction
 		UBOOL IsLinkedTo( const class USequenceOp* CheckOp ) const;
 	
 };
+#endif
 
 struct FInputEventParameters
 {
@@ -357,17 +407,38 @@ struct FRawInputKeyEventData
 	
 };
 
+#if UE3_RETAIL_TD
+enum EScreenInputMode
+{
+    INPUTMODE_None,
+    INPUTMODE_Locked,
+    INPUTMODE_MatchingOnly,
+    INPUTMODE_ActiveOnly,
+    INPUTMODE_Free,
+    INPUTMODE_Simultaneous,
+    INPUTMODE_MAX,
+};
+#endif
+
+struct FUIProviderFieldValue;
+
 class UUIRoot : public UObject
 {
 public:
     //## BEGIN PROPS UIRoot
+#if !defined(UE3_RETAIL_TD)
     TArrayNoInit<FString> BadCapsLocContexts;
+#endif
     //## END PROPS UIRoot
 
     DECLARE_FUNCTION(execGetInputPlatformType);
     DECLARE_FUNCTION(execGetCurrentUIController);
     DECLARE_FUNCTION(execGetSceneClient);
+#if UE3_RETAIL_TD
+    DECLARE_ABSTRACT_CLASS(UUIRoot,UObject,0,Engine)
+#else
     DECLARE_ABSTRACT_CLASS(UUIRoot,UObject,0|CLASS_Config,Engine)
+#endif
     static const TCHAR* StaticConfigName() {return TEXT("Engine");}
 
 	/**
@@ -422,6 +493,30 @@ public:
 	 *
 	 * @return 	a pointer to the UGameUISceneClient instance currently managing the scenes for the UI System.
 	 */
+#if UE3_RETAIL_TD
+	static UBOOL GetCursorPosition(INT& CursorX, INT& CursorY, const class UUIScene* Scene);
+	static UBOOL GetCursorPosition(FVector2D& Position, const class UUIScene* Scene);
+	DECLARE_FUNCTION(execGetFaceOrientation);
+	DECLARE_FUNCTION(execGetCursorPosition);
+	DECLARE_FUNCTION(execGetCursorSize);
+	DECLARE_FUNCTION(execSetMouseCaptureOverride);
+	static FMatrix GetPrimitiveTransform(class UUIObject* Widget, UBOOL bIncludeAnchorPosition,
+		UBOOL bIncludeRotation, UBOOL bIncludeScale);
+	DECLARE_FUNCTION(execGetPrimitiveTransform);
+	static UBOOL ResolveDataStoreMarkup(const FString& Markup, UUIScene* OwnerScene, ULocalPlayer* OwnerPlayer,
+		class UUIDataProvider*& OutProvider, FString& OutField, INT& OutArrayIndex,
+		class UUIDataStore** OutStore = NULL);
+	static UBOOL SetDataStoreFieldValue(const FString& Markup, const FUIProviderFieldValue& Value,
+		UUIScene* OwnerScene = NULL, ULocalPlayer* OwnerPlayer = NULL);
+	static UBOOL GetDataStoreFieldValue(const FString& Markup, FUIProviderFieldValue& OutValue,
+		UUIScene* OwnerScene = NULL, ULocalPlayer* OwnerPlayer = NULL);
+	static UBOOL SetDataStoreStringValue(const FString& Markup, const FString& Text,
+		UUIScene* OwnerScene = NULL, ULocalPlayer* OwnerPlayer = NULL);
+	static UBOOL GetDataStoreStringValue(const FString& Markup, FString& OutText,
+		UUIScene* OwnerScene = NULL, ULocalPlayer* OwnerPlayer = NULL);
+	DECLARE_FUNCTION(execSetDataStoreFieldValue);
+	DECLARE_FUNCTION(execGetDataStoreFieldValue);
+#endif
 	static class UGameUISceneClient* GetSceneClient();
 
 };
@@ -463,38 +558,15 @@ public:
     UBOOL RegisterDataStore(class UUIDataStore* DataStore,class ULocalPlayer* PlayerOwner=NULL);
     UBOOL UnregisterDataStore(class UUIDataStore* DataStore);
     INT FindPlayerDataStoreIndex(class ULocalPlayer* PlayerOwner) const;
-    DECLARE_FUNCTION(execFindDataStore)
-    {
-        P_GET_NAME(DataStoreTag);
-        P_GET_OBJECT_OPTX(ULocalPlayer,PlayerOwner,NULL);
-        P_FINISH;
-        *(class UUIDataStore**)Result=this->FindDataStore(DataStoreTag,PlayerOwner);
-    }
-    DECLARE_FUNCTION(execCreateDataStore)
-    {
-        P_GET_OBJECT(UClass,DataStoreClass);
-        P_FINISH;
-        *(class UUIDataStore**)Result=this->CreateDataStore(DataStoreClass);
-    }
-    DECLARE_FUNCTION(execRegisterDataStore)
-    {
-        P_GET_OBJECT(UUIDataStore,DataStore);
-        P_GET_OBJECT_OPTX(ULocalPlayer,PlayerOwner,NULL);
-        P_FINISH;
-        *(UBOOL*)Result=this->RegisterDataStore(DataStore,PlayerOwner);
-    }
-    DECLARE_FUNCTION(execUnregisterDataStore)
-    {
-        P_GET_OBJECT(UUIDataStore,DataStore);
-        P_FINISH;
-        *(UBOOL*)Result=this->UnregisterDataStore(DataStore);
-    }
-    DECLARE_FUNCTION(execFindPlayerDataStoreIndex)
-    {
-        P_GET_OBJECT(ULocalPlayer,PlayerOwner);
-        P_FINISH;
-        *(INT*)Result=this->FindPlayerDataStoreIndex(PlayerOwner);
-    }
+#if UE3_RETAIL_TD
+    void GetAvailableDataStores(class UUIScene* CurrentScene, TArray<class UUIDataStore*>& OutDataStores);
+    DECLARE_FUNCTION(execGetAvailableDataStores);
+#endif
+    DECLARE_FUNCTION(execFindDataStore);
+    DECLARE_FUNCTION(execCreateDataStore);
+    DECLARE_FUNCTION(execRegisterDataStore);
+    DECLARE_FUNCTION(execUnregisterDataStore);
+    DECLARE_FUNCTION(execFindPlayerDataStoreIndex);
     void eventNotifyGameSessionEnded()
     {
         ProcessEvent(FindFunctionChecked(ENGINE_NotifyGameSessionEnded),NULL);
@@ -639,7 +711,12 @@ public:
 	 */
 	virtual void Tick(FLOAT DeltaTime)
 	{
-		eventTick(DeltaTime);
+#if UE3_RETAIL_TD
+		if (IsProbing(NAME_Tick))
+#endif
+		{
+			eventTick(DeltaTime);
+		}
 	}
 
 	/**
@@ -690,6 +767,7 @@ public:
 	}
 
 
+#if !defined(UE3_RETAIL_TD)
 	/**
 	 * Process a touchpad touch input event received from the viewport.
 	 *
@@ -720,6 +798,7 @@ public:
 		return FALSE; 
 	}
 
+#endif
 
 public:
 };
@@ -775,6 +854,34 @@ struct Console_eventOutputText_Parms
 class UConsole : public UInteraction
 {
 public:
+#if UE3_RETAIL_TD
+    //## BEGIN PROPS Console
+    class ULocalPlayer* ConsoleTargetPlayer;
+    class UUIScene* LargeConsoleScene;
+    class UUIScene* MiniConsoleScene;
+    class UUILabel* ConsoleBufferText;
+    class UConsoleEntry* MiniConsoleInput;
+    class UConsoleEntry* LargeConsoleInput;
+    class UTexture2D* DefaultTexture_Black;
+    class UTexture2D* DefaultTexture_White;
+    FName ConsoleKey;
+    FName TypeKey;
+    INT MaxScrollbackSize;
+    TArrayNoInit<FString> Scrollback;
+    INT SBHead;
+    INT SBPos;
+    INT HistoryTop;
+    INT HistoryBot;
+    INT HistoryCur;
+    FStringNoInit History[16];
+    FStringNoInit TypedStr;
+    INT TypedStrPos;
+    BITFIELD bCaptureKeyInput:1;
+    BITFIELD bCtrl:1;
+    BITFIELD bEnableUI:1;
+    //## END PROPS Console
+
+#else
     //## BEGIN PROPS Console
     class ULocalPlayer* ConsoleTargetPlayer;
     class UTexture2D* DefaultTexture_Black;
@@ -818,6 +925,7 @@ public:
         P_FINISH;
         this->UpdateCompleteIndices();
     }
+#endif
     void eventOutputText(const FString& Text)
     {
         Console_eventOutputText_Parms Parms(EC_EventParm);
@@ -838,18 +946,30 @@ struct FKeyBind
     BITFIELD Control:1;
     BITFIELD Shift:1;
     BITFIELD Alt:1;
+#if !defined(UE3_RETAIL_TD)
     BITFIELD bIgnoreCtrl:1;
     BITFIELD bIgnoreShift:1;
     BITFIELD bIgnoreAlt:1;
+#endif
     SCRIPT_ALIGN;
 
 	FKeyBind()
 	: Name()
 	, Control(FALSE), Shift(FALSE), Alt(FALSE)
+#if !defined(UE3_RETAIL_TD)
 	, bIgnoreCtrl(FALSE), bIgnoreShift(FALSE), bIgnoreAlt(FALSE)
+#endif
 	{}
 
 };
+
+#if defined(UE3_RETAIL_TD)
+struct FInputOverridePair
+{
+    FName Key;
+    FKeyBind Binding;
+};
+#endif
 
 struct FTouchTracker
 {
@@ -874,21 +994,32 @@ class UInput : public UInteraction
 public:
     //## BEGIN PROPS Input
     TArrayNoInit<struct FKeyBind> Bindings;
+#if defined(UE3_RETAIL_TD)
+    TArrayNoInit<struct FInputOverridePair> OverrideBindings;
+#endif
     TArrayNoInit<FName> PressedKeys;
+#if !defined(UE3_RETAIL_TD)
     INT CurrentControllerId;
+#endif
     BYTE CurrentEvent;
     FLOAT CurrentDelta;
     FLOAT CurrentDeltaTime;
     TMap< FName,void* > NameToPtr;
     TArray<FLOAT*> AxisArray;
+#if !defined(UE3_RETAIL_TD)
     TArrayNoInit<class USeqEvent_Input*> CachedInputEvents;
     TArrayNoInit<class USeqEvent_AnalogInput*> CachedAnalogInputEvents;
     TArrayNoInit<class USeqEvent_TouchInput*> CachedTouchInputEvents;
     TArrayNoInit<struct FTouchTracker> CurrentTouches;
+#endif
     //## END PROPS Input
 
     virtual void ResetInput();
+#if defined(UE3_RETAIL_TD)
+    virtual FString GetBind(FName Key);
+#else
     virtual FString GetBind(const FName& Key);
+#endif
     DECLARE_FUNCTION(execResetInput)
     {
         P_FINISH;
@@ -896,7 +1027,11 @@ public:
     }
     DECLARE_FUNCTION(execGetBind)
     {
+#if defined(UE3_RETAIL_TD)
+        P_GET_NAME(Key);
+#else
         P_GET_NAME_REF(Key);
+#endif
         P_FINISH;
         *(FString*)Result=this->GetBind(Key);
     }
@@ -934,9 +1069,14 @@ public:
 	 *   -- If you don't where to start your search from (as the list will search backwards), set the StartBindIndex to -1 before passing it in
 	 */
 	FString GetBindNameFromCommand(const FString& KeyCommand, INT* StartBindIndex = NULL ) const;
+#if UE3_RETAIL_TD
+	static FString FindBindNameFromCommand(const TArray<FKeyBind>& Bindings,
+		const FString& KeyCommand, INT* StartBindIndex);
+#endif
 	void ExecInputCommands(const TCHAR* Cmd,class FOutputDevice& Ar);
 	virtual void UpdateAxisValue( FLOAT* Axis, FLOAT Delta );
 
+#if !defined(UE3_RETAIL_TD)
 	/**
 	 * Processes any kismet events looking for this input
 	 *
@@ -945,6 +1085,7 @@ public:
 	UBOOL ProcessInputKismetEvents(INT ControllerId, FName InputName, EInputEvent Event);
 	UBOOL ProcessAnalogKismetEvents(INT ControllerId, FName InputName, const FLOAT* FloatValue, const FVector* VectorValue);
 	UBOOL ProcessTouchKismetEvents(INT ControllerId, INT TouchIndex, EInputEvent Event);
+#endif
 };
 
 struct PlayerInput_eventPlayerInput_Parms
@@ -971,7 +1112,9 @@ public:
     BITFIELD bEdgeRight:1;
     BITFIELD bEnableMouseSmoothing:1;
     BITFIELD bEnableFOVScaling:1;
+#if !defined(UE3_RETAIL_TD)
     BITFIELD bLockTurnUntilRelease:1;
+#endif
     FName LastAxisKeyName;
     FLOAT DoubleClickTimer;
     FLOAT DoubleClickTime;
@@ -986,12 +1129,15 @@ public:
     FLOAT aStrafe;
     FLOAT aUp;
     FLOAT aLookUp;
+#if !defined(UE3_RETAIL_TD)
     FLOAT aRightAnalogTrigger;
     FLOAT aLeftAnalogTrigger;
+#endif
     FLOAT aPS3AccelX;
     FLOAT aPS3AccelY;
     FLOAT aPS3AccelZ;
     FLOAT aPS3Gyro;
+#if !defined(UE3_RETAIL_TD)
     FLOAT aWiiUPointerX;
     FLOAT aWiiUPointerY;
     FVector aTilt;
@@ -1000,6 +1146,7 @@ public:
     FVector aAcceleration;
     FVector aTouch[5];
     FVector aBackTouch[5];
+#endif
     FLOAT RawJoyUp;
     FLOAT RawJoyRight;
     FLOAT RawJoyLookRight;
@@ -1015,9 +1162,12 @@ public:
     FLOAT SmoothedMouse[2];
     INT MouseSamples;
     FLOAT MouseSamplingTotal;
+#if !defined(UE3_RETAIL_TD)
     FLOAT AutoUnlockTurnTime;
+#endif
     //## END PROPS PlayerInput
 
+#if !defined(UE3_RETAIL_TD)
     virtual void CancelMobileInput();
     virtual void InitInputSystem();
     DECLARE_FUNCTION(execCancelMobileInput)
@@ -1030,6 +1180,7 @@ public:
         P_FINISH;
         this->InitInputSystem();
     }
+#endif
     void eventPlayerInput(FLOAT DeltaTime)
     {
         PlayerInput_eventPlayerInput_Parms Parms(EC_EventParm);
@@ -1047,10 +1198,14 @@ public:
 	/** Override to detect input from a gamepad */
 	virtual UBOOL InputKey(INT ControllerId, FName Key, enum EInputEvent Event, FLOAT AmountDepressed = 1.f, UBOOL bGamepad = FALSE );
 	virtual UBOOL InputAxis(INT ControllerId, FName Key, FLOAT Delta, FLOAT DeltaTime, UBOOL bGamepad=FALSE);
+#if !defined(UE3_RETAIL_TD)
 	virtual UBOOL InputTouch(INT ControllerId, UINT Handle, ETouchType Type, FVector2D TouchLocation, DOUBLE DeviceTimestamp, UINT TouchpadIndex=0);
 	virtual UBOOL InputMotion(INT ControllerId, const FVector& Tilt, const FVector& RotationRate, const FVector& Gravity, const FVector& Acceleration);
+#endif
 	virtual void  UpdateAxisValue( FLOAT* Axis, FLOAT Delta );
+#if !defined(UE3_RETAIL_TD)
 	virtual UBOOL IsGamepadKey(FName Name) const;
+#endif
 };
 
 class UPlayerManagerInteraction : public UInteraction
@@ -1100,6 +1255,7 @@ public:
 	 */
 	virtual UBOOL InputChar(INT ControllerId,TCHAR Character);
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Process a touchpad touch input event received from the viewport.
 	 *
@@ -1123,8 +1279,12 @@ public:
 	 * @return	True to consume the motion event, false to pass it on.
 	 */
 	virtual UBOOL InputMotion(INT ControllerId, const FVector& Tilt, const FVector& RotationRate, const FVector& Gravity, const FVector& Acceleration);
+#endif
 };
 
+#if UE3_RETAIL_TD && !SUPPORTS_PRAGMA_PACK
+#pragma pack(push, 4)
+#endif
 struct FUIKeyRepeatData
 {
     FName CurrentRepeatKey;
@@ -1163,6 +1323,10 @@ struct FUIAxisEmulationData : public FUIKeyRepeatData
 
 };
 
+#if UE3_RETAIL_TD && !SUPPORTS_PRAGMA_PACK
+#pragma pack(pop)
+#endif
+
 struct UIInteraction_eventGetNATType_Parms
 {
     BYTE ReturnValue;
@@ -1194,10 +1358,64 @@ struct UIInteraction_eventGetLoginStatus_Parms
     {
     }
 };
-class UUIInteraction : public UInteraction, public FExec, public FGlobalDataStoreClientManager, public FCallbackEventDevice
+#if UE3_RETAIL_TD
+#include "UIInputAliases.h"
+#endif
+
+class UUIInteraction : public UInteraction, public FExec, public FGlobalDataStoreClientManager
+#if !UE3_RETAIL_TD
+    , public FCallbackEventDevice
+#endif
 {
 public:
     //## BEGIN PROPS UIInteraction
+#if UE3_RETAIL_TD
+    class UClass* SceneClientClass;
+    class UGameUISceneClient* SceneClient;
+    FStringNoInit UISkinName;
+    TArrayNoInit<FName> UISoundCueNames;
+    TArrayNoInit<FName> SupportedDoubleClickKeys;
+    class UDataStoreClient* DataStoreManager;
+    UUIInputConfiguration* UIInputConfig;
+    TMap<UClass*, FUIInputAliasClassMap*> WidgetInputAliasLookupTable;
+    BITFIELD bProcessInput:1;
+    BITFIELD bDisableToolTips:1;
+    BITFIELD bFocusOnActive:1;
+    BITFIELD bCaptureUnprocessedInput:1;
+    BITFIELD bFocusedStateRules:1;
+    BITFIELD bIsUIPrimitiveSceneInitialized:1;
+    FLOAT UIJoystickDeadZone;
+    FLOAT UIAxisMultiplier;
+    FLOAT AxisRepeatDelay;
+    FLOAT MouseButtonRepeatDelay;
+    FLOAT DoubleClickTriggerSeconds;
+    INT DoubleClickPixelTolerance;
+    FLOAT ToolTipInitialDelaySeconds;
+    FLOAT ToolTipExpirationSeconds;
+    FUIKeyRepeatData MouseButtonRepeatInfo;
+    TMap<FName, FUIAxisEmulationDefinition> AxisEmulationDefinitions;
+    FUIAxisEmulationData AxisInputEmulation[4];
+    FPointer CanvasScene;
+
+    const FUIInputAliasClassMap* FindInputAliasMap(UClass* WidgetClass) const;
+    UUIInputConfiguration* GetInputConfiguration();
+    UBOOL PlayUISound(FName SoundCueName, INT PlayerIndex = 0);
+    DECLARE_FUNCTION(execPlayUISound);
+    class UUIScene* CreateScene(UClass* SceneClass, FName SceneTag = NAME_None, class UUIScene* SceneTemplate = NULL);
+    class UUIObject* CreateTransientWidget(UClass* WidgetClass, FName WidgetTag, class UUIObject* Owner = NULL);
+    DECLARE_FUNCTION(execCreateScene);
+    DECLARE_FUNCTION(execCreateTransientWidget);
+    static UBOOL IsMenuLevel(FString MapName = TEXT(""));
+    DECLARE_FUNCTION(execIsMenuLevel);
+    void Render(class FCanvas* Canvas);
+    virtual UBOOL HasUIPrimitives() const;
+    virtual class FCanvasScene* GetUIPrimitiveScene() const;
+
+private:
+    void ReleaseCanvasScene();
+
+public:
+#else
     class UUIManager* UIManager;
     class UClass* UIManagerClass;
     class UClass* SceneClientClass;
@@ -1217,6 +1435,7 @@ public:
     TArrayNoInit<struct FUIAxisEmulationDefinition> ConfiguredAxisEmulationDefinitions;
     TMap< FName,struct FUIAxisEmulationDefinition > AxisEmulationDefinitions;
     struct FUIAxisEmulationData AxisInputEmulation[4];
+#endif
     //## END PROPS UIInteraction
 
     DECLARE_FUNCTION(execGetPlayerCount)
@@ -1289,6 +1508,7 @@ public:
 	======================================= */
 	virtual UBOOL Exec(const TCHAR* Cmd,FOutputDevice& Ar);
 
+#if !UE3_RETAIL_TD
 	/* === FCallbackEventDevice interface === */
 	/**
 	 * Called for notifications that require no additional information.
@@ -1299,6 +1519,7 @@ public:
 	 * Called when the viewport has been resized.
 	 */
 	virtual void Send( ECallbackEventType InType, FViewport* InViewport, UINT InMessage);
+#endif
 
 	/* ==============================================
 		FGlobalDataStoreClientManager interface
@@ -1438,8 +1659,12 @@ public:
 	static class UDataStoreClient* GetDataStoreClient();
 };
 
+#if UE3_RETAIL_TD
+#define UCONST_SCENEFILTER_Any 0x00000020
+#else
 #define UCONST_SCENEFILTER_Any 0xFFFFFFFF
 #define UCONST_SCENEFILTER_ReceivesFocus 0x00000020
+#endif
 #define UCONST_SCENEFILTER_UsesPostProcessing 0x00000010
 #define UCONST_SCENEFILTER_PrimitiveUsersOnly 0x00000008
 #define UCONST_SCENEFILTER_PausersOnly 0x00000004
@@ -1454,9 +1679,25 @@ struct UISceneClient_eventInitializeSceneClient_Parms
     }
 };
 class UUISceneClient : public UUIRoot, public FExec
+#if UE3_RETAIL_TD
+    , public FCallbackEventDevice
+#endif
 {
 public:
     //## BEGIN PROPS UISceneClient
+#if UE3_RETAIL_TD
+    FViewport* RenderViewport;
+    class UUISkin* ActiveSkin;
+    FIntPoint MousePosition;
+    class UUIObject* ActiveControl;
+    class UDataStoreClient* DataStoreManager;
+    class UMaterialInstanceConstant* OpacityParameter;
+    FName OpacityParameterName;
+    FMatrix CanvasToScreen;
+    FMatrix InvCanvasToScreen;
+    class UPostProcessChain* UIScenePostProcess;
+    BITFIELD bEnablePostProcess:1;
+#else
     FViewport* RenderViewport;
     FIntPoint MousePosition;
     class UDataStoreClient* DataStoreManager;
@@ -1465,16 +1706,47 @@ public:
     class UPostProcessChain* UIScenePostProcess;
     BITFIELD bEnablePostProcess:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS UISceneClient
 
+#if UE3_RETAIL_TD
+    virtual UBOOL IsSceneInitialized(const class UUIScene* Scene) const
+        PURE_VIRTUAL(UUISceneClient::IsSceneInitialized, return FALSE;);
+    DECLARE_FUNCTION(execIsSceneInitialized);
+    virtual UBOOL InitializeScene(class UUIScene* Scene, class ULocalPlayer* SceneOwner = NULL,
+        class UUIScene** InitializedScene = NULL);
+    virtual UBOOL OpenScene(class UUIScene* Scene, class ULocalPlayer* SceneOwner = NULL,
+        class UUIScene** OpenedScene = NULL);
+    virtual UBOOL CloseScene(class UUIScene* Scene);
+    DECLARE_FUNCTION(execInitializeScene);
+    DECLARE_FUNCTION(execOpenScene);
+    DECLARE_FUNCTION(execCloseScene);
+    virtual void Render(class FCanvas* Canvas) PURE_VIRTUAL(UUISceneClient::Render, );
+    virtual void RenderScene(class FCanvas* Canvas, class UUIScene* Scene);
+    virtual void RequestPrimitiveReinitialization(class UUIScene* Scene)
+        PURE_VIRTUAL(UUISceneClient::RequestPrimitiveReinitialization, );
+#endif
+#if UE3_RETAIL_TD
+    FMatrix GetCanvasToScreen(class UUIObject* Widget = NULL) const;
+    FMatrix GetInverseCanvasToScreen(class UUIObject* Widget = NULL) const;
+    virtual void UpdateCanvasToScreen() PURE_VIRTUAL(UUISceneClient::UpdateCanvasToScreen, );
+    virtual UBOOL GetViewportOffset(const class UUIScene* Scene, FVector2D& OutOffset) const;
+    virtual UBOOL GetViewportRenderOffset(const class UUIScene* Scene, FVector2D& OutOffset) const;
+    virtual FLOAT GetViewportScale(const class UUIScene*) const { return 1.f; }
+    DECLARE_FUNCTION(execGetCanvasToScreen);
+    DECLARE_FUNCTION(execGetInverseCanvasToScreen);
+    DECLARE_FUNCTION(execUpdateCanvasToScreen);
+#else
     FMatrix GetCanvasToScreen() const;
     FMatrix GetInverseCanvasToScreen() const;
+#endif
     DECLARE_FUNCTION(execIsUIActive)
     {
-        P_GET_INT_OPTX(Flags,-1);
+        P_GET_INT_OPTX(Flags,SCENEFILTER_Any);
         P_FINISH;
         *(UBOOL*)Result=this->IsUIActive(Flags);
     }
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execGetCanvasToScreen)
     {
         P_FINISH;
@@ -1485,6 +1757,7 @@ public:
         P_FINISH;
         *(FMatrix*)Result=this->GetInverseCanvasToScreen();
     }
+#endif
     void eventInitializeSceneClient()
     {
         ProcessEvent(FindFunctionChecked(ENGINE_InitializeSceneClient),NULL);
@@ -1513,8 +1786,10 @@ public:
 		/** Only consider scenes which render full-screen */
 		SCENEFILTER_UsesPostProcessing=UCONST_SCENEFILTER_UsesPostProcessing,
 
+#if !UE3_RETAIL_TD
 		/** Include only those scenes which can receive focus (i.e. bNeverFocus=false) */
 		SCENEFILTER_ReceivesFocus=UCONST_SCENEFILTER_ReceivesFocus,
+#endif
 
 		/** Include ANY scene, regardless of feature set */
 		SCENEFILTER_Any=UCONST_SCENEFILTER_Any,
@@ -1532,7 +1807,19 @@ public:
 	/**
 	 * Performs any initialization for the UISceneClient.
 	 */
+#if UE3_RETAIL_TD
+	virtual void InitializeClient(class UUISkin* InitialSkin);
+	virtual UBOOL ChangeActiveSkin(class UUISkin* NewActiveSkin);
+	virtual UBOOL ChangeMouseCursor(FName CursorName);
+	virtual void SetMousePosition(INT NewMouseX, INT NewMouseY);
+	DECLARE_FUNCTION(execChangeMouseCursor);
+	DECLARE_FUNCTION(execSetMousePosition);
+	virtual void NotifyActiveSkinChanged()
+		PURE_VIRTUAL(UUISceneClient::NotifyActiveSkinChanged, );
+	DECLARE_FUNCTION(execChangeActiveSkin);
+#else
 	virtual void InitializeClient( );
+#endif
 
 	/**
 	 * Assigns the viewport that scenes will use for rendering.
@@ -1540,6 +1827,9 @@ public:
 	 * @param	inViewport	the viewport to use for rendering scenes
 	 */
 	virtual void SetRenderViewport( FViewport* SceneViewport );
+#if UE3_RETAIL_TD
+	virtual UBOOL GetViewportSize(const class UUIScene* Scene, FVector2D& OutSize) const;
+#endif
 
 	/**
 	 * Provides the scene client with a way to apply a platform input type other than the actual input type being used.
@@ -1617,19 +1907,25 @@ public:
 
 AUTOGENERATE_FUNCTION(UUIRoot,-1,execGetSceneClient);
 AUTOGENERATE_FUNCTION(UUIRoot,-1,execGetCurrentUIController);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UUIRoot,-1,execGetInputPlatformType);
+#endif
 AUTOGENERATE_FUNCTION(UDataStoreClient,-1,execFindPlayerDataStoreIndex);
 AUTOGENERATE_FUNCTION(UDataStoreClient,-1,execUnregisterDataStore);
 AUTOGENERATE_FUNCTION(UDataStoreClient,-1,execRegisterDataStore);
 AUTOGENERATE_FUNCTION(UDataStoreClient,-1,execCreateDataStore);
 AUTOGENERATE_FUNCTION(UDataStoreClient,-1,execFindDataStore);
 AUTOGENERATE_FUNCTION(UInteraction,-1,execInit);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UConsole,-1,execUpdateCompleteIndices);
 AUTOGENERATE_FUNCTION(UConsole,-1,execBuildRuntimeAutoCompleteList);
+#endif
 AUTOGENERATE_FUNCTION(UInput,-1,execGetBind);
 AUTOGENERATE_FUNCTION(UInput,-1,execResetInput);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UPlayerInput,-1,execInitInputSystem);
 AUTOGENERATE_FUNCTION(UPlayerInput,-1,execCancelMobileInput);
+#endif
 AUTOGENERATE_FUNCTION(UUIInteraction,-1,execGetDataStoreClient);
 AUTOGENERATE_FUNCTION(UUIInteraction,-1,execGetPlayerControllerId);
 AUTOGENERATE_FUNCTION(UUIInteraction,-1,execGetPlayerIndex);
@@ -1673,7 +1969,9 @@ FNativeFunctionLookup GEngineUUIRootNatives[] =
 { 
 	MAP_NATIVE(UUIRoot, execGetSceneClient)
 	MAP_NATIVE(UUIRoot, execGetCurrentUIController)
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UUIRoot, execGetInputPlatformType)
+#endif
 	{NULL, NULL}
 };
 
@@ -1695,8 +1993,10 @@ FNativeFunctionLookup GEngineUInteractionNatives[] =
 
 FNativeFunctionLookup GEngineUConsoleNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UConsole, execUpdateCompleteIndices)
 	MAP_NATIVE(UConsole, execBuildRuntimeAutoCompleteList)
+#endif
 	{NULL, NULL}
 };
 
@@ -1707,12 +2007,14 @@ FNativeFunctionLookup GEngineUInputNatives[] =
 	{NULL, NULL}
 };
 
+#if !UE3_RETAIL_TD
 FNativeFunctionLookup GEngineUPlayerInputNatives[] = 
 { 
 	MAP_NATIVE(UPlayerInput, execInitInputSystem)
 	MAP_NATIVE(UPlayerInput, execCancelMobileInput)
 	{NULL, NULL}
 };
+#endif
 
 FNativeFunctionLookup GEngineUUIInteractionNatives[] = 
 { 
@@ -1735,7 +2037,9 @@ FNativeFunctionLookup GEngineUUISceneClientNatives[] =
 #endif // STATIC_LINKING_MOJO
 
 #ifdef VERIFY_CLASS_SIZES
+#if !defined(UE3_RETAIL_TD)
 VERIFY_CLASS_OFFSET_NODIE(UUIRoot,UIRoot,BadCapsLocContexts)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UUIRoot)
 VERIFY_CLASS_OFFSET_NODIE(UDataStoreClient,DataStoreClient,GlobalDataStoreClasses)
 VERIFY_CLASS_OFFSET_NODIE(UDataStoreClient,DataStoreClient,PlayerDataStores)
@@ -1744,10 +2048,14 @@ VERIFY_CLASS_OFFSET_NODIE(UInteraction,Interaction,__OnReceivedNativeInputKey__D
 VERIFY_CLASS_OFFSET_NODIE(UInteraction,Interaction,__OnInitialize__Delegate)
 VERIFY_CLASS_SIZE_NODIE(UInteraction)
 VERIFY_CLASS_OFFSET_NODIE(UConsole,Console,ConsoleTargetPlayer)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(UConsole,Console,AutoCompleteIndices)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UConsole)
 VERIFY_CLASS_OFFSET_NODIE(UInput,Input,Bindings)
+#if !defined(UE3_RETAIL_TD)
 VERIFY_CLASS_OFFSET_NODIE(UInput,Input,CurrentTouches)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UInput)
 VERIFY_CLASS_OFFSET_NODIE(UPlayerInput,PlayerInput,LastAxisKeyName)
 VERIFY_CLASS_OFFSET_NODIE(UPlayerInput,PlayerInput,AutoUnlockTurnTime)

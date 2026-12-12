@@ -684,6 +684,9 @@ class AAIController : public AController
 {
 public:
     //## BEGIN PROPS AIController
+#if UE3_RETAIL_NATIVE_LOOKUP
+    BITFIELD bHunting:1;
+#endif
     BITFIELD bAdjustFromWalls:1;
     BITFIELD bReverseScriptedRoute:1;
     FLOAT Skill;
@@ -873,8 +876,10 @@ struct FCoverMeshes
     class UStaticMesh* Base;
     class UStaticMesh* LeanLeft;
     class UStaticMesh* LeanRight;
+#if !UE3_RETAIL_TD
     class UStaticMesh* LeanLeftPref;
     class UStaticMesh* LeanRightPref;
+#endif
     class UStaticMesh* Climb;
     class UStaticMesh* Mantle;
     class UStaticMesh* SlipLeft;
@@ -882,7 +887,9 @@ struct FCoverMeshes
     class UStaticMesh* SwatLeft;
     class UStaticMesh* SwatRight;
     class UStaticMesh* PopUp;
+#if !UE3_RETAIL_TD
     class UStaticMesh* PlayerOnly;
+#endif
 
     /** Constructors */
     FCoverMeshes() {}
@@ -901,8 +908,10 @@ public:
     class UStaticMesh* AutoAdjustOn;
     class UStaticMesh* AutoAdjustOff;
     class UStaticMesh* Disabled;
+#if !UE3_RETAIL_TD
     BITFIELD bShowWhenNotSelected:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS CoverMeshComponent
 
     DECLARE_CLASS(UCoverMeshComponent,UStaticMeshComponent,0,Engine)
@@ -2640,10 +2649,13 @@ class UPathConstraint : public UObject
 {
 public:
     //## BEGIN PROPS PathConstraint
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     INT CacheIdx;
+#endif
     class UPathConstraint* NextConstraint;
     //## END PROPS PathConstraint
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FString eventGetDumpString()
     {
         PathConstraint_eventGetDumpString_Parms Parms(EC_EventParm);
@@ -2654,9 +2666,14 @@ public:
     {
         ProcessEvent(FindFunctionChecked(ENGINE_Recycle),NULL);
     }
+#endif
     DECLARE_CLASS(UPathConstraint,UObject,0,Engine)
 	// Interface
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight);
+#else
 	virtual UBOOL EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost );
+#endif
 };
 
 class UPath_AlongLine : public UPathConstraint
@@ -2668,9 +2685,14 @@ public:
 
     DECLARE_CLASS(UPath_AlongLine,UPathConstraint,0,Engine)
 	// Interface
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight);
+#else
 	virtual UBOOL EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost );
+#endif
 };
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 class UPath_AvoidInEscapableNodes : public UPathConstraint
 {
 public:
@@ -2707,6 +2729,7 @@ public:
 	virtual UBOOL EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost );
 	UBOOL IsNodeWithinMinDistOfSpecInPath(ANavigationPoint* Node);
 };
+#endif
 
 class UPath_TowardGoal : public UPathConstraint
 {
@@ -2717,9 +2740,14 @@ public:
 
     DECLARE_CLASS(UPath_TowardGoal,UPathConstraint,0,Engine)
 	// Interface
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight);
+#else
 	virtual UBOOL EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost );
+#endif
 };
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 class UPath_TowardPoint : public UPathConstraint
 {
 public:
@@ -2762,6 +2790,7 @@ public:
 	// Interface
 	virtual UBOOL EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost );
 };
+#endif
 
 struct PathGoalEvaluator_eventGetDumpString_Parms
 {
@@ -2783,9 +2812,12 @@ public:
     class UPathGoalEvaluator* NextEvaluator;
     class ANavigationPoint* GeneratedGoal;
     INT MaxPathVisits;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     INT CacheIdx;
+#endif
     //## END PROPS PathGoalEvaluator
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FString eventGetDumpString()
     {
         PathGoalEvaluator_eventGetDumpString_Parms Parms(EC_EventParm);
@@ -2796,12 +2828,15 @@ public:
     {
         ProcessEvent(FindFunctionChecked(ENGINE_Recycle),NULL);
     }
+#endif
     DECLARE_CLASS(UPathGoalEvaluator,UObject,0,Engine)
 	// Interface
 	virtual UBOOL InitialAbortCheck( ANavigationPoint* Start, APawn* Pawn );
 	virtual UBOOL EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn);
 	virtual UBOOL DetermineFinalGoal( ANavigationPoint*& out_GoalNav );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void  NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess );
+#endif
 };
 
 class UGoal_AtActor : public UPathGoalEvaluator
@@ -2818,9 +2853,24 @@ public:
 	// Interface
 	virtual UBOOL InitialAbortCheck( ANavigationPoint* Start, APawn* Pawn );
 	virtual UBOOL EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL DetermineFinalGoal(ANavigationPoint*& out_GoalNav);
+#else
 	virtual void  NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess );
+#endif
 };
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(UPathConstraint) == 0x40 && offsetof(UPathConstraint, NextConstraint) == 0x3c);
+static_assert(sizeof(UPath_AlongLine) == 0x4c && offsetof(UPath_AlongLine, Direction) == 0x40);
+static_assert(sizeof(UPath_TowardGoal) == 0x44 && offsetof(UPath_TowardGoal, GoalActor) == 0x40);
+static_assert(sizeof(UPathGoalEvaluator) == 0x48 && offsetof(UPathGoalEvaluator, NextEvaluator) == 0x3c);
+static_assert(offsetof(UPathGoalEvaluator, GeneratedGoal) == 0x40 && offsetof(UPathGoalEvaluator, MaxPathVisits) == 0x44);
+static_assert(sizeof(UGoal_AtActor) == 0x54 && offsetof(UGoal_AtActor, GoalActor) == 0x48);
+static_assert(offsetof(UGoal_AtActor, GoalDist) == 0x4c);
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 class UGoal_Null : public UPathGoalEvaluator
 {
 public:
@@ -2832,6 +2882,7 @@ public:
 	virtual UBOOL EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn);
 	virtual void NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess ){/*don't care about best guess.. just ignore this*/}
 };
+#endif
 
 #undef DECLARE_CLASS
 #undef DECLARE_CASTED_CLASS
@@ -2844,6 +2895,7 @@ AUTOGENERATE_FUNCTION(AEnvironmentVolume,-1,execSetSplitNavMesh);
 AUTOGENERATE_FUNCTION(APathTargetPoint,-1,execShouldBeHiddenBySHOW_NavigationNodes);
 AUTOGENERATE_FUNCTION(ANavMeshObstacle,-1,execUnRegisterObstacle);
 AUTOGENERATE_FUNCTION(ANavMeshObstacle,-1,execRegisterObstacle);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execStaticGetValidatedAnchorPosition);
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execGetValidatedAnchorPosition);
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execGetAllCoverSlotsInRadius);
@@ -2886,12 +2938,16 @@ AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execClearConstraints);
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execGetNextBreadCrumb);
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execUpdateBreadCrumbs);
 AUTOGENERATE_FUNCTION(UNavigationHandle,-1,execCopyPathStoreToPathCache);
+#endif
 AUTOGENERATE_FUNCTION(UNavMeshGoal_At,-1,execRecycleNative);
 AUTOGENERATE_FUNCTION(UNavMeshGoal_ClosestActorInList,-1,execRecycleInternal);
 AUTOGENERATE_FUNCTION(UNavMeshGoal_GenericFilterContainer,-1,execGetGoalPoint);
 AUTOGENERATE_FUNCTION(UNavMeshGoal_Null,-1,execRecycleNative);
 AUTOGENERATE_FUNCTION(UNavMeshGoal_Random,-1,execRecycleNative);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UPath_AvoidInEscapableNodes,-1,execCachePawnReacFlags);
+#endif
+
 
 #ifndef NAMES_ONLY
 #undef AUTOGENERATE_FUNCTION
@@ -3066,11 +3122,14 @@ FNativeFunctionLookup GEngineUNavMeshGoal_RandomNatives[] =
 	{NULL, NULL}
 };
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 FNativeFunctionLookup GEngineUPath_AvoidInEscapableNodesNatives[] = 
 { 
 	MAP_NATIVE(UPath_AvoidInEscapableNodes, execCachePawnReacFlags)
 	{NULL, NULL}
 };
+#endif
+
 
 #endif // NATIVES_ONLY
 #endif // STATIC_LINKING_MOJO
@@ -3161,19 +3220,25 @@ VERIFY_CLASS_SIZE_NODIE(UNavMeshGoal_Random)
 VERIFY_CLASS_OFFSET_NODIE(UNavMeshGoal_WithinDistanceEnvelope,NavMeshGoal_WithinDistanceEnvelope,MaxDistance)
 VERIFY_CLASS_OFFSET_NODIE(UNavMeshGoal_WithinDistanceEnvelope,NavMeshGoal_WithinDistanceEnvelope,EnvelopeTestPoint)
 VERIFY_CLASS_SIZE_NODIE(UNavMeshGoal_WithinDistanceEnvelope)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_OFFSET_NODIE(UPathConstraint,PathConstraint,CacheIdx)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(UPathConstraint,PathConstraint,NextConstraint)
 VERIFY_CLASS_SIZE_NODIE(UPathConstraint)
 VERIFY_CLASS_OFFSET_NODIE(UPath_AlongLine,Path_AlongLine,Direction)
 VERIFY_CLASS_SIZE_NODIE(UPath_AlongLine)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_OFFSET_NODIE(UPath_AvoidInEscapableNodes,Path_AvoidInEscapableNodes,Radius)
 VERIFY_CLASS_OFFSET_NODIE(UPath_AvoidInEscapableNodes,Path_AvoidInEscapableNodes,MoveFlags)
 VERIFY_CLASS_SIZE_NODIE(UPath_AvoidInEscapableNodes)
 VERIFY_CLASS_OFFSET_NODIE(UPath_MinDistBetweenSpecsOfType,Path_MinDistBetweenSpecsOfType,MinDistBetweenSpecTypes)
 VERIFY_CLASS_OFFSET_NODIE(UPath_MinDistBetweenSpecsOfType,Path_MinDistBetweenSpecsOfType,ReachSpecClass)
 VERIFY_CLASS_SIZE_NODIE(UPath_MinDistBetweenSpecsOfType)
+#endif
+
 VERIFY_CLASS_OFFSET_NODIE(UPath_TowardGoal,Path_TowardGoal,GoalActor)
 VERIFY_CLASS_SIZE_NODIE(UPath_TowardGoal)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_OFFSET_NODIE(UPath_TowardPoint,Path_TowardPoint,GoalPoint)
 VERIFY_CLASS_SIZE_NODIE(UPath_TowardPoint)
 VERIFY_CLASS_OFFSET_NODIE(UPath_WithinDistanceEnvelope,Path_WithinDistanceEnvelope,MaxDistance)
@@ -3183,12 +3248,18 @@ VERIFY_CLASS_OFFSET_NODIE(UPath_WithinTraversalDist,Path_WithinTraversalDist,Max
 VERIFY_CLASS_OFFSET_NODIE(UPath_WithinTraversalDist,Path_WithinTraversalDist,SoftStartPenalty)
 VERIFY_CLASS_SIZE_NODIE(UPath_WithinTraversalDist)
 VERIFY_CLASS_OFFSET_NODIE(UPathGoalEvaluator,PathGoalEvaluator,NextEvaluator)
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_OFFSET_NODIE(UPathGoalEvaluator,PathGoalEvaluator,CacheIdx)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UPathGoalEvaluator)
 VERIFY_CLASS_OFFSET_NODIE(UGoal_AtActor,Goal_AtActor,GoalActor)
 VERIFY_CLASS_OFFSET_NODIE(UGoal_AtActor,Goal_AtActor,GoalDist)
 VERIFY_CLASS_SIZE_NODIE(UGoal_AtActor)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 VERIFY_CLASS_SIZE_NODIE(UGoal_Null)
+#endif
 #endif // VERIFY_CLASS_SIZES
 #endif // !ENUMS_ONLY
 

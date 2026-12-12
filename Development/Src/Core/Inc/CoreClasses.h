@@ -98,6 +98,9 @@ public:
     }
     DECLARE_ABSTRACT_CLASS(UCommandlet,UObject,0|CLASS_Transient,Core)
 	virtual INT Main(const FString& Params);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execMain);
+#endif
 
 	/**
 	 * Parses a string into tokens, separating switches (beginning with - or /) from

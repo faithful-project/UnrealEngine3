@@ -59,6 +59,22 @@ enum EDecalTransform
 #include "UnObjBas.h"
 #undef ENABLE_DECLARECLASS_MACRO
 
+#if UE3_RETAIL_TD
+class ADecalActor : public AActor
+{
+public:
+    UDecalComponent* Decal;
+
+    DECLARE_CLASS(ADecalActor,AActor,0,Engine)
+    NO_DEFAULT_CONSTRUCTOR(ADecalActor)
+    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+    virtual void PostEditMove(UBOOL bFinished);
+#if WITH_EDITOR
+    virtual void EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown);
+    virtual void CheckForErrors();
+#endif
+};
+#else
 class ADecalActorBase : public AActor, public IEditorLinkSelectionInterface
 {
 public:
@@ -107,6 +123,7 @@ public:
     DECLARE_CLASS(ADecalActorMovable,ADecalActorBase,0,Engine)
     NO_DEFAULT_CONSTRUCTOR(ADecalActorMovable)
 };
+#endif
 
 struct FActiveDecalInfo
 {
@@ -135,9 +152,15 @@ public:
     class UDecalComponent* DecalTemplate;
     TArrayNoInit<class UDecalComponent*> PoolDecals;
     INT MaxActiveDecals;
+#if UE3_RETAIL_TD
+    BITFIELD bLogPoolOverflow:1;
+    BITFIELD bLogPoolOverflowList:1;
+#endif
     FLOAT DecalLifeSpan;
+#if !UE3_RETAIL_TD
     FLOAT DecalDepthBias;
     FVector2D DecalBlendRange;
+#endif
     TArrayNoInit<struct FActiveDecalInfo> ActiveDecals;
     //## END PROPS DecalManager
 
@@ -177,6 +200,9 @@ class UDecalComponent : public UPrimitiveComponent
 public:
     //## BEGIN PROPS DecalComponent
 private:
+#if UE3_RETAIL_NATIVE_LOOKUP
+    friend class UActorFactoryDecal;
+#endif
     class UMaterialInterface* DecalMaterial;
 public:
     FLOAT Width;
@@ -197,6 +223,9 @@ public:
     FVector HitBinormal;
     BITFIELD bNoClip:1;
     BITFIELD bStaticDecal:1;
+#if UE3_RETAIL_TD
+    BITFIELD bNeverCull:1;
+#endif
     BITFIELD bProjectOnBackfaces:1;
     BITFIELD bProjectOnHidden:1;
     BITFIELD bProjectOnBSP:1;
@@ -204,14 +233,18 @@ public:
     BITFIELD bProjectOnSkeletalMeshes:1;
     BITFIELD bProjectOnTerrain:1;
     BITFIELD bFlipBackfaceDirection:1;
+#if !UE3_RETAIL_TD
     BITFIELD bMovableDecal:1;
     BITFIELD bHasBeenAttached:1;
     BITFIELD bDecalMaterialSetAtRunTime:1;
+#endif
     class UPrimitiveComponent* HitComponent;
     FName HitBone;
     INT HitNodeIndex;
     INT HitLevelIndex;
+#if !UE3_RETAIL_TD
     INT FracturedStaticMeshComponentIndex;
+#endif
     TArrayNoInit<INT> HitNodeIndices;
     TArrayNoInit<struct FDecalReceiver> DecalReceivers;
     TArrayNoInit<class FStaticReceiverData*> StaticReceivers;
@@ -221,21 +254,30 @@ public:
     FLOAT SlopeScaleDepthBias;
     INT SortOrder;
     FLOAT BackfaceAngle;
+#if !UE3_RETAIL_TD
     FVector2D BlendRange;
     FLOAT StreamingDistanceMultiplier;
     BYTE DecalTransform;
+#endif
     BYTE FilterMode;
     TArrayNoInit<class AActor*> Filter;
     TArrayNoInit<class UPrimitiveComponent*> ReceiverImages;
+#if !UE3_RETAIL_TD
     FVector ParentRelativeLocation;
     FRotator ParentRelativeOrientation;
     FMatrix ParentRelLocRotMatrix;
+#endif
     //## END PROPS DecalComponent
 
     void ResetToDefaults();
+#if !UE3_RETAIL_TD
     void SetDecalMaterial(class UMaterialInterface* NewDecalMaterial);
     class UMaterialInterface* GetDecalMaterial() const;
     UBOOL IsWaitingForResetToDefaultsToComplete();
+#endif
+#if UE3_RETAIL_TD
+    DECLARE_FUNCTION(execResetToDefaults);
+#else
     DECLARE_FUNCTION(execResetToDefaults)
     {
         P_FINISH;
@@ -257,6 +299,7 @@ public:
         P_FINISH;
         *(UBOOL*)Result=this->IsWaitingForResetToDefaultsToComplete();
     }
+#endif
     DECLARE_CLASS(UDecalComponent,UPrimitiveComponent,0,Engine)
 public:
 	/**
@@ -326,6 +369,7 @@ public:
 	 */
 	virtual void UpdateBounds();
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Enumerates the streaming textures used by the primitive.
 	 * @param OutStreamingTextures - Upon return, contains a list of the streaming textures used by the primitive.
@@ -345,12 +389,14 @@ public:
 	 * @return		A heap-allocated proxy rendering object corresponding to this decal component.
 	 */
 	virtual FPrimitiveSceneProxy* CreateSceneProxy();
+#endif
 
 	/**
 	 * @return		TRUE if both IsEnabled() and Super::IsValidComponent() return TRUE.
 	 */
 	virtual UBOOL IsValidComponent() const;
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Determines whether the proxy for this primitive type needs to be recreated whenever the primitive moves.
 	 * @return TRUE to recreate the proxy when UpdateTransform is called.
@@ -382,6 +428,7 @@ public:
 	/** EditorLinkSelectionInterface */
 	virtual UBOOL LinkSelection(USelection* SelectedActors);
 	virtual UBOOL UnLinkSelection(USelection* SelectedActors);
+#endif
 
 	// ActorComponent interface.
 #if WITH_EDITOR
@@ -395,16 +442,25 @@ public:
 	virtual void FinishDestroy();
 	virtual void PreSave();
 	virtual void Serialize(FArchive& Ar);
+#if !UE3_RETAIL_TD
 	virtual	INT	GetResourceSize(void);
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void AddReferencedObjects(TArray<UObject*>& ObjectArray);
+#endif
 
 protected:
+#if UE3_RETAIL_TD
+	void AttachDecalRenderData(UPrimitiveComponent* Receiver, FDecalRenderData* RenderData, const FDecalState* State);
+	void ReleaseResources(UBOOL bBlockOnRelease);
+#else
 	void ReleaseResources(UBOOL bBlockOnRelease, UPrimitiveComponent* Receiver=NULL);
+#endif
 
 	// ActorComponent interface.
 	virtual void Attach();
+#if !UE3_RETAIL_TD
 	virtual void SetParentToWorld(const FMatrix& ParentToWorld);
+#endif
 	virtual void UpdateTransform();
 	virtual void Detach( UBOOL bWillReattach = FALSE );
 };
@@ -436,7 +492,11 @@ public:
 	 * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
 	 * @return	True if the actor can be created with this factory
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+	virtual UBOOL CanCreateActor(FString& OutErrorMsg) override;
+#else
 	virtual UBOOL CanCreateActor(FString& OutErrorMsg, UBOOL bFromAssetOnly = FALSE);
+#endif
 	
 	/**
 	 * Fill the data fields of this actor with the current selection
@@ -457,7 +517,9 @@ public:
 	 * (which is to call AutoFillFields() with an empty selection set) should be sufficient for most factories, but this method is provided
 	 * to allow customized behavior.
 	 */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void ClearFields();
+#endif
 };
 
 class UActorFactoryDecalMovable : public UActorFactoryDecal
@@ -484,7 +546,9 @@ public:
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void PreSave();
 	virtual void PostLoad();
+#if !UE3_RETAIL_TD
 	virtual void Serialize(FArchive& Ar);
+#endif
 };
 
 #undef DECLARE_CLASS
@@ -495,9 +559,11 @@ public:
 #endif // !NAMES_ONLY
 
 AUTOGENERATE_FUNCTION(ADecalManager,-1,execAreDynamicDecalsEnabled);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UDecalComponent,-1,execIsWaitingForResetToDefaultsToComplete);
 AUTOGENERATE_FUNCTION(UDecalComponent,-1,execGetDecalMaterial);
 AUTOGENERATE_FUNCTION(UDecalComponent,-1,execSetDecalMaterial);
+#endif
 AUTOGENERATE_FUNCTION(UDecalComponent,-1,execResetToDefaults);
 
 #ifndef NAMES_ONLY
@@ -531,9 +597,11 @@ FNativeFunctionLookup GEngineADecalManagerNatives[] =
 
 FNativeFunctionLookup GEngineUDecalComponentNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UDecalComponent, execIsWaitingForResetToDefaultsToComplete)
 	MAP_NATIVE(UDecalComponent, execGetDecalMaterial)
 	MAP_NATIVE(UDecalComponent, execSetDecalMaterial)
+#endif
 	MAP_NATIVE(UDecalComponent, execResetToDefaults)
 	{NULL, NULL}
 };
@@ -542,15 +610,19 @@ FNativeFunctionLookup GEngineUDecalComponentNatives[] =
 #endif // STATIC_LINKING_MOJO
 
 #ifdef VERIFY_CLASS_SIZES
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(ADecalActorBase,DecalActorBase,Decal)
 VERIFY_CLASS_SIZE_NODIE(ADecalActorBase)
-VERIFY_CLASS_SIZE_NODIE(ADecalActor)
 VERIFY_CLASS_SIZE_NODIE(ADecalActorMovable)
+#endif
+VERIFY_CLASS_SIZE_NODIE(ADecalActor)
 VERIFY_CLASS_OFFSET_NODIE(ADecalManager,DecalManager,DecalTemplate)
 VERIFY_CLASS_OFFSET_NODIE(ADecalManager,DecalManager,ActiveDecals)
 VERIFY_CLASS_SIZE_NODIE(ADecalManager)
 VERIFY_CLASS_OFFSET_NODIE(UDecalComponent,DecalComponent,DecalMaterial)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(UDecalComponent,DecalComponent,ParentRelLocRotMatrix)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UDecalComponent)
 VERIFY_CLASS_OFFSET_NODIE(UActorFactoryDecal,ActorFactoryDecal,DecalMaterial)
 VERIFY_CLASS_SIZE_NODIE(UActorFactoryDecal)

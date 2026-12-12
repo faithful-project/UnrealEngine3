@@ -77,6 +77,25 @@ enum ParticleReplayState
     op(PRS_Disabled) \
     op(PRS_Capturing) \
     op(PRS_Replaying) 
+#if UE3_RETAIL_TD
+enum EParticleSysParamType
+{
+    PSPT_None               =0,
+    PSPT_Scalar             =1,
+    PSPT_Vector             =2,
+    PSPT_Color              =3,
+    PSPT_Actor              =4,
+    PSPT_Material           =5,
+    PSPT_MAX                =6,
+};
+#define FOREACH_ENUM_EPARTICLESYSPARAMTYPE(op) \
+    op(PSPT_None) \
+    op(PSPT_Scalar) \
+    op(PSPT_Vector) \
+    op(PSPT_Color) \
+    op(PSPT_Actor) \
+    op(PSPT_Material)
+#else
 enum EParticleSysParamType
 {
     PSPT_None               =0,
@@ -98,6 +117,7 @@ enum EParticleSysParamType
     op(PSPT_Color) \
     op(PSPT_Actor) \
     op(PSPT_Material) 
+#endif
 enum EEmitterRenderMode
 {
     ERM_Normal              =0,
@@ -764,6 +784,37 @@ class UParticleSystem : public UObject
 {
 public:
     //## BEGIN PROPS ParticleSystem
+#if UE3_RETAIL_TD
+    BYTE SystemUpdateMode;
+    BYTE LODMethod;
+    FLOAT UpdateTime_FPS;
+    FLOAT UpdateTime_Delta;
+    FLOAT WarmupTime;
+    TArrayNoInit<class UParticleEmitter*> Emitters;
+    class UParticleSystemComponent* PreviewComponent;
+    FRotator ThumbnailAngle;
+    FLOAT ThumbnailDistance;
+    FLOAT ThumbnailWarmup;
+    BITFIELD bLit:1;
+    BITFIELD bRegenerateLODDuplicate:1;
+    BITFIELD bUseFixedRelativeBoundingBox:1;
+    BITFIELD bShouldResetPeakCounts:1;
+    BITFIELD bHasPhysics:1;
+    BITFIELD bUseRealtimeThumbnail:1;
+    BITFIELD ThumbnailImageOutOfDate:1;
+    class UInterpCurveEdSetup* CurveEdSetup;
+    FLOAT LODDistanceCheckTime;
+    TArrayNoInit<FLOAT> LODDistances;
+    INT EditorLODSetting;
+    FBox FixedRelativeBoundingBox;
+    FLOAT SecondsBeforeInactive;
+    FStringNoInit FloorMesh;
+    FVector FloorPosition;
+    FRotator FloorRotation;
+    FLOAT FloorScale;
+    FVector FloorScale3D;
+    class UTexture2D* ThumbnailImage;
+#else
     BYTE SystemUpdateMode;
     BYTE LODMethod;
     BYTE OcclusionBoundsMethod;
@@ -812,6 +863,7 @@ public:
     FLOAT MacroUVRadius;
     FBox CustomOcclusionBounds;
     TArrayNoInit<struct FLODSoloTrack> SoloTracking;
+#endif
     //## END PROPS ParticleSystem
 
     virtual BYTE GetCurrentLODMethod();
@@ -981,9 +1033,13 @@ struct FParticleSysParam
     FName Name;
     BYTE ParamType;
     FLOAT Scalar;
+#if !UE3_RETAIL_TD
     FLOAT Scalar_Low;
+#endif
     FVector Vector;
+#if !UE3_RETAIL_TD
     FVector Vector_Low;
+#endif
     FColor Color;
     class AActor* Actor;
     class UMaterialInterface* Material;
@@ -995,6 +1051,16 @@ struct FParticleSysParam
         appMemzero(this, sizeof(FParticleSysParam));
     }
 };
+
+#if UE3_RETAIL_TD && _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(FParticleSysParam) == 0x28);
+static_assert(offsetof(FParticleSysParam, ParamType) == 0x8);
+static_assert(offsetof(FParticleSysParam, Scalar) == 0xc);
+static_assert(offsetof(FParticleSysParam, Vector) == 0x10);
+static_assert(offsetof(FParticleSysParam, Color) == 0x1c);
+static_assert(offsetof(FParticleSysParam, Actor) == 0x20);
+static_assert(offsetof(FParticleSysParam, Material) == 0x24);
+#endif
 
 struct FParticleEventData
 {
@@ -1088,6 +1154,42 @@ class UParticleSystemComponent : public UPrimitiveComponent
 {
 public:
     //## BEGIN PROPS ParticleSystemComponent
+#if UE3_RETAIL_TD
+    class UParticleSystem* Template;
+    TArrayNoInit<struct FParticleEmitterInstance*> EmitterInstances;
+    TArrayNoInit<class UStaticMeshComponent*> SMComponents;
+    TArrayNoInit<class UMaterialInterface*> SMMaterialInterfaces;
+    BITFIELD bAutoActivate:1;
+    BITFIELD bWasCompleted:1;
+    BITFIELD bSuppressSpawning:1;
+    BITFIELD bWasDeactivated:1;
+    BITFIELD bResetOnDetach:1;
+    BITFIELD bUpdateOnDedicatedServer:1;
+    BITFIELD bJustAttached:1;
+    BITFIELD bIsActive:1;
+    BITFIELD bWarmingUp:1;
+    BITFIELD bIsCachedInPool:1;
+    BITFIELD bOverrideLODMethod:1;
+    BITFIELD bSkipUpdateDynamicDataDuringTick:1;
+    BITFIELD bUpdateComponentInTick:1;
+    BITFIELD bDeferredBeamUpdate:1;
+    BITFIELD bForcedInActive:1;
+    BITFIELD bIsWarmingUp:1;
+    BITFIELD bIsViewRelevanceDirty:1;
+    TArrayNoInit<struct FParticleSysParam> InstanceParameters;
+    FVector OldPosition;
+    FVector PartSysVelocity;
+    FLOAT WarmupTime;
+private:
+    INT LODLevel;
+public:
+    FLOAT SecondsBeforeInactive;
+    INT EditorLODLevel;
+    FLOAT AccumTickTime;
+    BYTE LODMethod;
+    TArrayNoInit<FMaterialViewRelevance> CachedViewRelevanceFlags;
+    FScriptDelegate __OnSystemFinished__Delegate;
+#else
     class UParticleSystem* Template;
     class UClass* LightEnvironmentClass;
     class AActor* LightEnvironmentSharedInstigator;
@@ -1153,6 +1255,7 @@ public:
     FLOAT CustomTimeDilation;
     FLOAT EmitterDelay;
     FScriptDelegate __OnSystemFinished__Delegate;
+#endif
     //## END PROPS ParticleSystemComponent
 
     void SetTemplate(class UParticleSystem* NewTemplate);
@@ -1162,8 +1265,12 @@ public:
     void KillParticlesInEmitter(FName InEmitterName);
     void SetSkipUpdateDynamicDataDuringTick(UBOOL bInSkipUpdateDynamicDataDuringTick);
     UBOOL GetSkipUpdateDynamicDataDuringTick();
+#if !UE3_RETAIL_TD
     void SetSkipBoundsUpdate(UBOOL bInSkipBoundsUpdate);
+#endif
+#if !UE3_RETAIL_TD
     UBOOL GetSkipBoundsUpdate();
+#endif
     virtual void SetKillOnDeactivate(INT EmitterIndex,UBOOL bKill);
     virtual void SetKillOnCompleted(INT EmitterIndex,UBOOL bKill);
     virtual void RewindEmitterInstance(INT EmitterIndex);
@@ -1186,9 +1293,13 @@ public:
     INT GetLODLevel();
     INT GetEditorLODLevel();
     void SetFloatParameter(FName ParameterName,FLOAT Param);
+#if !UE3_RETAIL_TD
     void SetFloatRandParameter(FName ParameterName,FLOAT Param,FLOAT ParamLow);
+#endif
     void SetVectorParameter(FName ParameterName,FVector Param);
+#if !UE3_RETAIL_TD
     void SetVectorRandParameter(FName ParameterName,const FVector& Param,const FVector& ParamLow);
+#endif
     void SetColorParameter(FName ParameterName,FColor Param);
     void SetActorParameter(FName ParameterName,class AActor* Param);
     void SetMaterialParameter(FName ParameterName,class UMaterialInterface* Param);
@@ -1200,7 +1311,9 @@ public:
     void ClearParameter(FName ParameterName,BYTE ParameterType=0);
     void SetActive(UBOOL bNowActive,UBOOL bFlagAsJustAttached=FALSE);
     void ResetToDefaults();
+#if !UE3_RETAIL_TD
     void SetStopSpawning(INT InEmitterIndex,UBOOL bInStopSpawning);
+#endif
     DECLARE_FUNCTION(execSetTemplate)
     {
         P_GET_OBJECT(UParticleSystem,NewTemplate);
@@ -1240,17 +1353,21 @@ public:
         P_FINISH;
         *(UBOOL*)Result=this->GetSkipUpdateDynamicDataDuringTick();
     }
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execSetSkipBoundsUpdate)
     {
         P_GET_UBOOL(bInSkipBoundsUpdate);
         P_FINISH;
         this->SetSkipBoundsUpdate(bInSkipBoundsUpdate);
     }
+#endif
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execGetSkipBoundsUpdate)
     {
         P_FINISH;
         *(UBOOL*)Result=this->GetSkipBoundsUpdate();
     }
+#endif
     DECLARE_FUNCTION(execSetKillOnDeactivate)
     {
         P_GET_INT(EmitterIndex);
@@ -1397,6 +1514,7 @@ public:
         P_FINISH;
         this->SetFloatParameter(ParameterName,Param);
     }
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execSetFloatRandParameter)
     {
         P_GET_NAME(ParameterName);
@@ -1405,6 +1523,7 @@ public:
         P_FINISH;
         this->SetFloatRandParameter(ParameterName,Param,ParamLow);
     }
+#endif
     DECLARE_FUNCTION(execSetVectorParameter)
     {
         P_GET_NAME(ParameterName);
@@ -1412,6 +1531,7 @@ public:
         P_FINISH;
         this->SetVectorParameter(ParameterName,Param);
     }
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execSetVectorRandParameter)
     {
         P_GET_NAME(ParameterName);
@@ -1420,6 +1540,7 @@ public:
         P_FINISH;
         this->SetVectorRandParameter(ParameterName,Param,ParamLow);
     }
+#endif
     DECLARE_FUNCTION(execSetColorParameter)
     {
         P_GET_NAME(ParameterName);
@@ -1486,15 +1607,21 @@ public:
     DECLARE_FUNCTION(execSetActive)
     {
         P_GET_UBOOL(bNowActive);
+#if UE3_RETAIL_TD
+        P_FINISH;
+        this->SetActive(bNowActive);
+#else
         P_GET_UBOOL_OPTX(bFlagAsJustAttached,FALSE);
         P_FINISH;
         this->SetActive(bNowActive,bFlagAsJustAttached);
+#endif
     }
     DECLARE_FUNCTION(execResetToDefaults)
     {
         P_FINISH;
         this->ResetToDefaults();
     }
+#if !UE3_RETAIL_TD
     DECLARE_FUNCTION(execSetStopSpawning)
     {
         P_GET_INT(InEmitterIndex);
@@ -1502,6 +1629,7 @@ public:
         P_FINISH;
         this->SetStopSpawning(InEmitterIndex,bInStopSpawning);
     }
+#endif
     void delegateOnSystemFinished(class UParticleSystemComponent* PSystem)
     {
         ParticleSystemComponent_eventOnSystemFinished_Parms Parms(EC_EventParm);
@@ -1586,7 +1714,9 @@ public:
 	virtual void Tick(FLOAT DeltaTime);
 
 	virtual FPrimitiveSceneProxy* CreateSceneProxy();
+#if !UE3_RETAIL_TD
 	virtual void SetLightEnvironment(ULightEnvironmentComponent* NewLightEnvironment);
+#endif
 
 	/** 
 	 * Retrieves the materials used in this component 
@@ -1601,7 +1731,9 @@ public:
 	 *
 	 * @return TRUE if the primitive supports motion blur velocity rendering in its generated meshes
 	 */
+#if !UE3_RETAIL_TD
 	virtual UBOOL HasMotionBlurVelocityMeshes() const;
+#endif
 
 	/**
 	 * Determine if the given LODLevel requires motion blur velocity rendering.
@@ -1609,7 +1741,9 @@ public:
 	 *	@param	InLODIndex	The index of LOD level of interest
 	 *	@return TRUE		if the given LODLevel requires motion blur velocity rendering in its generated meshes
 	 */
+#if !UE3_RETAIL_TD
 	virtual UBOOL LODLevelHasMotionBlurVelocityMeshes(INT InLODIndex) const;
+#endif
 
 	// UParticleSystemComponent interface
 	virtual void InitParticles();
@@ -1729,7 +1863,9 @@ public:
 	 *
 	 * @return Returns the replay clip or NULL if none
 	 */
+#if !UE3_RETAIL_TD
 	UParticleSystemReplay* FindReplayClipForIDNumber( const INT InClipIDNumber );
+#endif
 
 	/**
 	 * Called by AnimNotify_Trails
@@ -1752,6 +1888,16 @@ public:
 	 */
 	void TrailsNotifyEnd(const UAnimNotify_Trails* AnimNotifyData);
 };
+
+#if UE3_RETAIL_TD
+static_assert(alignof(UParticleSystemComponent) == 0x10, "Retail particle system component alignment");
+static_assert(sizeof(UParticleSystemComponent) == 0x240, "Retail particle system component allocation size");
+static_assert(offsetof(UParticleSystemComponent, EmitterInstances) == 0x1c0, "Retail emitter lists");
+static_assert(offsetof(UParticleSystemComponent, InstanceParameters) == 0x1e8, "Retail particle parameters");
+static_assert(offsetof(UParticleSystemComponent, __OnSystemFinished__Delegate) == 0x230, "Retail finish delegate");
+static_assert(offsetof(UParticleSystemComponent, __OnSystemFinished__Delegate) + sizeof(FScriptDelegate) == 0x23c, "Retail particle component property end");
+#endif
+
 
 class UDistributionFloatParticleParameter : public UDistributionFloatParameterBase
 {
@@ -1777,6 +1923,21 @@ class UParticleLODLevel : public UObject
 {
 public:
     //## BEGIN PROPS ParticleLODLevel
+#if UE3_RETAIL_TD
+    INT Level;
+    INT LevelSetting;
+    BITFIELD bEnabled:1;
+    BITFIELD ConvertedModules:1;
+    class UParticleModuleRequired* RequiredModule;
+    TArrayNoInit<class UParticleModule*> Modules;
+    class UParticleModule* TypeDataModule;
+    class UParticleModuleSpawn* SpawnModule;
+    TArrayNoInit<class UParticleModuleSpawnBase*> SpawningModules;
+    TArrayNoInit<class UParticleModule*> SpawnModules;
+    TArrayNoInit<class UParticleModule*> UpdateModules;
+    TArrayNoInit<class UParticleModuleOrbit*> OrbitModules;
+    INT PeakActiveParticles;
+#else
     INT Level;
     BITFIELD bEnabled:1;
     BITFIELD ConvertedModules:1;
@@ -1791,6 +1952,7 @@ public:
     TArrayNoInit<class UParticleModuleOrbit*> OrbitModules;
     TArrayNoInit<class UParticleModuleEventReceiverBase*> EventReceiverModules;
     INT PeakActiveParticles;
+#endif
     //## END PROPS ParticleLODLevel
 
     DECLARE_CLASS(UParticleLODLevel,UObject,0,Engine)
@@ -1863,6 +2025,36 @@ class UParticleEmitter : public UObject
 {
 public:
     //## BEGIN PROPS ParticleEmitter
+#if UE3_RETAIL_TD
+    FName EmitterName;
+    BITFIELD UseLocalSpace:1;
+    BITFIELD KillOnDeactivate:1;
+    BITFIELD bKillOnCompleted:1;
+    BITFIELD ScaleUV:1;
+    BITFIELD DirectUV:1;
+    BITFIELD bEnabled:1;
+    BITFIELD ConvertedModules:1;
+    FRawDistributionFloat SpawnRate;
+    FLOAT EmitterDuration;
+    INT EmitterLoops;
+    BYTE ParticleBurstMethod;
+    BYTE InterpolationMethod;
+    BYTE EmitterRenderMode;
+    TArrayNoInit<FParticleBurst> BurstList;
+    INT SubImages_Horizontal;
+    INT SubImages_Vertical;
+    FLOAT RandomImageTime;
+    INT RandomImageChanges;
+    INT SubUVDataOffset;
+    FColor EmitterEditorColor;
+    TArrayNoInit<class UParticleLODLevel*> LODLevels;
+    TArrayNoInit<class UParticleModule*> Modules;
+    class UParticleModule* TypeDataModule;
+    TArrayNoInit<class UParticleModule*> SpawnModules;
+    TArrayNoInit<class UParticleModule*> UpdateModules;
+    INT PeakActiveParticles;
+    INT InitialAllocationCount;
+#else
     FName EmitterName;
     INT SubUVDataOffset;
     BYTE EmitterRenderMode;
@@ -1878,6 +2070,7 @@ public:
     INT PeakActiveParticles;
     INT InitialAllocationCount;
     FLOAT MediumDetailSpawnRateScale;
+#endif
     //## END PROPS ParticleEmitter
 
     virtual FLOAT GetMaxLifespan(FLOAT InComponentDelay);
@@ -2012,25 +2205,40 @@ public:
     //## BEGIN PROPS ParticleModule
     BITFIELD bSpawnModule:1;
     BITFIELD bUpdateModule:1;
+#if !UE3_RETAIL_TD
     BITFIELD bFinalUpdateModule:1;
+#endif
     BITFIELD bCurvesAsColor:1;
     BITFIELD b3DDrawMode:1;
     BITFIELD bSupported3DDrawMode:1;
     BITFIELD bEnabled:1;
     BITFIELD bEditable:1;
     BITFIELD LODDuplicate:1;
+#if !UE3_RETAIL_TD
     BITFIELD bSupportsRandomSeed:1;
+#endif
+#if !UE3_RETAIL_TD
     BITFIELD bRequiresLoopingNotification:1;
+#endif
     SCRIPT_ALIGN;
+#if UE3_RETAIL_TD
+    FColor ModuleEditorColor;
+    BYTE LODValidity;
+    SCRIPT_ALIGN;
+    TArray<FName> IdenticalIgnoreProperties;
+#else
     BYTE LODValidity;
     SCRIPT_ALIGN;
 #if WITH_EDITORONLY_DATA
     FColor ModuleEditorColor;
 #endif // WITH_EDITORONLY_DATA
+#endif
     //## END PROPS ParticleModule
 
     DECLARE_ABSTRACT_CLASS(UParticleModule,UObject,0,Engine)
+#if !UE3_RETAIL_TD
 	virtual void	PostLoad();
+#endif
 
 	/**
 	 *	Called on a particle that is freshly spawned by the emitter.
@@ -2048,6 +2256,7 @@ public:
 	 *	@param	DeltaTime	The time since the last update.
 	 */
 	virtual void	Update(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+#if !UE3_RETAIL_TD
 	/**
 	 *	Called on an emitter when all other update operations have taken place
 	 *	INCLUDING bounding box cacluations!
@@ -2057,6 +2266,7 @@ public:
 	 *	@param	DeltaTime	The time since the last update.
 	 */
 	virtual void	FinalUpdate(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+#endif
 
 	/**
 	 *	Returns the number of bytes that the module requires in the particle payload block.
@@ -2196,6 +2406,7 @@ public:
 	 */
 	virtual UBOOL   IsSizeMultiplyLife() { return FALSE; };
 
+#if !UE3_RETAIL_TD
 	/**
 	 *	Returns whether the module supports the RandomSeed functionality
 	 *
@@ -2224,6 +2435,7 @@ public:
 	virtual void EmitterLoopingNotify(FParticleEmitterInstance* Owner)
 	{
 	}
+#endif
 
 	/**
 	 *	Comparison routine...
@@ -2318,6 +2530,7 @@ public:
 	 */
 	virtual UBOOL	TouchesMeshRotation() const	{ return FALSE; }
 
+#if !UE3_RETAIL_TD
 	/** 
 	 *	Prepare a random seed instance payload...
 	 *
@@ -2348,6 +2561,7 @@ public:
 	 *	@return	UBOOL			TRUE if successful; FALSE if not (not found, etc.)
 	 */
 	virtual UBOOL SetRandomSeedEntry(INT InIndex, INT InRandomSeed);
+#endif
 
 #if WITH_EDITOR
 	/**
@@ -2385,8 +2599,10 @@ class UParticleModuleAccelerationBase : public UParticleModule
 {
 public:
     //## BEGIN PROPS ParticleModuleAccelerationBase
+#if !UE3_RETAIL_TD
     BITFIELD bAlwaysInWorldSpace:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS ParticleModuleAccelerationBase
 
     DECLARE_ABSTRACT_CLASS(UParticleModuleAccelerationBase,UParticleModule,0,Engine)
@@ -2396,7 +2612,9 @@ public:
 	 *
 	 *	@param	Owner			The UParticleEmitter that the module is being added to.
 	 */
+#if !UE3_RETAIL_TD
 	virtual void SetToSensibleDefaults(UParticleEmitter* Owner);
+#endif
 };
 
 class UParticleModuleAcceleration : public UParticleModuleAccelerationBase
@@ -2404,8 +2622,10 @@ class UParticleModuleAcceleration : public UParticleModuleAccelerationBase
 public:
     //## BEGIN PROPS ParticleModuleAcceleration
     struct FRawDistributionVector Acceleration;
+#if !UE3_RETAIL_TD
     BITFIELD bApplyOwnerScale:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS ParticleModuleAcceleration
 
     DECLARE_CLASS(UParticleModuleAcceleration,UParticleModuleAccelerationBase,0,Engine)
@@ -3068,16 +3288,20 @@ public:
     BITFIELD bPawnsDoNotDecrementCount:1;
     BITFIELD bOnlyVerticalNormalsDecrementCount:1;
     BITFIELD bDropDetail:1;
+#if !UE3_RETAIL_TD
     BITFIELD bCollideOnlyIfVisible:1;
     BITFIELD bCollideWithWorld:1;
     BITFIELD bCollideWithWorldAttractors:1;
+#endif
     SCRIPT_ALIGN;
     struct FRawDistributionFloat ParticleMass;
     FLOAT DirScalar;
     FLOAT VerticalFudgeFactor;
     struct FRawDistributionFloat DelayAmount;
+#if !UE3_RETAIL_TD
     FLOAT MaxCollisionDistance;
     TArrayNoInit<struct FParticleAttractorCollisionAction> ParticleAttractorCollisionActions;
+#endif
     //## END PROPS ParticleModuleCollision
 
     DECLARE_CLASS(UParticleModuleCollision,UParticleModuleCollisionBase,0,Engine)
@@ -3085,6 +3309,7 @@ public:
 	virtual void	Update(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
 	virtual UINT	RequiredBytes(FParticleEmitterInstance* Owner = NULL);
 
+#if !UE3_RETAIL_TD
 	/**
 	 *	Returns the number of bytes the module requires in the emitters 'per-instance' data block.
 	 *	
@@ -3102,6 +3327,8 @@ public:
 	 */
 	virtual UINT PrepPerInstanceBlock(FParticleEmitterInstance* Owner, void* InstData);
 
+#endif
+
 	/**
 	 *	Called when the module is created, this function allows for setting values that make
 	 *	sense for the type of emitter they are being used in.
@@ -3112,6 +3339,9 @@ public:
 	
 	virtual UBOOL GenerateLODModuleValues(UParticleModule* SourceModule, FLOAT Percentage, UParticleLODLevel* LODLevel);
 
+#if UE3_RETAIL_TD
+	virtual void NotifyCollision(FCheckResult& Hit);
+#else
 	/**
 	 *	Perform the desired collision check for this module.
 	 *	
@@ -3150,6 +3380,7 @@ public:
 	 *  @return TRUE if there was a collision.
 	 */
 	UBOOL WorldAttractorCheck(FCheckResult& Hit, const FVector& ParticlePosition, TArray<AWorldAttractor*>& Attractors);
+#endif
 };
 
 class UParticleModuleCollisionActor : public UParticleModuleCollision
@@ -3840,8 +4071,10 @@ class UParticleModuleLocation : public UParticleModuleLocationBase
 public:
     //## BEGIN PROPS ParticleModuleLocation
     struct FRawDistributionVector StartLocation;
+#if !UE3_RETAIL_TD
     FLOAT DistributeOverNPoints;
     FLOAT DistributeThreshold;
+#endif
     //## END PROPS ParticleModuleLocation
 
     DECLARE_CLASS(UParticleModuleLocation,UParticleModuleLocationBase,0,Engine)
@@ -3854,7 +4087,10 @@ protected:
 	 *	@param	SpawnTime			The time of the spawn
 	 *	@param	InRandomStream		The random stream to use for retrieving random values
 	 */
-	virtual void SpawnEx(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime, class FRandomStream* InRandomStream);
+#if !UE3_RETAIL_TD
+	virtual
+#endif
+	void SpawnEx(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime, class FRandomStream* InRandomStream);
 
 public:
 	virtual void Spawn(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
@@ -4629,6 +4865,7 @@ public:
 
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 
+#if !UE3_RETAIL_TD
 	/**
 	 *	Auto-populates the Emitter actors Instance list.
 	 */
@@ -4640,6 +4877,7 @@ public:
 	 *	@param	ParticleSysParamList	The list of FParticleSysParams to add to
 	 */
 	virtual void GetParticleSysParamsUtilized(TArray<FString>& ParticleSysParamList);
+#endif
 };
 
 class UParticleModuleMeshMaterial : public UParticleModuleMaterialBase
@@ -4991,7 +5229,7 @@ public:
 		int TimeIndex = -1;
 		for (int i = 0; i < MaxIndex && TimeIndex==-1; ++i)
 		{
-			if (DynamicParams(i).ParamName == FName("Time"))
+			if (DynamicParams(i).ParamName == FName(TEXT("Time")))
 			{
 				TimeIndex = i;
 			}
@@ -5055,6 +5293,36 @@ class UParticleModuleRequired : public UParticleModule
 {
 public:
     //## BEGIN PROPS ParticleModuleRequired
+#if UE3_RETAIL_TD
+    class UMaterialInterface* Material;
+    BYTE ScreenAlignment;
+    BYTE ParticleBurstMethod;
+    BYTE InterpolationMethod;
+    BYTE EmitterRenderMode;
+    SCRIPT_ALIGN;
+    BITFIELD bUseLocalSpace:1;
+    BITFIELD bKillOnDeactivate:1;
+    BITFIELD bKillOnCompleted:1;
+    BITFIELD bRequiresSorting:1;
+    BITFIELD bEmitterDurationUseRange:1;
+    BITFIELD bDurationRecalcEachLoop:1;
+    BITFIELD bDelayFirstLoopOnly:1;
+    BITFIELD bScaleUV:1;
+    BITFIELD bDirectUV:1;
+    BITFIELD bUseMaxDrawCount:1;
+    FLOAT EmitterDuration;
+    FLOAT EmitterDurationLow;
+    INT EmitterLoops;
+    struct FRawDistributionFloat SpawnRate;
+    TArrayNoInit<struct FParticleBurst> BurstList;
+    FLOAT EmitterDelay;
+    INT SubImages_Horizontal;
+    INT SubImages_Vertical;
+    FLOAT RandomImageTime;
+    INT RandomImageChanges;
+    INT MaxDrawCount;
+    FColor EmitterEditorColor;
+#else
     class UMaterialInterface* Material;
     BYTE ScreenAlignment;
     BYTE SortMode;
@@ -5101,6 +5369,7 @@ public:
     FLOAT DownsampleThresholdScreenFraction;
     FVector NormalsSphereCenter;
     FVector NormalsCylinderDirection;
+#endif
     //## END PROPS ParticleModuleRequired
 
     DECLARE_CLASS(UParticleModuleRequired,UParticleModule,0,Engine)
@@ -5113,7 +5382,9 @@ public:
 	 *
 	 *	@param	Owner			The UParticleEmitter that the module is being added to.
 	 */
+#if !UE3_RETAIL_TD
 	virtual void SetToSensibleDefaults(UParticleEmitter* Owner);
+#endif
 
 	/** 
 	 *	Add all curve-editable Objects within this module to the curve editor.
@@ -5679,8 +5950,10 @@ public:
     BITFIELD MultiplyY:1;
     BITFIELD MultiplyZ:1;
     SCRIPT_ALIGN;
+#if !UE3_RETAIL_TD
     FVector CapMaxSize;
     FVector CapMinSize;
+#endif
     //## END PROPS ParticleModuleSizeMultiplyVelocity
 
     DECLARE_CLASS(UParticleModuleSizeMultiplyVelocity,UParticleModuleSizeBase,0,Engine)
@@ -5694,6 +5967,7 @@ public:
 	 */
 	virtual void SetToSensibleDefaults(UParticleEmitter* Owner);
 	
+#if !UE3_RETAIL_TD
 	/**
 	 *	Called when a property has change on an instance of the module.
 	 *
@@ -5705,6 +5979,7 @@ public:
 	 * Applies the scaling factor and min/max caps
 	 */
 	 FLOAT ScaleSize(FLOAT Size, FLOAT Scale, FLOAT Min, FLOAT Max);
+#endif
 };
 
 class UParticleModuleSizeScale : public UParticleModuleSizeBase
@@ -5945,12 +6220,16 @@ public:
     FLOAT UnitScalar;
     struct FRawDistributionFloat SpawnPerUnit;
     BITFIELD bIgnoreSpawnRateWhenMoving:1;
+#if !UE3_RETAIL_TD
     BITFIELD bIgnoreMovementAlongX:1;
     BITFIELD bIgnoreMovementAlongY:1;
     BITFIELD bIgnoreMovementAlongZ:1;
+#endif
     FLOAT MovementTolerance;
+#if !UE3_RETAIL_TD
     FLOAT MaxFrameDistance;
     FLOAT MinFrameDistance;
+#endif
     //## END PROPS ParticleModuleSpawnPerUnit
 
     DECLARE_CLASS(UParticleModuleSpawnPerUnit,UParticleModuleSpawnBase,0,Engine)
@@ -6027,14 +6306,22 @@ class UParticleModuleSubUV : public UParticleModuleSubUVBase
 public:
     //## BEGIN PROPS ParticleModuleSubUV
     struct FRawDistributionFloat SubImageIndex;
+#if !UE3_RETAIL_TD
     BITFIELD bUseRealTime:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS ParticleModuleSubUV
 
     DECLARE_CLASS(UParticleModuleSubUV,UParticleModuleSubUVBase,0,Engine)
 	virtual void	Spawn(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
 	virtual void	Update(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
 
+#if UE3_RETAIL_TD
+	virtual void SpawnSprite(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
+	virtual void SpawnMesh(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
+	virtual void UpdateSprite(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+	virtual void UpdateMesh(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+#else
 	/**
 	 *	Determine the current image index to use...
 	 *
@@ -6053,6 +6340,7 @@ public:
 						EParticleSubUVInterpMethod eMethod, FFullSubUVPayload& SubUVPayload, 
 						INT& ImageIndex, FLOAT& Interp, FLOAT DeltaTime);
 	
+#endif
 	/**
 	 *	Called when the module is created, this function allows for setting values that make
 	 *	sense for the type of emitter they are being used in.
@@ -6062,6 +6350,7 @@ public:
 	virtual void SetToSensibleDefaults(UParticleEmitter* Owner);
 };
 
+#if !UE3_RETAIL_TD
 class UParticleModuleSubUVMovie : public UParticleModuleSubUV
 {
 public:
@@ -6114,6 +6403,8 @@ public:
 	virtual void GetCurveObjects(TArray<FParticleCurvePair>& OutCurves);
 };
 
+#endif
+
 class UParticleModuleSubUVDirect : public UParticleModuleSubUVBase
 {
 public:
@@ -6137,6 +6428,10 @@ public:
 
     DECLARE_CLASS(UParticleModuleSubUVSelect,UParticleModuleSubUVBase,0,Engine)
 	virtual void Update(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+#if UE3_RETAIL_TD
+	virtual void UpdateSprite(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+	virtual void UpdateMesh(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
+#endif
 };
 
 class UParticleModuleTrailBase : public UParticleModule
@@ -6337,16 +6632,20 @@ public:
 
     DECLARE_CLASS(UParticleModuleTypeDataBeam,UParticleModuleTypeDataBase,0,Engine)
 	virtual void	Spawn(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
+#if !UE3_RETAIL_TD
 	virtual void	PreUpdate(FParticleEmitterInstance* Owner, INT Offset, FLOAT DeltaTime);
 
 	FVector			DetermineEndPointPosition(FParticleEmitterInstance* Owner, FLOAT DeltaTime);
 	FVector			DetermineParticlePosition(FParticleEmitterInstance* Owner, FBaseParticle* pkParticle, FLOAT DeltaTime);
+#endif
 
 	virtual UINT	RequiredBytes(FParticleEmitterInstance* Owner = NULL);
 
 	virtual FParticleEmitterInstance* CreateInstance(UParticleEmitter* InEmitterParent, UParticleSystemComponent* InComponent);
 
+#if !UE3_RETAIL_TD
 	virtual void	PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#endif
 };
 
 class UParticleModuleTypeDataBeam2 : public UParticleModuleTypeDataBase
@@ -6366,7 +6665,9 @@ public:
     BITFIELD RenderDirectLine:1;
     BITFIELD RenderLines:1;
     BITFIELD RenderTessellation:1;
+#if !UE3_RETAIL_TD
     INT UpVectorStepSize;
+#endif
     FName BranchParentName;
     struct FRawDistributionFloat Distance;
     struct FRawDistributionFloat TaperFactor;
@@ -6408,30 +6709,42 @@ public:
     class UStaticMesh* Mesh;
     BITFIELD CastShadows:1;
     BITFIELD DoCollisions:1;
+#if !UE3_RETAIL_TD
     BITFIELD bAllowMotionBlur:1;
+#endif
     BITFIELD bOverrideMaterial:1;
+#if !UE3_RETAIL_TD
     BITFIELD bCameraFacing:1;
     BITFIELD bApplyParticleRotationAsSpin:1;
+#endif
     SCRIPT_ALIGN;
     BYTE MeshAlignment;
+#if !UE3_RETAIL_TD
     BYTE AxisLockOption;
     BYTE CameraFacingUpAxisOption_DEPRECATED;
     BYTE CameraFacingOption;
     FLOAT Pitch;
     FLOAT Roll;
     FLOAT Yaw;
+#endif
     //## END PROPS ParticleModuleTypeDataMesh
 
     DECLARE_CLASS(UParticleModuleTypeDataMesh,UParticleModuleTypeDataBase,0,Engine)
 	virtual void	PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#if !UE3_RETAIL_TD
 	virtual void	PostLoad();
+#endif
 	virtual FParticleEmitterInstance*	CreateInstance(UParticleEmitter* InEmitterParent, UParticleSystemComponent* InComponent);
 	virtual void	SetToSensibleDefaults(UParticleEmitter* Owner);
 	
+#if !UE3_RETAIL_TD
 	virtual void	Spawn(FParticleEmitterInstance* Owner, INT Offset, FLOAT SpawnTime);
+#endif
 	virtual UBOOL	SupportsSpecificScreenAlignmentFlags() const	{	return TRUE;	}	
+#if !UE3_RETAIL_TD
 	virtual UINT	RequiredBytes(FParticleEmitterInstance* Owner = NULL);
 	virtual UINT	RequiredBytesPerInstance(FParticleEmitterInstance* Owner = NULL);
+#endif
 
 	virtual UBOOL	SupportsSubUV() const	{ return TRUE; }
 	virtual UBOOL	IsAMeshEmitter() const	{ return TRUE; }
@@ -6544,7 +6857,9 @@ public:
     DECLARE_CLASS(UParticleModuleTypeDataTrail,UParticleModuleTypeDataBase,0,Engine)
 	virtual FParticleEmitterInstance* CreateInstance(UParticleEmitter* InEmitterParent, UParticleSystemComponent* InComponent);
 
+#if !UE3_RETAIL_TD
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#endif
 };
 
 class UParticleModuleTypeDataTrail2 : public UParticleModuleTypeDataBase
@@ -6842,9 +7157,11 @@ class UParticleModuleVelocityBase : public UParticleModule
 {
 public:
     //## BEGIN PROPS ParticleModuleVelocityBase
+#if !UE3_RETAIL_TD
     BITFIELD bInWorldSpace:1;
     BITFIELD bApplyOwnerScale:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS ParticleModuleVelocityBase
 
     DECLARE_ABSTRACT_CLASS(UParticleModuleVelocityBase,UParticleModule,0,Engine)
@@ -7103,6 +7420,36 @@ class UPhysXParticleSystem : public UObject
 {
 public:
     //## BEGIN PROPS PhysXParticleSystem
+#if UE3_RETAIL_NATIVE_LOOKUP
+    INT MaxParticles;
+    FLOAT CollisionDistance;
+    FLOAT RestitutionWithStaticShapes;
+    FLOAT RestitutionWithDynamicShapes;
+    FLOAT FrictionWithStaticShapes;
+    FLOAT FrictionWithDynamicShapes;
+    BITFIELD bDynamicCollision:1;
+    BITFIELD bDisableGravity:1;
+    BITFIELD bStaticCollision:1;
+    BITFIELD bTwoWayCollision:1;
+    BITFIELD bDestroy:1;
+    BITFIELD bSyncFailed:1;
+    BITFIELD bIsInGame:1;
+    FLOAT MaxMotionDistance;
+    FLOAT Damping;
+    FVector ExternalAcceleration;
+    BYTE SimulationMethod;
+    BYTE PacketSizeMultiplier;
+    SCRIPT_ALIGN;
+    FLOAT RestParticleDistance;
+    FLOAT RestDensity;
+    FLOAT KernelRadiusMultiplier;
+    FLOAT Stiffness;
+    FLOAT Viscosity;
+    FLOAT CollisionResponseCoefficient;
+    INT ParticleReserve;
+    class FRBPhysScene* CascadeScene;
+    class FPhysXParticleSystem* PSys;
+#else
     INT MaxParticles;
     INT ParticleSpawnReserve;
     BYTE RBChannel;
@@ -7135,9 +7482,18 @@ public:
     FLOAT CollisionResponseCoefficient;
     class FRBPhysScene* CascadeScene;
     class FPhysXParticleSystem* PSys;
+#endif
     //## END PROPS PhysXParticleSystem
 
     DECLARE_CLASS(UPhysXParticleSystem,UObject,0,Engine)
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+    INT& GetParticleReserve() { return ParticleReserve; }
+    INT GetParticleReserve() const { return ParticleReserve; }
+#else
+    INT& GetParticleReserve() { return ParticleSpawnReserve; }
+    INT GetParticleReserve() const { return ParticleSpawnReserve; }
+#endif
     virtual void FinishDestroy();
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void PreEditChange(UProperty* PropertyAboutToChange);
@@ -7164,7 +7520,9 @@ public:
 #endif // !NAMES_ONLY
 
 AUTOGENERATE_FUNCTION(AEmitterCameraLensEffectBase,-1,execUpdateLocation);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetStopSpawning);
+#endif
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execResetToDefaults);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetActive);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execClearParameter);
@@ -7176,9 +7534,13 @@ AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execGetFloatParameter);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetMaterialParameter);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetActorParameter);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetColorParameter);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetVectorRandParameter);
+#endif
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetVectorParameter);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetFloatRandParameter);
+#endif
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetFloatParameter);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execGetEditorLODLevel);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execGetLODLevel);
@@ -7201,8 +7563,12 @@ AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execRewindEmitterInstances);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execRewindEmitterInstance);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetKillOnCompleted);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetKillOnDeactivate);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execGetSkipBoundsUpdate);
+#endif
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetSkipBoundsUpdate);
+#endif
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execGetSkipUpdateDynamicDataDuringTick);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execSetSkipUpdateDynamicDataDuringTick);
 AUTOGENERATE_FUNCTION(UParticleSystemComponent,-1,execKillParticlesInEmitter);
@@ -7385,7 +7751,9 @@ FNativeFunctionLookup GEngineAEmitterCameraLensEffectBaseNatives[] =
 
 FNativeFunctionLookup GEngineUParticleSystemComponentNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UParticleSystemComponent, execSetStopSpawning)
+#endif
 	MAP_NATIVE(UParticleSystemComponent, execResetToDefaults)
 	MAP_NATIVE(UParticleSystemComponent, execSetActive)
 	MAP_NATIVE(UParticleSystemComponent, execClearParameter)
@@ -7397,9 +7765,13 @@ FNativeFunctionLookup GEngineUParticleSystemComponentNatives[] =
 	MAP_NATIVE(UParticleSystemComponent, execSetMaterialParameter)
 	MAP_NATIVE(UParticleSystemComponent, execSetActorParameter)
 	MAP_NATIVE(UParticleSystemComponent, execSetColorParameter)
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UParticleSystemComponent, execSetVectorRandParameter)
+#endif
 	MAP_NATIVE(UParticleSystemComponent, execSetVectorParameter)
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UParticleSystemComponent, execSetFloatRandParameter)
+#endif
 	MAP_NATIVE(UParticleSystemComponent, execSetFloatParameter)
 	MAP_NATIVE(UParticleSystemComponent, execGetEditorLODLevel)
 	MAP_NATIVE(UParticleSystemComponent, execGetLODLevel)
@@ -7422,8 +7794,12 @@ FNativeFunctionLookup GEngineUParticleSystemComponentNatives[] =
 	MAP_NATIVE(UParticleSystemComponent, execRewindEmitterInstance)
 	MAP_NATIVE(UParticleSystemComponent, execSetKillOnCompleted)
 	MAP_NATIVE(UParticleSystemComponent, execSetKillOnDeactivate)
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UParticleSystemComponent, execGetSkipBoundsUpdate)
+#endif
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(UParticleSystemComponent, execSetSkipBoundsUpdate)
+#endif
 	MAP_NATIVE(UParticleSystemComponent, execGetSkipUpdateDynamicDataDuringTick)
 	MAP_NATIVE(UParticleSystemComponent, execSetSkipUpdateDynamicDataDuringTick)
 	MAP_NATIVE(UParticleSystemComponent, execKillParticlesInEmitter)
@@ -7465,7 +7841,11 @@ VERIFY_CLASS_SIZE_NODIE(UParticleSystemComponent)
 VERIFY_CLASS_SIZE_NODIE(UDistributionFloatParticleParameter)
 VERIFY_CLASS_SIZE_NODIE(UDistributionVectorParticleParameter)
 VERIFY_CLASS_OFFSET_NODIE(UParticleEmitter,ParticleEmitter,EmitterName)
+#if UE3_RETAIL_TD
+VERIFY_CLASS_OFFSET_NODIE(UParticleEmitter,ParticleEmitter,LODLevels)
+#else
 VERIFY_CLASS_OFFSET_NODIE(UParticleEmitter,ParticleEmitter,MediumDetailSpawnRateScale)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UParticleEmitter)
 VERIFY_CLASS_SIZE_NODIE(UParticleSpriteEmitter)
 VERIFY_CLASS_OFFSET_NODIE(UParticleLODLevel,ParticleLODLevel,Level)
@@ -7520,7 +7900,9 @@ VERIFY_CLASS_OFFSET_NODIE(UParticleModuleCameraOffset,ParticleModuleCameraOffset
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleCameraOffset)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleCollisionBase)
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleCollision,ParticleModuleCollision,DampingFactor)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleCollision,ParticleModuleCollision,ParticleAttractorCollisionActions)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleCollision)
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleCollisionActor,ParticleModuleCollisionActor,ActorsToCollideWith)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleCollisionActor)
@@ -7679,9 +8061,11 @@ VERIFY_CLASS_SIZE_NODIE(UParticleModuleStoreSpawnTime)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleSubUVBase)
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleSubUV,ParticleModuleSubUV,SubImageIndex)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleSubUV)
+#if !UE3_RETAIL_TD
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleSubUVMovie,ParticleModuleSubUVMovie,FrameRate)
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleSubUVMovie,ParticleModuleSubUVMovie,StartingFrame)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleSubUVMovie)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleSubUVDirect,ParticleModuleSubUVDirect,SubUVPosition)
 VERIFY_CLASS_OFFSET_NODIE(UParticleModuleSubUVDirect,ParticleModuleSubUVDirect,SubUVSize)
 VERIFY_CLASS_SIZE_NODIE(UParticleModuleSubUVDirect)

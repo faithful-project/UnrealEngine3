@@ -28,6 +28,11 @@ extern UBOOL GUseTextureStreaming;
 /** Whether screen door fade effects are used in game */
 extern UBOOL GAllowScreenDoorFade;
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void LoadShadowVolumeConfig(const TCHAR* IniFilename);
+UBOOL ShouldUseShadowVolumes();
+#endif
+
 /** Cache for property window queries*/
 extern class FPropertyWindowDataCache* GPropertyWindowDataCache;
 
@@ -97,9 +102,9 @@ enum EAIFunctions
 /*-----------------------------------------------------------------------------
 	FaceFX support.
 -----------------------------------------------------------------------------*/
-#if WITH_FACEFX
-#	include "UnFaceFXSupport.h"
-#endif // WITH_FACEFX
+#if WITH_FACEFX_SDK
+#	include "UnFaceFX.h"
+#endif // WITH_FACEFX_SDK
 
 /**
  * Engine stats
@@ -338,8 +343,8 @@ namespace physx
 
 #define ENUMS_ONLY 1
 #include "EngineBaseClasses.h"
-#include "EngineClasses.h"
-#include "EngineTextureClasses.h"
+#include "EngineClassesProfile.h"
+#include "EngineTextureClassesProfile.h"
 #include "EngineSceneClasses.h"
 #undef ENUMS_ONLY
 
@@ -347,6 +352,12 @@ namespace physx
 	Engine public includes.
 -----------------------------------------------------------------------------*/
 struct FURL;
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#define AUTOGENERATE_NAME(Name) extern FName ENGINE_##Name;
+#include "EngineRetailNames.inl"
+#undef AUTOGENERATE_NAME
+#endif
 
 #define NO_ENUMS 1
 #include "EngineBaseClasses.h"				// Types needed by the renderer and script
@@ -402,22 +413,22 @@ struct FURL;
 #include "UnInterpolation.h"				// Matinee.
 #include "GenericOctreePublic.h"			// Generic octree public defines
 #define NO_ENUMS 1
-#include "EngineClasses.h"					// All actor classes.
-#include "EngineTextureClasses.h"
+#include "EngineClassesProfile.h"					// All actor classes.
+#include "EngineTextureClassesProfile.h"
 #include "EngineSceneClasses.h"
 #undef NO_ENUMS
-#include "EngineCameraClasses.h"
-#include "EngineControllerClasses.h"
+#include "EngineCameraClassesProfile.h"
+#include "EngineControllerClassesProfile.h"
 #include "EnginePawnClasses.h"
 #include "EngineLightClasses.h"
 #include "EngineSkeletalMeshClasses.h"
-#include "EngineReplicationInfoClasses.h"
+#include "EngineReplicationInfoClassesProfile.h"
 #include "UnLightMap.h"						// Light-maps.
 #include "UnShadowMap.h"					// Shadow-maps.
 #include "UnModel.h"						// Model class.
 #include "UnPrefab.h"						// Prefabs.
 #include "UnPhysic.h"						// Physics constants
-#include "EngineGameEngineClasses.h"		// Main Unreal engine declarations
+#include "EngineGameEngineClassesProfile.h"		// Main Unreal engine declarations
 #include "UnLevel.h"						// Level object.
 #include "UnWorld.h"						// World object.
 #include "UnKeys.h"							// Key name definitions.

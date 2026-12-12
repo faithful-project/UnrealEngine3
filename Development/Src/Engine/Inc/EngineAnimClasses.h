@@ -174,8 +174,12 @@ enum EBoneControlSpace
     BCS_ParentBoneSpace     =3,
     BCS_BoneSpace           =4,
     BCS_OtherBoneSpace      =5,
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    BCS_MAX                 =6,
+#else
     BCS_BaseMeshSpace       =6,
     BCS_MAX                 =7,
+#endif
 };
 #define FOREACH_ENUM_EBONECONTROLSPACE(op) \
     op(BCS_WorldSpace) \
@@ -184,7 +188,12 @@ enum EBoneControlSpace
     op(BCS_ParentBoneSpace) \
     op(BCS_BoneSpace) \
     op(BCS_OtherBoneSpace) \
-    op(BCS_BaseMeshSpace) 
+    FOREACH_ENUM_EBONECONTROLSPACE_EXTRA(op)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    #define FOREACH_ENUM_EBONECONTROLSPACE_EXTRA(op)
+#else
+    #define FOREACH_ENUM_EBONECONTROLSPACE_EXTRA(op) op(BCS_BaseMeshSpace)
+#endif
 enum ESplineControlRotMode
 {
     SCR_NoChange            =0,
@@ -214,6 +223,77 @@ enum ESplineControlRotMode
 #define ENABLE_DECLARECLASS_MACRO 1
 #include "UnObjBas.h"
 #undef ENABLE_DECLARECLASS_MACRO
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+class ASkeletalMeshActor : public AActor
+{
+public:
+	//## BEGIN PROPS SkeletalMeshActor
+	class USkeletalMeshComponent* SkeletalMeshComponent;
+	class ULightEnvironmentComponent* LightEnvironment;
+	class UAudioComponent* FacialAudioComp;
+	class USkeletalMesh* ReplicatedMesh;
+	FLOAT LOILookAtDelay;
+	FLOAT LOIProximityDelay;
+	FLOAT LOIMinDuration;
+	FLOAT LOIDistance;
+	BITFIELD LOIUse2DDistance:1;
+	TArrayNoInit<FName> LOIGroups;
+	class UTdLOIAddOnObject* TdLOIAddOn;
+	//## END PROPS SkeletalMeshActor
+
+	DECLARE_CLASS(ASkeletalMeshActor,AActor,0,Engine)
+
+	virtual void TickSpecial(FLOAT DeltaSeconds);
+	virtual void PreviewBeginAnimControl(class UInterpGroup* InInterpGroup);
+	virtual void PreviewSetAnimPosition(FName SlotName, INT ChannelIndex, FName InAnimSeqName, FLOAT InPosition, UBOOL bLooping, UBOOL bFireNotifies, UBOOL bEnableRootMotion, FLOAT DeltaTime);
+	virtual void PreviewFinishAnimControl(class UInterpGroup* InInterpGroup);
+	virtual void PreviewUpdateFaceFX(UBOOL bForceAnim, const FString& GroupName, const FString& SeqName, FLOAT InPosition);
+	virtual void PreviewActorPlayFaceFX(const FString& GroupName, const FString& SeqName, class USoundCue* InSoundCue);
+	virtual void PreviewActorStopFaceFX();
+	virtual UAudioComponent* PreviewGetFaceFXAudioComponent();
+	virtual class UFaceFXAsset* PreviewGetActorFaceFXAsset();
+#if WITH_EDITOR
+	virtual void CheckForErrors();
+#endif
+
+protected:
+	void RefreshPreviewPose();
+};
+
+class ASkeletalMeshActorMAT : public ASkeletalMeshActor
+{
+public:
+	//## BEGIN PROPS SkeletalMeshActorMAT
+	TArrayNoInit<class UAnimNodeSlot*> SlotNodes;
+	//## END PROPS SkeletalMeshActorMAT
+
+	DECLARE_CLASS(ASkeletalMeshActorMAT,ASkeletalMeshActor,0,Engine)
+
+	virtual void GetAnimControlSlotDesc(TArray<struct FAnimSlotDesc>& OutSlotDescs);
+	virtual void PreviewBeginAnimControl(class UInterpGroup* InInterpGroup);
+	virtual void PreviewSetAnimPosition(FName SlotName, INT ChannelIndex, FName InAnimSeqName, FLOAT InPosition, UBOOL bLooping, UBOOL bFireNotifies, UBOOL bEnableRootMotion, FLOAT DeltaTime);
+	virtual void PreviewSetAnimWeights(TArray<FAnimSlotInfo>& SlotInfos);
+	virtual void PreviewFinishAnimControl(class UInterpGroup* InInterpGroup);
+	virtual void PreviewSetMorphWeight(FName MorphNodeName, FLOAT MorphWeight);
+	virtual void PreviewSetSkelControlScale(FName SkelControlName, FLOAT Scale);
+
+	DECLARE_FUNCTION(execMAT_BeginAnimControl);
+	DECLARE_FUNCTION(execMAT_SetAnimPosition);
+	DECLARE_FUNCTION(execMAT_SetAnimWeights);
+	DECLARE_FUNCTION(execMAT_FinishAnimControl);
+	DECLARE_FUNCTION(execMAT_SetMorphWeight);
+	DECLARE_FUNCTION(execMAT_SetSkelControlScale);
+
+private:
+	void MAT_BeginAnimControl(const TArray<class UAnimSet*>& InAnimSets);
+	void MAT_SetAnimPosition(FName SlotName, INT ChannelIndex, FName InAnimSeqName, FLOAT InPosition, UBOOL bFireNotifies, UBOOL bLooping);
+	void MAT_SetAnimWeights(const TArray<FAnimSlotInfo>& SlotInfos);
+	void MAT_FinishAnimControl();
+	void MAT_SetMorphWeight(FName MorphNodeName, FLOAT MorphWeight);
+	void MAT_SetSkelControlScale(FName SkelControlName, FLOAT Scale);
+};
+#else
 
 struct FSkelMeshActorControlTarget
 {
@@ -470,6 +550,7 @@ public:
 	/** Called each from while the Matinee action is running, to set the animation weights for the actor. */
 	virtual void SetAnimWeights( const TArray<struct FAnimSlotInfo>& SlotInfos );
 };
+#endif
 
 struct FActorToLookAt
 {
@@ -566,10 +647,12 @@ struct FAnimNotifyEvent
 {
     FLOAT Time;
     class UAnimNotify* Notify;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || defined(UE3_RETAIL_NATIVE_LOOKUP)
     FName Comment;
-#endif // WITH_EDITORONLY_DATA
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT Duration;
+#endif
 
     /** Constructors */
     FAnimNotifyEvent() {}
@@ -664,6 +747,29 @@ class UAnimSequence : public UObject
 {
 public:
     //## BEGIN PROPS AnimSequence
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FName SequenceName;
+    TArrayNoInit<FAnimNotifyEvent> Notifies;
+    FLOAT SequenceLength;
+    INT NumFrames;
+    FLOAT RateScale;
+    BITFIELD bNoLoopingInterpolation:1;
+    BITFIELD bIgnoreInitialRootOffset:1;
+    BITFIELD bUsesHiMem:1;
+    TArrayNoInit<FRawAnimSequenceTrack> RawAnimData;
+    TArrayNoInit<FTranslationTrack> TranslationData;
+    TArrayNoInit<FRotationTrack> RotationData;
+    class UAnimationCompressionAlgorithm* CompressionScheme;
+    BYTE TranslationCompressionFormat;
+    BYTE RotationCompressionFormat;
+    SCRIPT_ALIGN;
+    TArrayNoInit<INT> CompressedTrackOffsets;
+    TArrayNoInit<BYTE> CompressedByteStream;
+    const INT* CompressedOffsetPtr;
+    const BYTE* CompressedStreamPtr;
+    INT CompressedStreamSize;
+    INT LapsMirror;
+#else
     FName SequenceName;
     TArrayNoInit<struct FAnimNotifyEvent> Notifies;
     TArrayNoInit<class UAnimMetaData*> MetaData;
@@ -705,8 +811,10 @@ public:
     INT CompressCommandletVersion;
 #endif // WITH_EDITORONLY_DATA
     FLOAT UseScore;
+#endif
     //## END PROPS AnimSequence
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     virtual FLOAT GetNotifyTimeByClass(class UClass* NotifyClass,FLOAT PlayRate=1.000000,FLOAT StartPosition=-1.000000,class UAnimNotify** out_Notify=NULL,FLOAT* out_Duration=NULL);
     DECLARE_FUNCTION(execGetNotifyTimeByClass)
     {
@@ -718,6 +826,7 @@ public:
         P_FINISH;
         *(FLOAT*)Result=this->GetNotifyTimeByClass(NotifyClass,PlayRate,StartPosition,pout_Notify ? &out_Notify : NULL,pout_Duration ? &out_Duration : NULL);
     }
+#endif
     DECLARE_CLASS(UAnimSequence,UObject,0,Engine)
     static const TCHAR* StaticConfigName() {return TEXT("Engine");}
 
@@ -728,6 +837,10 @@ public:
 	virtual void PostLoad();
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 	virtual void BeginDestroy();
+#if UE3_RETAIL_TD
+	UBOOL DecodeCompressedRawTracks(TArray<FRawAnimSequenceTrack>& Tracks) const;
+	UBOOL RebuildCompressedRawTracks();
+#endif
 
 	/**
 	 * Used by various commandlets to purge editor only and platform-specific data from various objects
@@ -945,6 +1058,9 @@ public:
 	UBOOL Reduce(class UAnimSet* AnimSet, class USkeletalMesh* SkelMesh, UBOOL bOutput);
 
 protected:
+#if UE3_RETAIL_TD
+	friend class UAnimSequence;
+#endif
 	/**
 	 * Implemented by child classes, this function reduces the number of keyframes in
 	 * the specified sequence, given the specified skeleton (if needed).
@@ -1469,7 +1585,7 @@ class UAnimNotify : public UObject
 {
 public:
     //## BEGIN PROPS AnimNotify
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FColor NotifyColor;
 #endif // WITH_EDITORONLY_DATA
     //## END PROPS AnimNotify
@@ -1477,6 +1593,7 @@ public:
     DECLARE_ABSTRACT_CLASS(UAnimNotify,UObject,0,Engine)
 	// AnimNotify interface.
 	virtual void Notify( class UAnimNodeSequence* NodeSeq ) {}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void NotifyTick( class UAnimNodeSequence* NodeSeq, FLOAT AnimCurrentTime, FLOAT AnimTimeStep, FLOAT InTotalDuration ) {}
 	virtual void NotifyEnd( class UAnimNodeSequence* NodeSeq, FLOAT AnimCurrentTime ) {}
 
@@ -1500,6 +1617,7 @@ public:
 	 *	@param	OwnerEvent		The FAnimNotifyEvent that 'owns' this AnimNotify.
 	 */
 	virtual void AnimNotifyEventChanged(class UAnimNodeSequence* NodeSeq, FAnimNotifyEvent* OwnerEvent) {}
+#endif
 };
 
 class UAnimNotify_CameraEffect : public UAnimNotify
@@ -1549,7 +1667,9 @@ public:
     DECLARE_CLASS(UAnimNotify_Footstep,UAnimNotify,0,Engine)
 	// AnimNotify interface.
 	virtual void Notify( class UAnimNodeSequence* NodeSeq );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual FString GetEditorComment() { return (FootDown == 0) ? TEXT("Left Footstep") : TEXT("Right Footstep"); }
+#endif
 };
 
 class UAnimNotify_ForceField : public UAnimNotify
@@ -1623,18 +1743,23 @@ class UAnimNotify_Script : public UAnimNotify
 public:
     //## BEGIN PROPS AnimNotify_Script
     FName NotifyName;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FName NotifyTickName;
     FName NotifyEndName;
+#endif
     //## END PROPS AnimNotify_Script
 
     DECLARE_CLASS(UAnimNotify_Script,UAnimNotify,0,Engine)
 	// AnimNotify interface.
 	virtual void Notify( class UAnimNodeSequence* NodeSeq );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void NotifyTick( class UAnimNodeSequence* NodeSeq, FLOAT AnimCurrentTime, FLOAT AnimTimeStep, FLOAT InTotalDuration );
 	virtual void NotifyEnd( class UAnimNodeSequence* NodeSeq, FLOAT AnimCurrentTime );
 	virtual FString GetEditorComment() { return (NotifyName == NAME_None) ? TEXT("Script") : NotifyName.ToString(); }
+#endif
 };
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 struct AnimNotify_Scripted_eventNotifyEnd_Parms
 {
     class AActor* Owner;
@@ -1643,6 +1768,7 @@ struct AnimNotify_Scripted_eventNotifyEnd_Parms
     {
     }
 };
+#endif
 struct AnimNotify_Scripted_eventNotify_Parms
 {
     class AActor* Owner;
@@ -1657,6 +1783,7 @@ public:
     //## BEGIN PROPS AnimNotify_Scripted
     //## END PROPS AnimNotify_Scripted
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     void eventNotifyEnd(class AActor* Owner,class UAnimNodeSequence* AnimSeqInstigator)
     {
         AnimNotify_Scripted_eventNotifyEnd_Parms Parms(EC_EventParm);
@@ -1664,6 +1791,7 @@ public:
         Parms.AnimSeqInstigator=AnimSeqInstigator;
         ProcessEvent(FindFunctionChecked(ENGINE_NotifyEnd),&Parms);
     }
+#endif
     void eventNotify(class AActor* Owner,class UAnimNodeSequence* AnimSeqInstigator)
     {
         AnimNotify_Scripted_eventNotify_Parms Parms(EC_EventParm);
@@ -1674,7 +1802,9 @@ public:
     DECLARE_ABSTRACT_CLASS(UAnimNotify_Scripted,UAnimNotify,0,Engine)
 	// AnimNotify interface.
 	virtual void Notify( class UAnimNodeSequence* NodeSeq );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void NotifyEnd( class UAnimNodeSequence* NodeSeq, FLOAT AnimCurrentTime );
+#endif
 };
 
 class UAnimNotify_PawnMaterialParam : public UAnimNotify_Scripted
@@ -1717,18 +1847,24 @@ public:
     //## BEGIN PROPS AnimNotify_Sound
     class USoundCue* SoundCue;
     BITFIELD bFollowActor:1;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BITFIELD bIgnoreIfActorHidden:1;
+#endif
     FName BoneName;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT PercentToPlay;
     FLOAT VolumeMultiplier;
     FLOAT PitchMultiplier;
+#endif
     //## END PROPS AnimNotify_Sound
 
     DECLARE_CLASS(UAnimNotify_Sound,UAnimNotify,0,Engine)
 	// AnimNotify interface.
 	virtual void Notify( class UAnimNodeSequence* NodeSeq );
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual FString GetEditorComment() { return TEXT("Snd"); }
+#endif
 };
 
 struct FTrailSocketSamplePoint
@@ -1866,6 +2002,12 @@ public:
 	UBOOL IsSetupValid(class UAnimNodeSequence* NodeSeq);
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+using FAnimGraphSelection = TArray<UObject*>;
+#else
+using FAnimGraphSelection = TArray<class UAnimObject*>;
+#endif
+
 class UAnimObject : public UObject
 {
 public:
@@ -1893,7 +2035,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight) {}
+	virtual void DrawNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight) {}
 	/** Called after (copy/)pasted - reset values or re-link if needed**/
 	virtual void OnPaste() {};
 
@@ -1924,10 +2066,41 @@ struct AnimNode_eventOnInit_Parms
     {
     }
 };
-class UAnimNode : public UAnimObject
+#include "UnPackedBoneAtom.h"
+
+class UAnimNode : public
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    UObject
+#else
+    UAnimObject
+#endif
 {
 public:
     //## BEGIN PROPS AnimNode
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FName ClassName;
+    class USkeletalMeshComponent* SkelComponent;
+    TArrayNoInit<class UAnimNodeBlendBase*> ParentNodes;
+    FName NodeName;
+    TArrayNoInit<FAnimNodeBoneAtom> CachedBoneAtoms;
+    FAnimNodeBoneAtom CachedRootMotionDelta;
+    INT bCachedHasRootMotion;
+    BITFIELD bRelevant:1;
+    BITFIELD bJustBecameRelevant:1;
+    BITFIELD bSkipTickWhenZeroWeight:1;
+    BITFIELD bTickDuringPausedAnims:1;
+    INT NodeTickTag;
+    INT NodeCachedAtomsTag;
+    FLOAT NodeTotalWeight;
+    FLOAT TotalWeightAccumulator;
+    INT DrawWidth;
+    INT DrawHeight;
+    INT NodePosX;
+    INT NodePosY;
+    INT OutDrawY;
+    INT InstanceVersionNumber;
+    INT SearchTag;
+#else
     BITFIELD bRelevant:1;
     BITFIELD bJustBecameRelevant:1;
     BITFIELD bTickDuringPausedAnims:1;
@@ -1954,12 +2127,15 @@ public:
 #if WITH_EDITORONLY_DATA
     TArrayNoInit<FCurveKey> LastUpdatedAnimMorphKeys;
 #endif // WITH_EDITORONLY_DATA
+#endif
     //## END PROPS AnimNode
 
     class UAnimNode* FindAnimNode(FName InNodeName);
     virtual void PlayAnim(UBOOL bLoop=FALSE,FLOAT Rate=1.000000,FLOAT StartTime=0.000000);
     virtual void StopAnim();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     virtual void ReplayAnim();
+#endif
     DECLARE_FUNCTION(execFindAnimNode)
     {
         P_GET_NAME(InNodeName);
@@ -1979,11 +2155,13 @@ public:
         P_FINISH;
         this->StopAnim();
     }
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execReplayAnim)
     {
         P_FINISH;
         this->ReplayAnim();
     }
+#endif
     void eventOnCeaseRelevant()
     {
         ProcessEvent(FindFunctionChecked(ENGINE_OnCeaseRelevant),NULL);
@@ -1996,7 +2174,11 @@ public:
     {
         ProcessEvent(FindFunctionChecked(ENGINE_OnInit),NULL);
     }
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    DECLARE_ABSTRACT_CLASS(UAnimNode,UObject,0,Engine)
+#else
     DECLARE_ABSTRACT_CLASS(UAnimNode,UAnimObject,0,Engine)
+#endif
 	UAnimNode * GetAnimNode() { return this;}
 	// UAnimNode interface
 
@@ -2005,10 +2187,16 @@ public:
 	/** Deferred Initialization, called only when the node is relevant in the tree. */
 	virtual void DeferredInitAnim() {}
 	/** Call DeferredInitAnim() if the node required it. Recurses through the Tree. Increase UAnimNode::CurrentSeachTag before calling. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void CallDeferredInitAnim();
+#endif
 
 	/** AnimSets have been updated, update all animations */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void AnimSetsUpdated();
+#else
 	virtual void AnimSetsUpdated() {}
+#endif
 
 	/**
 	 *	Called just after a node has been copied from its AnimTreeTemplate version.
@@ -2019,7 +2207,9 @@ public:
 	/** 
 	 *  Called when we need to reset our values to the source. This is called on a node that already has all pointers set up correctly
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void ResetAnimNodeToSource(UAnimNode *SourceNode);
+#endif
 
 	/**
 	 *	Update this node, then call TickAnim on all children.
@@ -2027,6 +2217,10 @@ public:
 	 *	@param TotalWeight		The eventual weight that this node will have in the final blend. This is the multiplication of weights of all nodes above this one.
 	 */
 	virtual	void	TickAnim(FLOAT DeltaSeconds) {}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void PreTickAnim() {}
+	virtual void PostTickAnim() {}
+#endif
 
 	/** Parent node is requesting a blend out. Give node a chance to delay that. */
 	virtual UBOOL	CanBlendOutFrom() { return TRUE; }
@@ -2046,7 +2240,9 @@ public:
 	/** Return an array with all UAnimNodeSequence childs, including this node. */
 	void GetAnimSeqNodes(TArray<UAnimNodeSequence*>& Nodes, FName InSynchGroupName=NAME_None);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void BuildParentNodesArray();
+#endif
 	/** Used for building array of AnimNodes in 'tick' order - that is, all parents of a node are added to array before it. */
 	virtual void BuildTickArray(TArray<UAnimNode*>& OutTickArray) {}
 
@@ -2100,8 +2296,10 @@ public:
 	virtual void SetPosition( FLOAT NewTime, UBOOL bFireNotifies ) {}
 
 	/** Override these functions to disable loading of editor only nodes */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual UBOOL NeedsLoadForClient() const;
 	virtual UBOOL NeedsLoadForServer() const;
+#endif
 
 	/// ANIMTREE EDITOR
 
@@ -2112,7 +2310,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight) { DrawAnimNode(Canvas, SelectedNodes, bShowWeight); }
+	virtual void DrawNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight) { DrawAnimNode(Canvas, SelectedNodes, bShowWeight); }
 	
 	/**
 	 * Draws this anim node in the AnimTreeEditor.
@@ -2121,7 +2319,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawAnimNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight) {}
+	virtual void DrawAnimNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight) {}
 
 	/** Return title to display for this Node in the AnimTree editor. */
 	virtual FString GetNodeTitle() { return TEXT(""); }
@@ -2185,6 +2383,13 @@ struct FAnimBlendChild
     FName Name;
     class UAnimNode* Anim;
     FLOAT Weight;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FLOAT TotalWeight;
+    INT bHasRootMotion;
+    FAnimNodeBoneAtom RootMotion;
+    BITFIELD bMirrorSkeleton:1;
+    INT DrawY;
+#else
     FLOAT BlendWeight;
     BITFIELD bMirrorSkeleton:1;
     BITFIELD bIsAdditive:1;
@@ -2193,6 +2398,7 @@ struct FAnimBlendChild
 #else
     SCRIPT_ALIGN;
 #endif // WITH_EDITORONLY_DATA
+#endif
 
     /** Constructors */
     FAnimBlendChild() {}
@@ -2209,24 +2415,36 @@ public:
     TArrayNoInit<struct FAnimBlendChild> Children;
     BITFIELD bFixNumChildren:1;
     SCRIPT_ALIGN;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BYTE BlendType;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS AnimNodeBlendBase
 
     virtual void PlayAnim(UBOOL bLoop=FALSE,FLOAT Rate=1.000000,FLOAT StartTime=0.000000);
     virtual void StopAnim();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     virtual void ReplayAnim();
+#endif
     DECLARE_ABSTRACT_CLASS(UAnimNodeBlendBase,UAnimNode,0,Engine)
 	/** Call DeferredInitAnim() if the node required it. Recurses through the Tree. Increase UAnimNode::CurrentSeachTag before calling. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void CallDeferredInitAnim();
+#endif
 
 	// UAnimNode interface
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void InitAnim(USkeletalMeshComponent* MeshComp,UAnimNodeBlendBase* Parent);
+	virtual void AnimSetsUpdated();
+#endif
 	virtual	void TickAnim(FLOAT DeltaSeconds);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void BuildParentNodesArray();
+#endif
 	virtual void BuildTickArray(TArray<UAnimNode*>& OutTickArray);
 
-	FORCEINLINE FLOAT	GetBlendWeight(FLOAT ChildWeight);
+	FLOAT	GetBlendWeight(FLOAT ChildWeight);
 	FORCEINLINE void	SetBlendTypeWeights();
 	virtual void GetBoneAtoms(FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
 	virtual void GetChildBoneAtoms( INT ChildIdx, FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys );
@@ -2244,7 +2462,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawAnimNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight);
+	virtual void DrawAnimNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight);
 	virtual FString GetNodeTitle();
 
 	virtual FIntPoint GetConnectionLocation(INT ConnType, INT ConnIndex);
@@ -2280,7 +2498,9 @@ public:
 	 * 
 	 * @return	Number of new addition to OutCurveKeys
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual INT BlendCurveWeights(const FArrayCurveKeyArray& InChildrenCurveKeys, FCurveKeyArray& OutCurveKeys);
+#endif
 
 protected:
 	/** 
@@ -2413,7 +2633,20 @@ public:
 
 struct FAimTransform
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FLOAT Quaternion[4];
+
+    FQuat GetRotation() const { return FQuat(Quaternion[0], Quaternion[1], Quaternion[2], Quaternion[3]); }
+    void SetRotation(const FQuat& Rotation)
+    {
+        Quaternion[0] = Rotation.X;
+        Quaternion[1] = Rotation.Y;
+        Quaternion[2] = Rotation.Z;
+        Quaternion[3] = Rotation.W;
+    }
+#else
     FQuat Quaternion;
+#endif
     FVector Translation;
 
     /** Constructors */
@@ -2477,12 +2710,18 @@ public:
     FVector2D AngleOffset;
     BITFIELD bForceAimDir:1;
     BITFIELD bBakeFromAnimations:1;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BITFIELD bPassThroughWhenNotRendered:1;
     BITFIELD bSynchronizeNodesInEditor:1;
+#endif
     INT PassThroughAtOrAboveLOD;
     BYTE ForcedAimDir;
     TArrayNoInit<BYTE> RequiredBones;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    TArrayNoInit<INT> BoneToAimCpnt;
+#else
     TArrayNoInit<BYTE> AimCpntIndexLUT;
+#endif
     class UAnimNodeAimOffset* TemplateNode;
     TArrayNoInit<struct FAimOffsetProfile> Profiles;
     INT CurrentProfileIndex;
@@ -2505,8 +2744,12 @@ public:
     DECLARE_CLASS(UAnimNodeAimOffset,UAnimNodeBlendBase,0,Engine)
 	// UObject interface
 	virtual void		PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void InitAnim(USkeletalMeshComponent* MeshComp, UAnimNodeBlendBase* Parent);
+#else
 	/** Deferred Initialization, called only when the node is relevant in the tree. */
 	virtual void        DeferredInitAnim();
+#endif
 
 	/** Used to save pointer to AimOffset node in package, to avoid duplicating profile data. */
 	virtual void		PostAnimNodeInstance(UAnimNode* SourceNode, TMap<UAnimNode*,UAnimNode*>& SrcToDestNodeMap);
@@ -2557,7 +2800,9 @@ public:
 	virtual ESliderType GetSliderType(INT InIndex) const { return ST_2D; }
 	virtual FLOAT		GetSliderPosition(INT SliderIndex, INT ValueIndex);
 	virtual void		HandleSliderMove(INT SliderIndex, INT ValueIndex, FLOAT NewSliderValue);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void		SynchronizeNodesInEditor();
+#endif
 	virtual FString		GetSliderDrawValue(INT SliderIndex);
 
 	/** Utility functions to ease off Casting */
@@ -2571,8 +2816,10 @@ public:
     FLOAT Child2Weight;
     FLOAT Child2WeightTarget;
     FLOAT BlendTimeToGo;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bSkipBlendWhenNotRendered:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS AnimNodeBlend
 
     virtual void SetBlendTarget(FLOAT BlendTarget,FLOAT BlendTime);
@@ -2614,21 +2861,33 @@ class UAnimNodeBlendPerBone : public UAnimNodeBlend
 public:
     //## BEGIN PROPS AnimNodeBlendPerBone
     BITFIELD bForceLocalSpaceBlend:1;
+#if UE3_RETAIL_NATIVE_LOOKUP
+    BITFIELD bOnlyJointsBelowParent:1;
+#endif
     TArrayNoInit<FName> BranchStartBoneName;
     TArrayNoInit<FLOAT> Child2PerBoneWeight;
     TArrayNoInit<BYTE> LocalToCompReqBones;
     //## END PROPS AnimNodeBlendPerBone
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
     virtual void SetBlendTarget(FLOAT BlendTarget,FLOAT BlendTime);
+#endif
     DECLARE_CLASS(UAnimNodeBlendPerBone,UAnimNodeBlend,0,Engine)
 	/** Do any initialisation, and then call InitAnim on all children. Should not discard any existing anim state though. */
 	virtual void InitAnim(USkeletalMeshComponent* meshComp, UAnimNodeBlendBase* Parent);
-	// AnimNode interface
-	virtual	void TickAnim(FLOAT DeltaSeconds);
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	virtual void TickAnim(FLOAT DeltaSeconds);
+#endif
 	// AnimNode interface
 	virtual void GetBoneAtoms(FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#if UE3_RETAIL_NATIVE_LOOKUP
+protected:
+	virtual void UpdateChildWeight(INT ChildIndex) override;
+	void BuildWeightList();
+#else
 	virtual void BuildWeightList();
+#endif
 };
 
 class UAnimNodeCrossfader : public UAnimNodeBlend
@@ -2664,6 +2923,38 @@ class UAnimNodeSequence : public UAnimNode
 {
 public:
     //## BEGIN PROPS AnimNodeSequence
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FName AnimSeqName;
+    FLOAT Rate;
+    BITFIELD bPlaying:1;
+    BITFIELD bLooping:1;
+    BITFIELD bCauseActorAnimEnd:1;
+    BITFIELD bCauseActorAnimPlay:1;
+    BITFIELD bUseLegRotationHack2:1;
+    BITFIELD bZeroRootRotation:1;
+    BITFIELD bZeroRootTranslation:1;
+    BITFIELD bDisableWarningWhenAnimNotFound:1;
+    BITFIELD bNoNotifies:1;
+    BITFIELD bForceRefposeWhenNotPlaying:1;
+    BITFIELD bIgnoreRootOffset:1;
+    BITFIELD bIsIssuingNotifies:1;
+    BITFIELD bForceAlwaysSlave:1;
+    BITFIELD bForceAlwaysMaster:1;
+    BITFIELD bSynchronize:1;
+    BITFIELD bShowTimeLineSlider:1;
+    FMatrix AdjustForLegRotationSpaceHack;
+    FLOAT CurrentTime;
+    FLOAT PreviousTime;
+    class UAnimSequence* AnimSeq;
+    INT AnimLinkupIndex;
+    FLOAT NotifyWeightThreshold;
+    FName SynchGroupName;
+    FLOAT SynchPosOffset;
+    class UTexture2D* DebugTrack;
+    class UTexture2D* DebugCarat;
+    BYTE RootBoneOption[3];
+    BYTE RootRotationOption[3];
+#else
     FName AnimSeqName;
     FLOAT Rate;
     BITFIELD bPlaying:1;
@@ -2702,12 +2993,23 @@ public:
     BYTE RootBoneOption[3];
     BYTE RootRotationOption[3];
     TArrayNoInit<class USkelControlBase*> MetaDataSkelControlList;
+#endif
     //## END PROPS AnimNodeSequence
 
     virtual void SetAnim(FName Sequence);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    DECLARE_FUNCTION(execFindNormalizedPositionFromGroupRelativePosition)
+    {
+        P_GET_FLOAT(GroupRelativePosition);
+        P_FINISH;
+        *(FLOAT*)Result=this->FindGroupRelativePosition(GroupRelativePosition);
+    }
+#endif
     virtual void PlayAnim(UBOOL bLoop=FALSE,FLOAT InRate=1.000000,FLOAT StartTime=0.000000);
     virtual void StopAnim();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     virtual void ReplayAnim();
+#endif
     virtual void SetPosition(FLOAT NewTime,UBOOL bFireNotifies);
     virtual FLOAT GetNormalizedPosition() const;
     virtual FLOAT FindGroupRelativePosition(FLOAT GroupRelativePosition) const;
@@ -2788,18 +3090,26 @@ public:
 protected:
 	// Internal
 	/** Returns the camera associated with the skelmesh's owner, if any. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	ACamera* GetPlayerCamera() const;
+#endif
 
 public:
 	// UObject interface
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void BeginDestroy();
+#endif
 
 	// AnimNode interface
 	virtual void InitAnim( USkeletalMeshComponent* meshComp, UAnimNodeBlendBase* Parent );
 	/** Deferred Initialization, called only when the node is relevant in the tree. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void DeferredInitAnim();
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void ResetAnimNodeToSource(UAnimNode *SourceNode);
+#endif
     virtual UBOOL GetCachedResults(FBoneAtomArray& OutAtoms, FBoneAtom& OutRootMotionDelta, INT& bOutHasRootMotion, FCurveKeyArray& OutCurveKeys, INT NumDesiredBones);
     virtual UBOOL ShouldSaveCachedResults();
 	void ConditionalClearCachedData();
@@ -2808,7 +3118,9 @@ public:
 	 *	This is to avoid keeping cached result on memory once it ticks. 
 	 *	It will release cache result if this returns FALSE
 	 **/
-	virtual UBOOL ShouldKeepCachedResult();	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual UBOOL ShouldKeepCachedResult();
+#endif	
 
 	/** AnimSets have been updated, update all animations */
 	virtual void AnimSetsUpdated();
@@ -2823,12 +3135,16 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawAnimNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight);
+	virtual void DrawAnimNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight);
 	virtual FString GetNodeTitle();
 
 	// AnimNodeSequence interface
 	void GetAnimationPose(UAnimSequence* InAnimSeq, INT& InAnimLinkupIndex, FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	void ExtractRootMotion(UAnimSequence* InAnimSeq, const INT& TrackIndex, FBoneAtom& CurrentFrameAtom,
+		FBoneAtom& DeltaMotionAtom, INT& bHasRootMotion) const;
+#else
 	// Extract root motion for animation using a specified start and end time
 	void ExtractRootMotionUsingSpecifiedTimespan (UAnimSequence* InAnimSeq, const INT &TrackIndex, FBoneAtom& RootBoneAtom, FBoneAtom& RootBoneAtomDeltaMotion, INT& bHasRootMotion, FLOAT StartTime, FLOAT EndTime) const;
 
@@ -2839,9 +3155,14 @@ public:
 	{
 		ExtractRootMotionUsingSpecifiedTimespan(InAnimSeq, TrackIndex, RootBoneAtom, RootBoneAtomDeltaMotion, bHasRootMotion, PreviousTime, CurrentTime); 
 	}
+#endif
 
 	/** Advance animation time. Take care of issuing notifies, looping and so on */
+	#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void AdvanceBy(FLOAT MoveDelta, FLOAT DeltaSeconds, UBOOL bFireNotifies);
+#else
 	void AdvanceBy(FLOAT MoveDelta, FLOAT DeltaSeconds, UBOOL bFireNotifies);
+#endif
 
 	/** Issue any notifies that are passed when moving from the current position to DeltaSeconds in the future. Called from TickAnim. */
 	void IssueNotifies(FLOAT DeltaSeconds);
@@ -2876,12 +3197,16 @@ public:
 	virtual void OnCeaseRelevant();
 
 	/** Starts playing any camera anim we want to play in conjunction with this anim. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void StartCameraAnim();
+#endif
 	/** Stops playing any active camera anim playing in conjunction with this anim. */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void StopCameraAnim();
+#endif
 
 	/** Update animation usage **/
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void UpdateAnimationUsage( FLOAT DeltaSeconds );
 #endif	//#if !FINAL_RELEASE
 
@@ -2944,9 +3269,11 @@ public:
     FLOAT DirDegreesPerSecond;
     FLOAT DirAngle;
     INT SingleAnimAtOrAboveLOD;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     FRotator RotationOffset;
     BITFIELD bUseAcceleration:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS AnimNodeBlendDirectional
 
     DECLARE_CLASS(UAnimNodeBlendDirectional,UAnimNodeBlendBase,0,Engine)
@@ -2967,12 +3294,14 @@ public:
     FLOAT BlendTimeToGo;
     INT ActiveChildIndex;
     BITFIELD bPlayActiveChild:1;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BITFIELD bForceChildFullWeightWhenBecomingRelevant:1;
     BITFIELD bSkipBlendWhenNotRendered:1;
     FLOAT SliderPosition;
 #if WITH_EDITORONLY_DATA
     INT EditorActiveChildIndex;
 #endif // WITH_EDITORONLY_DATA
+#endif
     //## END PROPS AnimNodeBlendList
 
     virtual void SetActiveChild(INT ChildIndex,FLOAT BlendTime);
@@ -2984,19 +3313,25 @@ public:
         this->SetActiveChild(ChildIndex,BlendTime);
     }
     DECLARE_CLASS(UAnimNodeBlendList,UAnimNodeBlendBase,0,Engine)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// UObject interface
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#endif
 
 	// AnimNode interface
 	virtual void InitAnim( USkeletalMeshComponent* meshComp, UAnimNodeBlendBase* Parent );
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void ResetAnimNodeToSource(UAnimNode *SourceNode);
+#endif
 	virtual	void TickAnim(FLOAT DeltaSeconds);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// AnimTree editor interface
 	virtual INT GetNumSliders() const { return 1; }
 	virtual FLOAT GetSliderPosition(INT SliderIndex, INT ValueIndex);
 	virtual void HandleSliderMove(INT SliderIndex, INT ValueIndex, FLOAT NewSliderValue);
 	virtual FString GetSliderDrawValue(INT SliderIndex);
+#endif
 
 	// AnimNodeBlendBase interface
 	virtual void OnAddChild(INT ChildNum);
@@ -3004,7 +3339,12 @@ public:
 
 	// AnimNodeBlendList interface
 	/** Called after (copy/)pasted - reset values or re-link if needed**/
-	virtual void OnPaste();	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void OnPaste();
+#else
+protected:
+	void ResetTargetWeights();
+#endif
 
 };
 
@@ -3086,9 +3426,11 @@ public:
     FLOAT BlendDownPerc;
     TArrayNoInit<FLOAT> Constraints;
     BITFIELD bUseAcceleration:1;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT BlendUpDelay;
     FLOAT BlendDownDelay;
     FLOAT BlendDelayRemaining;
+#endif
     //## END PROPS AnimNodeBlendBySpeed
 
     DECLARE_CLASS(UAnimNodeBlendBySpeed,UAnimNodeBlendList,0,Engine)
@@ -3127,10 +3469,14 @@ struct FRandomAnimInfo
     BYTE LoopCountMax;
     FLOAT BlendInTime;
     FVector2D PlayRateRange;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bStillFrame:1;
     SCRIPT_ALIGN;
+#endif
     BYTE LoopCount;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     FLOAT LastPosition;
+#endif
 
     /** Constructors */
     FRandomAnimInfo() {}
@@ -3147,8 +3493,10 @@ public:
     TArrayNoInit<struct FRandomAnimInfo> RandomInfo;
     class UAnimNodeSequence* PlayingSeqNode;
     INT PendingChildIndex;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bPickedPendingChildIndex:1;
     SCRIPT_ALIGN;
+#endif
     //## END PROPS AnimNodeRandom
 
     DECLARE_CLASS(UAnimNodeRandom,UAnimNodeBlendList,0,Engine)
@@ -3162,8 +3510,10 @@ public:
 	/** Notification to this blend that a child UAnimNodeSequence has reached the end and stopped playing. Not called if child has bLooping set to true or if user calls StopAnim. */
 	virtual void OnChildAnimEnd(UAnimNodeSequence* Child, FLOAT PlayedTime, FLOAT ExcessTime);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Notification when node becomes relevant. */
 	virtual void OnBecomeRelevant();
+#endif
 
 	INT		PickNextAnimIndex();
 	void	PlayPendingAnimation(FLOAT BlendTime=0.f, FLOAT StartTime=0.f);
@@ -3246,20 +3596,40 @@ class UAnimNodeSlot : public UAnimNodeBlendBase
 public:
     //## BEGIN PROPS AnimNodeSlot
     BITFIELD bIsPlayingCustomAnim:1;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     BITFIELD bEarlyAnimEndNotify:1;
     BITFIELD bSkipBlendWhenNotRendered:1;
     BITFIELD bAdditiveAnimationsOverrideSource:1;
     BITFIELD bIsBeingUsedByInterpGroup:1;
     BITFIELD bDontAddToAlwaysTickArray:1;
+#endif
     FLOAT PendingBlendOutTime;
     INT CustomChildIndex;
     INT TargetChildIndex;
     TArrayNoInit<FLOAT> TargetWeight;
     FLOAT BlendTimeToGo;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    class UAnimNodeSynch* SynchNode;
+#endif
     //## END PROPS AnimNodeSlot
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FLOAT PlayCustomAnim(FName AnimName,FLOAT Rate,FLOAT BlendInTime=0,FLOAT BlendOutTime=0,UBOOL bLooping=FALSE,UBOOL bOverride=FALSE);
+#else
     FLOAT PlayCustomAnim(FName AnimName,FLOAT Rate,FLOAT BlendInTime=0,FLOAT BlendOutTime=0,UBOOL bLooping=FALSE,UBOOL bOverride=FALSE,FLOAT StartTime=0,FLOAT EndTime=0);
+#endif
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    void PlayCustomAnimByDuration(FName AnimName,FLOAT Duration,FLOAT BlendInTime=0,FLOAT BlendOutTime=0,UBOOL bLooping=FALSE,UBOOL bOverride=TRUE);
+    void AddToSynchGroup(FName GroupName);
+    DECLARE_FUNCTION(execAddToSynchGroup)
+    {
+        P_GET_NAME(GroupName);
+        P_FINISH;
+        this->AddToSynchGroup(GroupName);
+    }
+#else
     UBOOL PlayCustomAnimByDuration(FName AnimName,FLOAT Duration,FLOAT BlendInTime=0,FLOAT BlendOutTime=0,UBOOL bLooping=FALSE,UBOOL bOverride=TRUE);
+#endif
     FName GetPlayedAnimation();
     void StopCustomAnim(FLOAT BlendOutTime);
     void SetAllowPauseAnims(UBOOL bSet);
@@ -3277,10 +3647,15 @@ public:
         P_GET_FLOAT_OPTX(BlendOutTime,0);
         P_GET_UBOOL_OPTX(bLooping,FALSE);
         P_GET_UBOOL_OPTX(bOverride,FALSE);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+        P_FINISH;
+        *(FLOAT*)Result=this->PlayCustomAnim(AnimName,Rate,BlendInTime,BlendOutTime,bLooping,bOverride);
+#else
         P_GET_FLOAT_OPTX(StartTime,0);
         P_GET_FLOAT_OPTX(EndTime,0);
         P_FINISH;
         *(FLOAT*)Result=this->PlayCustomAnim(AnimName,Rate,BlendInTime,BlendOutTime,bLooping,bOverride,StartTime,EndTime);
+#endif
     }
     DECLARE_FUNCTION(execPlayCustomAnimByDuration)
     {
@@ -3291,7 +3666,11 @@ public:
         P_GET_UBOOL_OPTX(bLooping,FALSE);
         P_GET_UBOOL_OPTX(bOverride,TRUE);
         P_FINISH;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+        this->PlayCustomAnimByDuration(AnimName,Duration,BlendInTime,BlendOutTime,bLooping,bOverride);
+#else
         *(UBOOL*)Result=this->PlayCustomAnimByDuration(AnimName,Duration,BlendInTime,BlendOutTime,bLooping,bOverride);
+#endif
     }
     DECLARE_FUNCTION(execGetPlayedAnimation)
     {
@@ -3354,7 +3733,11 @@ public:
 	virtual void InitAnim(USkeletalMeshComponent* MeshComp, UAnimNodeBlendBase* Parent);
 
 	/** Update position of given channel */
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void MAT_SetAnimPosition(INT ChannelIndex, FName InAnimSeqName, FLOAT InPosition, UBOOL bFireNotifies, UBOOL bLooping);
+#else
 	virtual void MAT_SetAnimPosition(INT ChannelIndex, FName InAnimSeqName, FLOAT InPosition, UBOOL bFireNotifies, UBOOL bLooping, UBOOL bEnableRootMotion);
+#endif
 	/** Update weight of channels */
 	virtual void MAT_SetAnimWeights(const FAnimSlotInfo& SlotInfo);
 	/** Rename all child nodes upon Add/Remove, so they match their position in the array. */
@@ -3362,15 +3745,19 @@ public:
 
 	// AnimNode interface
 	virtual	void	TickAnim(FLOAT DeltaSeconds);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void	GetBoneAtoms(FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
+#endif
 
 	// AnimNodeBlendBase interface
 	virtual void	OnAddChild(INT ChildNum);
 	virtual void	OnRemoveChild(INT ChildNum);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** A child Anim has been modified */
 	virtual void    OnChildAnimChange(INT ChildNum);
 	/** Child AnimNodeSequence hit end of animation */
 	virtual void    OnChildAnimEnd(UAnimNodeSequence* Child, FLOAT PlayedTime, FLOAT ExcessTime);
+#endif
 
 	virtual INT		GetNumSliders() const { return 0; }
 
@@ -3384,10 +3771,12 @@ public:
 	void	SetActiveChild(INT ChildIndex, FLOAT BlendTime);
 	void	UpdateWeightsForAdditiveAnimations();
 	
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Called after (copy/)pasted - reset values or re-link if needed**/
-	virtual void OnPaste();		
+	virtual void OnPaste();
 
 	virtual void SelectedActiveSequence( UAnimNodeSequence* Seq ) {}
+#endif
 
 	/** Utility functions to ease off Casting */
 	virtual class UAnimNodeSlot* GetAnimNodeSlot() { return this; }
@@ -3416,6 +3805,7 @@ public:
 	 */
 	static void PrintSlotNodeSequencePool();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 protected:
 	/** 
 	 * Update Child Weight : Make sure childIndex isn't OOB
@@ -3424,6 +3814,7 @@ protected:
 
 	/** Make sure child exists **/
 	void EnsureChildExists(INT ChildIndex, UBOOL bClaimOnly=FALSE);
+#endif
 };
 
 struct FSynchGroup
@@ -3433,6 +3824,12 @@ struct FSynchGroup
     FName GroupName;
     BITFIELD bFireSlaveNotifies:1;
     FLOAT RateScale;
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    BITFIELD bUseSharedMasterControlNode:1;
+    FLOAT SharedMasterRelativePosition;
+    FLOAT SharedMasterMoveDelta;
+#endif
 
     /** Constructors */
     FSynchGroup() {}
@@ -3510,7 +3907,9 @@ struct FAnimGroup
     class UAnimNodeSequence* NotifyMaster;
     FName GroupName;
     FLOAT RateScale;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT SynchPctPosition;
+#endif
 
     /** Constructors */
     FAnimGroup() {}
@@ -3524,7 +3923,7 @@ struct FSkelControlListHead
 {
     FName BoneName;
     class USkelControlBase* ControlHead;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || defined(UE3_RETAIL_NATIVE_LOOKUP)
     INT DrawY;
 #endif // WITH_EDITORONLY_DATA
 
@@ -3582,6 +3981,26 @@ class UAnimTree : public UAnimNodeBlendBase
 {
 public:
     //## BEGIN PROPS AnimTree
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    TArrayNoInit<FAnimGroup> AnimGroups;
+    TArrayNoInit<FName> PrioritizedSkelBranches;
+    TArrayNoInit<BYTE> PriorityList;
+    TArrayNoInit<class UMorphNodeBase*> RootMorphNodes;
+    TArrayNoInit<FSkelControlListHead> SkelControlLists;
+    INT MorphConnDrawY;
+    BITFIELD bBeingEdited:1;
+    FLOAT PreviewPlayRate;
+    class USkeletalMesh* PreviewSkelMesh;
+    TArrayNoInit<class USkeletalMesh*> SocketSkelMesh;
+    TArrayNoInit<class UStaticMesh*> SocketStaticMesh;
+    TArrayNoInit<FName> SocketName;
+    TArrayNoInit<class UAnimSet*> PreviewAnimSets;
+    TArrayNoInit<class UMorphTargetSet*> PreviewMorphSets;
+    FVector PreviewCamPos;
+    FRotator PreviewCamRot;
+    FVector PreviewFloorPos;
+    INT PreviewFloorYaw;
+#else
     class UAnimTree* AnimTreeTemplate;
     BITFIELD bEnablePooling:1;
     BITFIELD bUseSavedPose:1;
@@ -3618,18 +4037,23 @@ public:
     TArrayNoInit<class UAnimNodeFrame*> AnimNodeFrames;
 #endif // WITH_EDITORONLY_DATA
     TArrayNoInit<class UAnimNode*> AnimTickArray;
+#endif
     //## END PROPS AnimTree
 
     class USkelControlBase* FindSkelControl(FName InControlName);
     class UMorphNodeBase* FindMorphNode(FName InNodeName);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     void SetUseSavedPose(UBOOL bUseSaved);
+#endif
     UBOOL SetAnimGroupForNode(class UAnimNodeSequence* SeqNode,FName GroupName,UBOOL bCreateIfNotFound=FALSE);
     class UAnimNodeSequence* GetGroupSynchMaster(FName GroupName);
     class UAnimNodeSequence* GetGroupNotifyMaster(FName GroupName);
     void ForceGroupRelativePosition(FName GroupName,FLOAT RelativePosition);
     FLOAT GetGroupRelativePosition(FName GroupName);
     void SetGroupRateScale(FName GroupName,FLOAT NewRateScale);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT GetGroupRateScale(FName GroupName);
+#endif
     INT GetGroupIndex(FName GroupName);
     DECLARE_FUNCTION(execFindSkelControl)
     {
@@ -3643,12 +4067,14 @@ public:
         P_FINISH;
         *(class UMorphNodeBase**)Result=this->FindMorphNode(InNodeName);
     }
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execSetUseSavedPose)
     {
         P_GET_UBOOL(bUseSaved);
         P_FINISH;
         this->SetUseSavedPose(bUseSaved);
     }
+#endif
     DECLARE_FUNCTION(execSetAnimGroupForNode)
     {
         P_GET_OBJECT(UAnimNodeSequence,SeqNode);
@@ -3689,12 +4115,14 @@ public:
         P_FINISH;
         this->SetGroupRateScale(GroupName,NewRateScale);
     }
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execGetGroupRateScale)
     {
         P_GET_NAME(GroupName);
         P_FINISH;
         *(FLOAT*)Result=this->GetGroupRateScale(GroupName);
     }
+#endif
     DECLARE_FUNCTION(execGetGroupIndex)
     {
         P_GET_NAME(GroupName);
@@ -3702,12 +4130,16 @@ public:
         *(INT*)Result=this->GetGroupIndex(GroupName);
     }
     DECLARE_CLASS(UAnimTree,UAnimNodeBlendBase,0,Engine)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void    PostLoad();
 	virtual void	PostAnimNodeInstance(UAnimNode* SourceNode, TMap<UAnimNode*,UAnimNode*>& SrcToDestNodeMap);
 	virtual void    ResetAnimNodeToSource(UAnimNode *SourceNode);
+#endif
 
 	virtual void	InitAnim(USkeletalMeshComponent* meshComp, UAnimNodeBlendBase* Parent);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void	GetBoneAtoms(FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
+#endif
 
 	/** Optimisation way to see if this is a UAnimTree */
 	virtual UAnimTree* GetAnimTree() { return this; }
@@ -3761,7 +4193,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawAnimNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight);
+	virtual void DrawAnimNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight);
 
 	/**
 	* This returns total size for this animtree including animnodes, skelcontrols, morphnodes
@@ -3774,7 +4206,9 @@ public:
 	 *  Custom Serialize function
 	 *  This function will save some information we can use in InitAnimTree
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	void Serialize( FArchive& Ar );
+#endif
 };
 
 struct FAnimInfo
@@ -3817,8 +4251,10 @@ public:
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
 
 	virtual void InitAnim(USkeletalMeshComponent* MeshComp, UAnimNodeBlendBase* Parent);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Deferred Initialization, called only when the node is relevant in the tree. */
 	virtual void DeferredInitAnim();
+#endif
 	/** AnimSets have been updated, update all animations */
 	virtual void AnimSetsUpdated();
 
@@ -3831,6 +4267,7 @@ public:
 	/** Extract animations and do the blend. */
 	virtual void GetBoneAtoms(FBoneAtomArray& Atoms, const TArray<BYTE>& DesiredBones, FBoneAtom& RootMotionDelta, INT& bHasRootMotion, FCurveKeyArray& CurveKeys);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Update animation usage **/
 	virtual void UpdateAnimationUsage( FLOAT DeltaSeconds );
 
@@ -3847,6 +4284,7 @@ public:
 	 * @return	Number of new addition to OutCurveKeys
 	 */
 	virtual INT BlendCurveWeights(const FArrayCurveKeyArray& InChildrenCurveKeys, FCurveKeyArray& OutCurveKeys);
+#endif
 };
 
 class UAnimNodeSequenceBlendByAim : public UAnimNodeSequenceBlendBase
@@ -3854,7 +4292,9 @@ class UAnimNodeSequenceBlendByAim : public UAnimNodeSequenceBlendBase
 public:
     //## BEGIN PROPS AnimNodeSequenceBlendByAim
     FVector2D Aim;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FVector2D PreviousAim;
+#endif
     FVector2D HorizontalRange;
     FVector2D VerticalRange;
     FVector2D AngleOffset;
@@ -3869,12 +4309,14 @@ public:
     FName AnimName_RD;
     //## END PROPS AnimNodeSequenceBlendByAim
 
-    void CheckAnimsUpToDate();
+    void CheckAnimsUpToDate() override;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execCheckAnimsUpToDate)
     {
         P_FINISH;
         this->CheckAnimsUpToDate();
     }
+#endif
     DECLARE_CLASS(UAnimNodeSequenceBlendByAim,UAnimNodeSequenceBlendBase,0,Engine)
 	/** Override this function in a subclass, and return normalized Aim from Pawn. */
 	virtual FVector2D GetAim();
@@ -3922,11 +4364,108 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight);
+	virtual void DrawNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight);
 	
 #endif
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+class UMorphNodeBase : public UObject
+{
+public:
+	//## BEGIN PROPS MorphNodeBase
+	FName NodeName;
+	BITFIELD bDrawSlider:1;
+	class USkeletalMeshComponent* SkelComponent;
+	INT NodePosX;
+	INT NodePosY;
+	INT DrawWidth;
+	INT DrawHeight;
+	INT OutDrawY;
+	//## END PROPS MorphNodeBase
+
+	DECLARE_ABSTRACT_CLASS(UMorphNodeBase,UObject,0,Engine)
+	virtual void GetActiveMorphs(TArray<FActiveMorph>& OutMorphs) {}
+	virtual void InitMorphNode(USkeletalMeshComponent* InSkelComp);
+	virtual void GetNodes(TArray<UMorphNodeBase*>& OutNodes);
+#if WITH_EDITORONLY_DATA
+	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UObject*>& SelectedNodes) {}
+	virtual FIntPoint GetConnectionLocation(INT ConnType, INT ConnIndex);
+	virtual FLOAT GetSliderPosition() { return 0.f; }
+	virtual void HandleSliderMove(FLOAT NewSliderValue) {}
+#endif
+};
+
+class UMorphNodePose : public UMorphNodeBase
+{
+public:
+	//## BEGIN PROPS MorphNodePose
+	class UMorphTarget* Target;
+	FName MorphName;
+	FLOAT Weight;
+	//## END PROPS MorphNodePose
+
+	DECLARE_CLASS(UMorphNodePose,UMorphNodeBase,0,Engine)
+
+	virtual void GetActiveMorphs(TArray<FActiveMorph>& OutMorphs);
+	virtual void InitMorphNode(USkeletalMeshComponent* InSkelComp);
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+#if WITH_EDITORONLY_DATA
+	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UObject*>& SelectedNodes);
+#endif
+	void SetMorphTarget(FName MorphTargetName);
+	DECLARE_FUNCTION(execSetMorphTarget)
+	{
+		P_GET_NAME(MorphTargetName);
+		P_FINISH;
+		SetMorphTarget(MorphTargetName);
+	}
+};
+
+struct FMorphNodeConn
+{
+	TArrayNoInit<class UMorphNodeBase*> ChildNodes;
+	FName ConnName;
+	INT DrawY;
+};
+
+class UMorphNodeWeightBase : public UMorphNodeBase
+{
+public:
+	//## BEGIN PROPS MorphNodeWeightBase
+	TArrayNoInit<FMorphNodeConn> NodeConns;
+	//## END PROPS MorphNodeWeightBase
+
+	DECLARE_ABSTRACT_CLASS(UMorphNodeWeightBase,UMorphNodeBase,0,Engine)
+	virtual void GetNodes(TArray<UMorphNodeBase*>& OutNodes);
+#if WITH_EDITORONLY_DATA
+	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UObject*>& SelectedNodes);
+	virtual FIntPoint GetConnectionLocation(INT ConnType, INT ConnIndex);
+#endif
+};
+
+class UMorphNodeWeight : public UMorphNodeWeightBase
+{
+public:
+	//## BEGIN PROPS MorphNodeWeight
+	FLOAT NodeWeight;
+	//## END PROPS MorphNodeWeight
+
+	DECLARE_CLASS(UMorphNodeWeight,UMorphNodeWeightBase,0,Engine)
+	virtual void GetActiveMorphs(TArray<FActiveMorph>& OutMorphs);
+	virtual void SetNodeWeight(FLOAT NewWeight);
+#if WITH_EDITORONLY_DATA
+	virtual FLOAT GetSliderPosition();
+	virtual void HandleSliderMove(FLOAT NewSliderValue);
+#endif
+	DECLARE_FUNCTION(execSetNodeWeight)
+	{
+		P_GET_FLOAT(NewWeight);
+		P_FINISH;
+		SetNodeWeight(NewWeight);
+	}
+};
+#else
 class UMorphNodeBase : public UAnimObject
 {
 public:
@@ -3957,14 +4496,14 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight) { DrawMorphNode(Canvas, SelectedNodes); }
+	virtual void DrawNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight) { DrawMorphNode(Canvas, SelectedNodes); }
 	/**
 	 * Draws this morph node in the AnimTreeEditor.
 	 *
 	 * @param	Canvas			The canvas to use.
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 */
-	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes) {}
+	virtual void DrawMorphNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes) {}
 
 	/** Get location of a connection of a particular type. */
 	virtual FIntPoint GetConnectionLocation(INT ConnType, INT ConnIndex);
@@ -4029,7 +4568,7 @@ public:
 	 * @param	Canvas			The canvas to use.
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 */	
-	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes);
+	virtual void DrawMorphNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes);
 	
 	/**
 	 * If exists, it returns Index in the array
@@ -4087,7 +4626,7 @@ public:
 	 * @param	Canvas			The canvas to use.
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 */	
-	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes);
+	virtual void DrawMorphNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes);
 };
 
 struct FMorphNodeConn
@@ -4120,7 +4659,7 @@ public:
 	 * @param	Canvas			The canvas to use.
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 */
-	virtual void DrawMorphNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes);
+	virtual void DrawMorphNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes);
 
 	virtual FIntPoint GetConnectionLocation(INT ConnType, INT ConnIndex);
 };
@@ -4212,6 +4751,7 @@ public:
 	void DrawDebugCoordSystem(FPrimitiveDrawInterface* PDI, FColor Color, const FBoneAtom& LocalBoneAtom, const FBoneAtom& ParentBoneTransform);
 	FQuat GetAlignedQuat(INT BoneIndex);
 };
+#endif
 
 struct SkelControlBase_eventTickSkelControl_Parms
 {
@@ -4221,10 +4761,43 @@ struct SkelControlBase_eventTickSkelControl_Parms
     {
     }
 };
-class USkelControlBase : public UAnimObject
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+typedef FMatrix FSkelControlTransform;
+#else
+typedef FBoneAtom FSkelControlTransform;
+#endif
+class USkelControlBase : public
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    UObject
+#else
+    UAnimObject
+#endif
 {
 public:
     //## BEGIN PROPS SkelControlBase
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    USkeletalMeshComponent* SkelComponent;
+    FName ControlName;
+    FLOAT ControlStrength;
+    FLOAT BlendInTime;
+    FLOAT BlendOutTime;
+    FLOAT StrengthTarget;
+    FLOAT BlendTimeToGo;
+    BITFIELD bSetStrengthFromAnimNode:1;
+    BITFIELD bInitializedCachedNodeList:1;
+    BITFIELD bPropagateSetActive:1;
+    BITFIELD bIgnoreWhenNotRendered:1;
+    BITFIELD bEnableEaseInOut:1;
+    TArrayNoInit<FName> StrengthAnimNodeNameList;
+    TArrayNoInit<class UAnimNode*> CachedNodeList;
+    FLOAT BoneScale;
+    INT ControlTickTag;
+    INT IgnoreAtOrAboveLOD;
+    USkelControlBase* NextControl;
+    INT ControlPosX;
+    INT ControlPosY;
+    INT DrawWidth;
+#else
     FName ControlName;
     FLOAT ControlStrength;
     FLOAT BlendInTime;
@@ -4253,11 +4826,14 @@ public:
     class USkelControlBase* NextControl;
     INT ControlPosX_DEPRECATED;
     INT ControlPosY_DEPRECATED;
+#endif
     //## END PROPS SkelControlBase
 
     void SetSkelControlActive(UBOOL bInActive);
     void SetSkelControlStrength(FLOAT NewStrength,FLOAT InBlendTime);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT GetControlMetadataWeight() const;
+#endif
     DECLARE_FUNCTION(execSetSkelControlActive)
     {
         P_GET_UBOOL(bInActive);
@@ -4271,6 +4847,7 @@ public:
         P_FINISH;
         this->SetSkelControlStrength(NewStrength,InBlendTime);
     }
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execGetControlMetadataWeight)
     {
         P_FINISH;
@@ -4283,7 +4860,12 @@ public:
         Parms.SkelComp=SkelComp;
         ProcessEvent(FindFunctionChecked(ENGINE_TickSkelControl),&Parms);
     }
+#endif
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    DECLARE_ABSTRACT_CLASS(USkelControlBase,UObject,0,Engine)
+#else
     DECLARE_ABSTRACT_CLASS(USkelControlBase,UAnimObject,0,Engine)
+#endif
 	USkelControlBase * GetSkelControlBase() { return this; }
 	/**
 	*	Called from the SkeletalMeshComponent Tick function, to allow SkelControls to do any time-based update,
@@ -4300,7 +4882,7 @@ public:
 	*	Calculate the new component-space transforms for the affected bones.
 	*	The output array OutBoneTransforms must correspond to the OutBoneIndices array returned above (be in the same order etc).
 	*/
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms) {}
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms) {}
 
 	/**
 	*	Allows you to modify the scaling of all affected bones.
@@ -4311,9 +4893,11 @@ public:
 	/** Allows you to modify the scaling of the controller bone. */
 	virtual FLOAT GetBoneScale(INT BoneIndex, USkeletalMeshComponent* SkelComp) { return BoneScale; }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// UObject functions
 	virtual void PostLoad();
 	virtual void Serialize(FArchive& Ar);
+#endif
 
 	// UTILS
 
@@ -4338,7 +4922,7 @@ public:
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 * @param	bShowWeight		If TRUE, show the global percentage weight of this node, if applicable.
 	 */
-	virtual void DrawNode(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes, UBOOL bShowWeight) { DrawSkelControl(Canvas, SelectedNodes); }
+	virtual void DrawNode(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes, UBOOL bShowWeight) { DrawSkelControl(Canvas, SelectedNodes); }
 	
 	/**
 	 * Draws this SkelControl in the AnimTreeEditor.
@@ -4346,7 +4930,7 @@ public:
 	 * @param	Canvas			The canvas to use.
 	 * @param	SelectedNodes	Reference to array of all currently selected nodes, potentially including this node
 	 */
-	virtual void DrawSkelControl(FCanvas* Canvas, const TArray<UAnimObject*>& SelectedNodes);
+	virtual void DrawSkelControl(FCanvas* Canvas, const FAnimGraphSelection& SelectedNodes);
 
 	/** For editor use. */
 	FIntPoint GetConnectionLocation(INT ConnType);
@@ -4355,7 +4939,7 @@ public:
 	virtual INT GetWidgetCount() { return 0; }
 
 	/** The transform to use when drawing the widget, in world space. */
-	virtual FBoneAtom GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex) { return FMatrix::Identity; }
+	virtual FSkelControlTransform GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex) { return FMatrix::Identity; }
 
 	/** Update properties of this controller based on the widget being manipulated in the 3D viewport. */
 	virtual void HandleWidgetDrag(INT WidgetIndex, const FVector& DragVec) {}
@@ -4377,10 +4961,12 @@ public:
 	*/
 	virtual FLOAT	GetControlAlpha();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** Used by high level systems to assign a 'target' for a generic control. One example is the ControlTargets array in SkeletalMeshActor. */
 	virtual void SetControlTargetLocation(const FVector& TargetLocation) {}
 	/** Called after (copy/)pasted - reset values or re-link if needed**/
 	virtual void OnPaste();
+#endif
 };
 
 class USkelControl_CCD_IK : public USkelControlBase
@@ -4404,10 +4990,10 @@ public:
     DECLARE_CLASS(USkelControl_CCD_IK,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);	
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);	
 
 	virtual INT GetWidgetCount();
-	virtual FBoneAtom GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
+	virtual FSkelControlTransform GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
 	virtual void HandleWidgetDrag(INT WidgetIndex, const FVector& DragVec);
 };
 
@@ -4421,7 +5007,7 @@ public:
     DECLARE_CLASS(USkelControl_Multiply,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 	FQuat ExtractAngle(INT BoneIndex, USkeletalMeshComponent* SkelComp);
 };
 
@@ -4436,7 +5022,7 @@ public:
     DECLARE_CLASS(USkelControl_TwistBone,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 	FQuat ExtractRollAngle(INT BoneIndex, USkeletalMeshComponent* SkelComp);
 };
 
@@ -4444,6 +5030,20 @@ class USkelControlLimb : public USkelControlBase
 {
 public:
     //## BEGIN PROPS SkelControlLimb
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FVector EffectorLocation;
+    BYTE EffectorLocationSpace;
+    BYTE JointTargetLocationSpace;
+    BYTE BoneAxis;
+    BYTE JointAxis;
+    FName EffectorSpaceBoneName;
+    FVector JointTargetLocation;
+    FName JointTargetSpaceBoneName;
+    BITFIELD bInvertBoneAxis:1;
+    BITFIELD bInvertJointAxis:1;
+    BITFIELD bMaintainEffectorRelRot:1;
+    BITFIELD bTakeRotationFromEffectorSpace:1;
+#else
     FVector EffectorLocation;
     BYTE EffectorLocationSpace;
     BYTE JointTargetLocationSpace;
@@ -4464,17 +5064,24 @@ public:
     SCRIPT_ALIGN;
     FVector2D StretchLimits;
     FName StretchRollBoneName;
+#endif
     //## END PROPS SkelControlLimb
 
     DECLARE_CLASS(USkelControlLimb,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 
 	virtual INT GetWidgetCount();
-	virtual FBoneAtom GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
+	virtual FSkelControlTransform GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
 	virtual void HandleWidgetDrag(INT WidgetIndex, const FVector& DragVec);
 	virtual void DrawSkelControl3D(const FSceneView* View, FPrimitiveDrawInterface* PDI, USkeletalMeshComponent* SkelComp, INT BoneIndex);
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+protected:
+	static void AlignFootToGround(FMatrix& Foot, const FMatrix& ComponentToWorld, const FVector& HitNormal,
+		const FRotator& FootOffsetRotation, BYTE UpAxis, UBOOL bInvertUpAxis, FLOAT MaxAdjustmentDegrees);
+#endif
 };
 
 class USkelControlFootPlacement : public USkelControlLimb
@@ -4495,7 +5102,7 @@ public:
 
     DECLARE_CLASS(USkelControlFootPlacement,USkelControlLimb,0,Engine)
 	// USkelControlBase interface
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);	
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);	
 };
 
 class USkelControlLookAt : public USkelControlBase
@@ -4521,13 +5128,19 @@ public:
     BITFIELD bAllowRotationZ:1;
     FLOAT TargetLocationInterpSpeed;
     FVector DesiredTargetLocation;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FVector ActorSpaceLookAtTarget;
+#endif
     FLOAT MaxAngle;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FLOAT OuterMaxAngle;
+#endif
     FLOAT DeadZoneAngle;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     FVector2D RotationAngleRangeX;
     FVector2D RotationAngleRangeY;
     FVector2D RotationAngleRangeZ;
+#endif
     FName AllowRotationOtherBoneName;
     FLOAT LookAtAlpha;
     FLOAT LookAtAlphaTarget;
@@ -4536,13 +5149,18 @@ public:
     FVector BaseLookDir;
     FVector BaseBonePos;
     FLOAT LastCalcTime;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     INT ControlBoneIndex;
+#endif
     //## END PROPS SkelControlLookAt
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     virtual void SetTargetLocation(FVector NewTargetLocation);
     void InterpolateTargetLocation(FLOAT DeltaTime);
+#endif
     void SetLookAtAlpha(FLOAT DesiredAlpha,FLOAT DesiredBlendTime);
     UBOOL CanLookAtPoint(FVector PointLoc,UBOOL bDrawDebugInfo=FALSE,UBOOL bDebugUsePersistentLines=FALSE,UBOOL bDebugFlushLinesFirst=FALSE);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
     DECLARE_FUNCTION(execSetTargetLocation)
     {
         P_GET_STRUCT(FVector,NewTargetLocation);
@@ -4555,6 +5173,7 @@ public:
         P_FINISH;
         this->InterpolateTargetLocation(DeltaTime);
     }
+#endif
     DECLARE_FUNCTION(execSetLookAtAlpha)
     {
         P_GET_FLOAT(DesiredAlpha);
@@ -4577,17 +5196,24 @@ public:
 	virtual	FLOAT	GetControlAlpha();
 	virtual void	TickSkelControl(FLOAT DeltaSeconds, USkeletalMeshComponent* SkelComp);
 	virtual void	GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void	CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);	
+	virtual void	CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);	
 	
 	virtual INT		GetWidgetCount() { return 1; }
-	virtual FBoneAtom GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
+	virtual FSkelControlTransform GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
 	virtual void	HandleWidgetDrag(INT WidgetIndex, const FVector& DragVec);
 	virtual void	DrawSkelControl3D(const FSceneView* View, FPrimitiveDrawInterface* PDI, USkeletalMeshComponent* SkelComp, INT BoneIndex);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void SetControlTargetLocation(const FVector& InTargetLocation);
+#endif
 
 protected:
 	virtual UBOOL	ApplyLookDirectionLimits(FVector& DesiredLookDir, const FVector &CurrentLookDir, INT BoneIndex, USkeletalMeshComponent* SkelComp);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FLOAT ApplyLookDeadZone(FVector& DesiredLookDir, const FVector& CurrentLookDir);
+	void UpdateLimitLookDir(const FVector& CurrentLookDir, INT BoneIndex, USkeletalMeshComponent* SkelComp);
+	void BlendOutBeyondLimit(USkeletalMeshComponent* SkelComp);
+#endif
 
 public:
 };
@@ -4596,6 +5222,19 @@ class USkelControlSingleBone : public USkelControlBase
 {
 public:
     //## BEGIN PROPS SkelControlSingleBone
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    BITFIELD bApplyTranslation:1;
+    BITFIELD bAddTranslation:1;
+    BITFIELD bApplyRotation:1;
+    BITFIELD bAddRotation:1;
+    SCRIPT_ALIGN;
+    FVector BoneTranslation;
+    BYTE BoneTranslationSpace;
+    BYTE BoneRotationSpace;
+    FName TranslationSpaceBoneName;
+    FRotator BoneRotation;
+    FName RotationSpaceBoneName;
+#else
     BITFIELD bApplyTranslation:1;
     BITFIELD bApplyRotation:1;
     BITFIELD bAddTranslation:1;
@@ -4608,15 +5247,16 @@ public:
     FName TranslationSpaceBoneName;
     FRotator BoneRotation;
     FName RotationSpaceBoneName;
+#endif
     //## END PROPS SkelControlSingleBone
 
     DECLARE_CLASS(USkelControlSingleBone,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 
 	virtual INT GetWidgetCount();
-	virtual FBoneAtom GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
+	virtual FSkelControlTransform GetWidgetTM(INT WidgetIndex, USkeletalMeshComponent* SkelComp, INT BoneIndex);
 	virtual void HandleWidgetDrag(INT WidgetIndex, const FVector& DragVec);
 };
 
@@ -4633,7 +5273,7 @@ public:
 
     DECLARE_CLASS(USkelControlHandlebars,USkelControlSingleBone,0,Engine)
 	// SkelControl interface
-	void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 
 	// Editor modification
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
@@ -4657,7 +5297,7 @@ public:
     DECLARE_CLASS(USkelControlWheel,USkelControlSingleBone,0,Engine)
 	// SkelControlWheel interface
 	void UpdateWheelControl( FLOAT InDisplacement, FLOAT InRoll, FLOAT InSteering );
-	void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);
+	void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);
 };
 
 class USkelControlSpline : public USkelControlBase
@@ -4676,7 +5316,7 @@ public:
     DECLARE_CLASS(USkelControlSpline,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);	
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);	
 };
 
 class USkelControlTrail : public USkelControlBase
@@ -4688,26 +5328,38 @@ public:
     SCRIPT_ALIGN;
     BITFIELD bInvertChainBoneAxis:1;
     BITFIELD bLimitStretch:1;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     BITFIELD bActorSpaceFakeVel:1;
+#endif
     BITFIELD bHadValidStrength:1;
     FLOAT TrailRelaxation;
     FLOAT StretchLimit;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     FVector FakeVelocity;
+#endif
     FLOAT ThisTimstep;
     TArrayNoInit<FVector> TrailBoneLocations;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     FMatrix OldLocalToWorld;
+#endif
     //## END PROPS SkelControlTrail
 
     DECLARE_CLASS(USkelControlTrail,USkelControlBase,0,Engine)
 	// USkelControlBase interface
 	virtual void TickSkelControl(FLOAT DeltaSeconds, USkeletalMeshComponent* SkelComp);
 	virtual void GetAffectedBones(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<INT>& OutBoneIndices);
-	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FBoneAtom>& OutBoneTransforms);	
+	virtual void CalculateNewBoneTransforms(INT BoneIndex, USkeletalMeshComponent* SkelComp, TArray<FSkelControlTransform>& OutBoneTransforms);	
 };
 
 struct FAnimSetMeshLinkup
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    FGuid SkelMeshLinkupGUID;
+#endif
     TArrayNoInit<INT> BoneToTrackTable;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    TArrayNoInit<BYTE> BoneUseAnimTranslation;
+#endif
 
 		/** Reset this linkup and re-create between the provided skeletal mesh and anim set. */
 		void BuildLinkup(USkeletalMesh* InSkelMesh, UAnimSet* InAnimSet);
@@ -4721,6 +5373,11 @@ public:
     BITFIELD bAnimRotationOnly:1;
     TArrayNoInit<FName> TrackBoneNames;
     TArrayNoInit<class UAnimSequence*> Sequences;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+    TArrayNoInit<FAnimSetMeshLinkup> LinkupCache;
+    TArrayNoInit<FName> UseTranslationBoneNames;
+    FName PreviewSkelMeshName;
+#else
     TMap< FName,INT > SequenceCache;
     TArrayNoInit<struct FAnimSetMeshLinkup> LinkupCache;
     TMap< FName,INT > SkelMesh2LinkupCache;
@@ -4730,13 +5387,16 @@ public:
     TArrayNoInit<FName> ForceMeshTranslationBoneNames;
     FName PreviewSkelMeshName;
     FName BestRatioSkelMeshName;
+#endif
     //## END PROPS AnimSet
 
     DECLARE_CLASS(UAnimSet,UObject,0,Engine)
 	// UObject interface
 	virtual void PreSave();
 	virtual void PostLoad();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	virtual void BeginDestroy();
+#endif
 	
 	// UAnimSet interface
 	/**
@@ -4811,7 +5471,9 @@ public:
     //## BEGIN PROPS MorphTargetSet
     TArrayNoInit<class UMorphTarget*> Targets;
     class USkeletalMesh* BaseSkelMesh;
+#if !UE3_RETAIL_NATIVE_LOOKUP
     TArrayNoInit< TArray<DWORD> > RawWedgePointIndices;
+#endif
     //## END PROPS MorphTargetSet
 
     class UMorphTarget* FindMorphTarget(FName MorphTargetName);
@@ -4839,6 +5501,7 @@ public:
 	* 
 	* @return TRUE if so. FALSE otherwise. 
 	*/
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL IsValidBaseMesh();
 
 	/** 
@@ -4859,6 +5522,7 @@ public:
 
 	/** Serialize **/
 	virtual void Serialize(FArchive& Ar);
+#endif
 };
 
 class UMorphWeightSequence : public UObject
@@ -4881,6 +5545,14 @@ public:
 #endif // !INCLUDED_ENGINE_ANIM_CLASSES
 #endif // !NAMES_ONLY
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetSkelControlScale);
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetMorphWeight);
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_FinishAnimControl);
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetAnimWeights);
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetAnimPosition);
+AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_BeginAnimControl);
+#else
 AUTOGENERATE_FUNCTION(ASkeletalMeshActor,-1,execMAT_FinishAnimControl);
 AUTOGENERATE_FUNCTION(ASkeletalMeshActor,-1,execMAT_BeginAnimControl);
 AUTOGENERATE_FUNCTION(ASkeletalMeshActor,-1,execUpdateAnimSetList);
@@ -4889,12 +5561,17 @@ AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetSkelControlStrength);
 AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetSkelControlScale);
 AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetMorphWeight);
 AUTOGENERATE_FUNCTION(ASkeletalMeshActorMAT,-1,execMAT_SetAnimWeights);
+#endif
 AUTOGENERATE_FUNCTION(UAnimNotify_Trails,-1,execGetNumSteps);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimNode,-1,execReplayAnim);
+#endif
 AUTOGENERATE_FUNCTION(UAnimNode,-1,execStopAnim);
 AUTOGENERATE_FUNCTION(UAnimNode,-1,execPlayAnim);
 AUTOGENERATE_FUNCTION(UAnimNode,-1,execFindAnimNode);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimNodeBlendBase,-1,execReplayAnim);
+#endif
 AUTOGENERATE_FUNCTION(UAnimNodeBlendBase,-1,execStopAnim);
 AUTOGENERATE_FUNCTION(UAnimNodeBlendBase,-1,execPlayAnim);
 AUTOGENERATE_FUNCTION(UAnimNode_MultiBlendPerBone,-1,execSetMaskWeight);
@@ -4930,14 +5607,18 @@ AUTOGENERATE_FUNCTION(UAnimNodeSynch,-1,execGetMasterNodeOfGroup);
 AUTOGENERATE_FUNCTION(UAnimNodeSynch,-1,execRemoveNodeFromGroup);
 AUTOGENERATE_FUNCTION(UAnimNodeSynch,-1,execAddNodeToGroup);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execGetGroupIndex);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execGetGroupRateScale);
+#endif
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execSetGroupRateScale);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execGetGroupRelativePosition);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execForceGroupRelativePosition);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execGetGroupNotifyMaster);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execGetGroupSynchMaster);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execSetAnimGroupForNode);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execSetUseSavedPose);
+#endif
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execFindMorphNode);
 AUTOGENERATE_FUNCTION(UAnimTree,-1,execFindSkelControl);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execSetRootBoneRotationOption);
@@ -4950,24 +5631,36 @@ AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execFindGroupPosition);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execFindGroupRelativePosition);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execGetNormalizedPosition);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execSetPosition);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execReplayAnim);
+#endif
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execStopAnim);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execPlayAnim);
 AUTOGENERATE_FUNCTION(UAnimNodeSequence,-1,execSetAnim);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimNodeSequenceBlendByAim,-1,execCheckAnimsUpToDate);
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 AUTOGENERATE_FUNCTION(UMorphNodeMultiPose,-1,execUpdateMorphTarget);
 AUTOGENERATE_FUNCTION(UMorphNodeMultiPose,-1,execRemoveMorphTarget);
 AUTOGENERATE_FUNCTION(UMorphNodeMultiPose,-1,execAddMorphTarget);
+#endif
 AUTOGENERATE_FUNCTION(UMorphNodePose,-1,execSetMorphTarget);
 AUTOGENERATE_FUNCTION(UMorphNodeWeight,-1,execSetNodeWeight);
+#if !UE3_RETAIL_TD
 AUTOGENERATE_FUNCTION(USkelControlBase,-1,execGetControlMetadataWeight);
+#endif
 AUTOGENERATE_FUNCTION(USkelControlBase,-1,execSetSkelControlStrength);
 AUTOGENERATE_FUNCTION(USkelControlBase,-1,execSetSkelControlActive);
 AUTOGENERATE_FUNCTION(USkelControlLookAt,-1,execCanLookAtPoint);
 AUTOGENERATE_FUNCTION(USkelControlLookAt,-1,execSetLookAtAlpha);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(USkelControlLookAt,-1,execInterpolateTargetLocation);
 AUTOGENERATE_FUNCTION(USkelControlLookAt,-1,execSetTargetLocation);
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 AUTOGENERATE_FUNCTION(UAnimSequence,-1,execGetNotifyTimeByClass);
+#endif
 AUTOGENERATE_FUNCTION(UMorphTargetSet,-1,execFindMorphTarget);
 
 #ifndef NAMES_ONLY
@@ -5094,6 +5787,7 @@ AUTOGENERATE_FUNCTION(UMorphTargetSet,-1,execFindMorphTarget);
 #endif // ENGINE_ANIM_NATIVE_DEFS
 
 #ifdef NATIVES_ONLY
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FNativeFunctionLookup GEngineASkeletalMeshActorNatives[] = 
 { 
 	MAP_NATIVE(ASkeletalMeshActor, execMAT_FinishAnimControl)
@@ -5112,6 +5806,8 @@ FNativeFunctionLookup GEngineASkeletalMeshActorMATNatives[] =
 	{NULL, NULL}
 };
 
+#endif
+
 FNativeFunctionLookup GEngineUAnimNotify_TrailsNatives[] = 
 { 
 	MAP_NATIVE(UAnimNotify_Trails, execGetNumSteps)
@@ -5120,7 +5816,9 @@ FNativeFunctionLookup GEngineUAnimNotify_TrailsNatives[] =
 
 FNativeFunctionLookup GEngineUAnimNodeNatives[] = 
 { 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimNode, execReplayAnim)
+#endif
 	MAP_NATIVE(UAnimNode, execStopAnim)
 	MAP_NATIVE(UAnimNode, execPlayAnim)
 	MAP_NATIVE(UAnimNode, execFindAnimNode)
@@ -5129,7 +5827,9 @@ FNativeFunctionLookup GEngineUAnimNodeNatives[] =
 
 FNativeFunctionLookup GEngineUAnimNodeBlendBaseNatives[] = 
 { 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimNodeBlendBase, execReplayAnim)
+#endif
 	MAP_NATIVE(UAnimNodeBlendBase, execStopAnim)
 	MAP_NATIVE(UAnimNodeBlendBase, execPlayAnim)
 	{NULL, NULL}
@@ -5225,14 +5925,18 @@ FNativeFunctionLookup GEngineUAnimNodeSynchNatives[] =
 FNativeFunctionLookup GEngineUAnimTreeNatives[] = 
 { 
 	MAP_NATIVE(UAnimTree, execGetGroupIndex)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimTree, execGetGroupRateScale)
+#endif
 	MAP_NATIVE(UAnimTree, execSetGroupRateScale)
 	MAP_NATIVE(UAnimTree, execGetGroupRelativePosition)
 	MAP_NATIVE(UAnimTree, execForceGroupRelativePosition)
 	MAP_NATIVE(UAnimTree, execGetGroupNotifyMaster)
 	MAP_NATIVE(UAnimTree, execGetGroupSynchMaster)
 	MAP_NATIVE(UAnimTree, execSetAnimGroupForNode)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimTree, execSetUseSavedPose)
+#endif
 	MAP_NATIVE(UAnimTree, execFindMorphNode)
 	MAP_NATIVE(UAnimTree, execFindSkelControl)
 	{NULL, NULL}
@@ -5250,7 +5954,9 @@ FNativeFunctionLookup GEngineUAnimNodeSequenceNatives[] =
 	MAP_NATIVE(UAnimNodeSequence, execFindGroupRelativePosition)
 	MAP_NATIVE(UAnimNodeSequence, execGetNormalizedPosition)
 	MAP_NATIVE(UAnimNodeSequence, execSetPosition)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimNodeSequence, execReplayAnim)
+#endif
 	MAP_NATIVE(UAnimNodeSequence, execStopAnim)
 	MAP_NATIVE(UAnimNodeSequence, execPlayAnim)
 	MAP_NATIVE(UAnimNodeSequence, execSetAnim)
@@ -5259,10 +5965,13 @@ FNativeFunctionLookup GEngineUAnimNodeSequenceNatives[] =
 
 FNativeFunctionLookup GEngineUAnimNodeSequenceBlendByAimNatives[] = 
 { 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimNodeSequenceBlendByAim, execCheckAnimsUpToDate)
+#endif
 	{NULL, NULL}
 };
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FNativeFunctionLookup GEngineUMorphNodeMultiPoseNatives[] = 
 { 
 	MAP_NATIVE(UMorphNodeMultiPose, execUpdateMorphTarget)
@@ -5270,6 +5979,7 @@ FNativeFunctionLookup GEngineUMorphNodeMultiPoseNatives[] =
 	MAP_NATIVE(UMorphNodeMultiPose, execAddMorphTarget)
 	{NULL, NULL}
 };
+#endif
 
 FNativeFunctionLookup GEngineUMorphNodePoseNatives[] = 
 { 
@@ -5285,7 +5995,9 @@ FNativeFunctionLookup GEngineUMorphNodeWeightNatives[] =
 
 FNativeFunctionLookup GEngineUSkelControlBaseNatives[] = 
 { 
+#if !UE3_RETAIL_TD
 	MAP_NATIVE(USkelControlBase, execGetControlMetadataWeight)
+#endif
 	MAP_NATIVE(USkelControlBase, execSetSkelControlStrength)
 	MAP_NATIVE(USkelControlBase, execSetSkelControlActive)
 	{NULL, NULL}
@@ -5295,14 +6007,18 @@ FNativeFunctionLookup GEngineUSkelControlLookAtNatives[] =
 { 
 	MAP_NATIVE(USkelControlLookAt, execCanLookAtPoint)
 	MAP_NATIVE(USkelControlLookAt, execSetLookAtAlpha)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(USkelControlLookAt, execInterpolateTargetLocation)
 	MAP_NATIVE(USkelControlLookAt, execSetTargetLocation)
+#endif
 	{NULL, NULL}
 };
 
 FNativeFunctionLookup GEngineUAnimSequenceNatives[] = 
 { 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	MAP_NATIVE(UAnimSequence, execGetNotifyTimeByClass)
+#endif
 	{NULL, NULL}
 };
 
@@ -5317,6 +6033,7 @@ FNativeFunctionLookup GEngineUMorphTargetSetNatives[] =
 
 #ifdef VERIFY_CLASS_SIZES
 VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActor,SkeletalMeshActor,SkeletalMeshComponent)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActor,SkeletalMeshActor,SavedCurrentTime)
 VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshActor)
 VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActorBasedOnExtremeContent,SkeletalMeshActorBasedOnExtremeContent,ExtremeContent)
@@ -5324,6 +6041,10 @@ VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActorBasedOnExtremeContent,SkeletalMeshAc
 VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshActorBasedOnExtremeContent)
 VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshActorSpawnable)
 VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshCinematicActor)
+#else
+VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActor,SkeletalMeshActor,TdLOIAddOn)
+VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshActor)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(ASkeletalMeshActorMAT,SkeletalMeshActorMAT,SlotNodes)
 VERIFY_CLASS_SIZE_NODIE(ASkeletalMeshActorMAT)
 VERIFY_CLASS_OFFSET_NODIE(UHeadTrackingComponent,HeadTrackingComponent,TrackControllerName)
@@ -5486,9 +6207,15 @@ VERIFY_CLASS_OFFSET_NODIE(UAnimNodeFrame,AnimNodeFrame,FillColor)
 VERIFY_CLASS_SIZE_NODIE(UAnimNodeFrame)
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeBase,MorphNodeBase,NodeName)
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeBase)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeMultiPose,MorphNodeMultiPose,Targets)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeMultiPose,MorphNodeMultiPose,Weights)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeMultiPose)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodePose,MorphNodePose,Target)
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodePose,MorphNodePose,Weight)
 VERIFY_CLASS_SIZE_NODIE(UMorphNodePose)
@@ -5496,12 +6223,24 @@ VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeightBase,MorphNodeWeightBase,NodeConns)
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeWeightBase)
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeight,MorphNodeWeight,NodeWeight)
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeWeight)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeightByBoneAngle,MorphNodeWeightByBoneAngle,Angle)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeightByBoneAngle,MorphNodeWeightByBoneAngle,WeightArray)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeWeightByBoneAngle)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeightByBoneRotation,MorphNodeWeightByBoneRotation,Angle)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphNodeWeightByBoneRotation,MorphNodeWeightByBoneRotation,MaterialInstanceConstant)
+#endif
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_SIZE_NODIE(UMorphNodeWeightByBoneRotation)
+#endif
 VERIFY_CLASS_OFFSET_NODIE(USkelControlBase,SkelControlBase,ControlName)
 VERIFY_CLASS_OFFSET_NODIE(USkelControlBase,SkelControlBase,ControlPosY_DEPRECATED)
 VERIFY_CLASS_SIZE_NODIE(USkelControlBase)
@@ -5548,7 +6287,9 @@ VERIFY_CLASS_OFFSET_NODIE(UMorphTarget,MorphTarget,MaterialSlotId)
 VERIFY_CLASS_OFFSET_NODIE(UMorphTarget,MorphTarget,ScalarParameterName)
 VERIFY_CLASS_SIZE_NODIE(UMorphTarget)
 VERIFY_CLASS_OFFSET_NODIE(UMorphTargetSet,MorphTargetSet,Targets)
+#if !UE3_RETAIL_NATIVE_LOOKUP
 VERIFY_CLASS_OFFSET_NODIE(UMorphTargetSet,MorphTargetSet,RawWedgePointIndices)
+#endif
 VERIFY_CLASS_SIZE_NODIE(UMorphTargetSet)
 VERIFY_CLASS_SIZE_NODIE(UMorphWeightSequence)
 #endif // VERIFY_CLASS_SIZES

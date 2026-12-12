@@ -8,7 +8,7 @@
 #include "EngineAIClasses.h"
 #include "EnginePhysicsClasses.h" 
 #include "EngineForceFieldClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineParticleClasses.h"
@@ -23,7 +23,7 @@
 #include "EngineFoliageClasses.h"
 #include "EngineSpeedTreeClasses.h"
 #include "EngineFluidClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSplineClasses.h"
 #include "EngineProcBuildingClasses.h"
 #include "EnginePlatformInterfaceClasses.h"
@@ -44,9 +44,13 @@
 #include "UnLinkedObjDrawUtils.h"
 #include "PrimitiveSceneInfo.h"
 #include "IConsoleManager.h"
+#if !UE3_RETAIL_TD
 #include "AVIWriter.h"
+#endif
 #include "ChartCreation.h"
+#if !UE3_RETAIL_TD
 #include "AES.h"
+#endif
 #include "MicroTransactionProxy.h"
 
 #if WITH_REALD
@@ -99,25 +103,38 @@ PRAGMA_DISABLE_OPTIMIZATION
 
 // Register things.
 #define NAMES_ONLY
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#define AUTOGENERATE_NAME(name)
+#define AUTOGENERATE_FUNCTION(cls,idx,name) \
+    static const BYTE cls##name##Registration = []() -> BYTE \
+    { \
+        if constexpr (idx != INDEX_NONE) \
+        { \
+            return GRegisterNative(idx, static_cast<Native>(&cls::name)); \
+        } \
+        return 0; \
+    }()
+#else
 #define AUTOGENERATE_NAME(name) FName ENGINE_##name;
 #define AUTOGENERATE_FUNCTION(cls,idx,name) IMPLEMENT_FUNCTION(cls,idx,name)
-#include "EngineGameEngineClasses.h"
+#endif
+#include "EngineGameEngineClassesProfile.h"
 #undef AUTOGENERATE_NAME
 
 #include "EngineBaseClasses.h"
-#include "EngineClasses.h"
-#include "EngineTextureClasses.h"
+#include "EngineClassesProfile.h"
+#include "EngineTextureClassesProfile.h"
 #include "EngineLightClasses.h"
 #include "EngineSkeletalMeshClasses.h"
-#include "EngineControllerClasses.h"
-#include "EngineReplicationInfoClasses.h"
+#include "EngineControllerClassesProfile.h"
+#include "EngineReplicationInfoClassesProfile.h"
 #include "EnginePawnClasses.h"
 #include "EngineAIClasses.h"
 #include "EngineMaterialClasses.h"
 #include "EngineTerrainClasses.h"
 #include "EnginePhysicsClasses.h"
 #include "EngineForceFieldClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineParticleClasses.h"
@@ -134,36 +151,38 @@ PRAGMA_DISABLE_OPTIMIZATION
 #include "EngineSpeedTreeClasses.h"
 #include "EngineLensFlareClasses.h"
 #include "EngineFluidClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSplineClasses.h"
 #include "EngineProcBuildingClasses.h"
-#include "EngineCameraClasses.h"
+#include "EngineCameraClassesProfile.h"
 #include "EnginePlatformInterfaceClasses.h"
 #undef AUTOGENERATE_FUNCTION
 #undef NAMES_ONLY
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 // Register natives.
 #define NATIVES_ONLY
 #define NAMES_ONLY
 #define AUTOGENERATE_NAME(name)
 #define AUTOGENERATE_FUNCTION(cls,idx,name)
-#include "EngineGameEngineClasses.h"
+#include "EngineGameEngineClassesProfile.h"
 #undef AUTOGENERATE_NAME
 
 #include "EngineBaseClasses.h"
-#include "EngineClasses.h"
-#include "EngineTextureClasses.h"
+#include "EngineClassesProfile.h"
+#include "EngineTextureClassesProfile.h"
 #include "EngineLightClasses.h"
 #include "EngineSkeletalMeshClasses.h"
-#include "EngineControllerClasses.h"
-#include "EngineReplicationInfoClasses.h"
+#include "EngineControllerClassesProfile.h"
+#include "EngineReplicationInfoClassesProfile.h"
 #include "EnginePawnClasses.h"
 #include "EngineAIClasses.h"
 #include "EngineMaterialClasses.h"
 #include "EngineTerrainClasses.h"
 #include "EnginePhysicsClasses.h"
 #include "EngineForceFieldClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineParticleClasses.h"
@@ -180,18 +199,19 @@ PRAGMA_DISABLE_OPTIMIZATION
 #include "EngineSpeedTreeClasses.h"
 #include "EngineLensFlareClasses.h"
 #include "EngineFluidClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSplineClasses.h"
 #include "EngineProcBuildingClasses.h"
-#include "EngineCameraClasses.h"
+#include "EngineCameraClassesProfile.h"
 #include "EnginePlatformInterfaceClasses.h"
-
-// needed for the intrinsic UObject, that is outside of #if DWTRIOVIZSDK
-#include "DwTrioviz/DwTriovizImpl.h"
 
 #undef AUTOGENERATE_FUNCTION
 #undef NATIVES_ONLY
 #undef NAMES_ONLY
+#endif
+
+// needed for the intrinsic UObject, that is outside of #if DWTRIOVIZSDK
+#include "DwTrioviz/DwTriovizImpl.h"
 
 #if CHECK_NATIVE_CLASS_SIZES
 
@@ -203,20 +223,20 @@ void AutoCheckNativeClassSizesEngine( UBOOL& Mismatch )
 #define VERIFY_CLASS_SIZES
 	VERIFY_CLASS_SIZE_NODIE( AWeapon );
 	VERIFY_CLASS_SIZE_NODIE( AKActor );
-#include "EngineGameEngineClasses.h"
+#include "EngineGameEngineClassesProfile.h"
 #include "EngineBaseClasses.h"
-#include "EngineClasses.h"
-#include "EngineTextureClasses.h"
+#include "EngineClassesProfile.h"
+#include "EngineTextureClassesProfile.h"
 #include "EngineLightClasses.h"
 #include "EngineSkeletalMeshClasses.h"
-#include "EngineControllerClasses.h"
-#include "EngineReplicationInfoClasses.h"
+#include "EngineControllerClassesProfile.h"
+#include "EngineReplicationInfoClassesProfile.h"
 #include "EnginePawnClasses.h"
 #include "EngineAIClasses.h"
 #include "EngineMaterialClasses.h"
 #include "EngineTerrainClasses.h"
 #include "EnginePhysicsClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineSoundClasses.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineParticleClasses.h"
@@ -233,7 +253,7 @@ void AutoCheckNativeClassSizesEngine( UBOOL& Mismatch )
 #include "EngineSplineClasses.h"	
 #include "EngineProcBuildingClasses.h"
 #include "EngineFluidClasses.h"
-#include "EngineCameraClasses.h"
+#include "EngineCameraClassesProfile.h"
 #include "EnginePlatformInterfaceClasses.h"
 #undef AUTOGENERATE_FUNCTION
 #undef AUTOGENERATE_NAME
@@ -242,6 +262,83 @@ void AutoCheckNativeClassSizesEngine( UBOOL& Mismatch )
 }
 
 #endif
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+
+#include "ConsoleEntry.h"
+#include "UIEvent.h"
+#include "DebugManager.h"
+#include "SaveGameSummary.h"
+#include "EngineCameraClassesProfile.h"
+
+void InitializeRetailCameraAnimRegistrants(INT& Lookup);
+
+namespace UE3::RetailEngine
+{
+#define UE3_RETAIL_ENGINE_CLASS(Name) UClass* StaticClass##Name();
+#define UE3_RETAIL_ENGINE_PROVIDER(Name)
+#define UE3_RETAIL_ENGINE_BOUND_CLASS(Class)
+#define UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR(Anim,AnimInst)
+#include "UnEngineRetailRegistrants.inl"
+#undef UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR
+#undef UE3_RETAIL_ENGINE_BOUND_CLASS
+#undef UE3_RETAIL_ENGINE_PROVIDER
+#undef UE3_RETAIL_ENGINE_CLASS
+}
+
+#define UE3_RETAIL_ENGINE_CLASS(Name)
+#define UE3_RETAIL_ENGINE_PROVIDER(Name) void InitializeRetail##Name##Registrant(INT& Lookup);
+#define UE3_RETAIL_ENGINE_BOUND_CLASS(Class)
+#define UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR(Anim,AnimInst)
+#include "UnEngineRetailRegistrants.inl"
+#undef UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR
+#undef UE3_RETAIL_ENGINE_BOUND_CLASS
+#undef UE3_RETAIL_ENGINE_PROVIDER
+#undef UE3_RETAIL_ENGINE_CLASS
+
+namespace
+{
+	constexpr INT RetailEngineClassCount = 0
+#define UE3_RETAIL_ENGINE_CLASS(Name) + 1
+#define UE3_RETAIL_ENGINE_PROVIDER(Name) + 1
+#define UE3_RETAIL_ENGINE_BOUND_CLASS(Class) + 1
+#define UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR(Anim,AnimInst) + 2
+#include "UnEngineRetailRegistrants.inl"
+#undef UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR
+#undef UE3_RETAIL_ENGINE_BOUND_CLASS
+#undef UE3_RETAIL_ENGINE_PROVIDER
+#undef UE3_RETAIL_ENGINE_CLASS
+	;
+	constexpr INT RetailEngineProviderCount = 0
+#define UE3_RETAIL_ENGINE_CLASS(Name)
+#define UE3_RETAIL_ENGINE_PROVIDER(Name) + 1
+#define UE3_RETAIL_ENGINE_BOUND_CLASS(Class)
+#define UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR(Anim,AnimInst) + 1
+#include "UnEngineRetailRegistrants.inl"
+#undef UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR
+#undef UE3_RETAIL_ENGINE_BOUND_CLASS
+#undef UE3_RETAIL_ENGINE_PROVIDER
+#undef UE3_RETAIL_ENGINE_CLASS
+	;
+	static_assert(RetailEngineClassCount == 1008);
+	static_assert(RetailEngineProviderCount == 184);
+}
+
+void AutoInitializeRegistrantsEngine(INT& Lookup)
+{
+#define UE3_RETAIL_ENGINE_CLASS(Name) UE3::RetailEngine::StaticClass##Name();
+#define UE3_RETAIL_ENGINE_PROVIDER(Name) InitializeRetail##Name##Registrant(Lookup);
+#define UE3_RETAIL_ENGINE_BOUND_CLASS(Class) Class::StaticClass();
+#define UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR(Anim,AnimInst) InitializeRetailCameraAnimRegistrants(Lookup);
+#include "UnEngineRetailRegistrants.inl"
+#undef UE3_RETAIL_ENGINE_CAMERA_ANIM_PAIR
+#undef UE3_RETAIL_ENGINE_BOUND_CLASS
+#undef UE3_RETAIL_ENGINE_PROVIDER
+#undef UE3_RETAIL_ENGINE_CLASS
+}
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 /**
  * Initialize registrants, basically calling StaticClass() to create the class and also 
@@ -299,21 +396,21 @@ void AutoGenerateNamesEngine()
 	#undef AUTOGENERATE_NAME
 
 	#define AUTOGENERATE_FUNCTION(cls,idx,name)
-	#include "EngineGameEngineClasses.h"
+	#include "EngineGameEngineClassesProfile.h"
 	#include "EngineBaseClasses.h"
-	#include "EngineClasses.h"
- 	#include "EngineTextureClasses.h"
+	#include "EngineClassesProfile.h"
+	#include "EngineTextureClassesProfile.h"
 	#include "EngineLightClasses.h"
 	#include "EngineSkeletalMeshClasses.h"
-	#include "EngineControllerClasses.h"
-	#include "EngineReplicationInfoClasses.h"
+	#include "EngineControllerClassesProfile.h"
+	#include "EngineReplicationInfoClassesProfile.h"
 	#include "EnginePawnClasses.h"
 	#include "EngineAIClasses.h"
 	#include "EngineMaterialClasses.h"
 	#include "EngineTerrainClasses.h"
 	#include "EnginePhysicsClasses.h"
 	#include "EngineForceFieldClasses.h"
-	#include "EngineSequenceClasses.h"
+	#include "EngineSequenceClassesProfile.h"
 	#include "EngineSoundClasses.h"
 	#include "EngineInterpolationClasses.h"
 	#include "EngineParticleClasses.h"
@@ -332,11 +429,13 @@ void AutoGenerateNamesEngine()
 	#include "EngineFluidClasses.h"
 	#include "EngineSplineClasses.h"	
 	#include "EngineProcBuildingClasses.h"
-	#include "EngineCameraClasses.h"
+	#include "EngineCameraClassesProfile.h"
 	#include "EnginePlatformInterfaceClasses.h"
 	#undef AUTOGENERATE_FUNCTION
 	#undef NAMES_ONLY
 }
+
+#endif
 
 //GFx Includes
 #if WITH_GFx
@@ -393,15 +492,73 @@ UBOOL GShowHitches = FALSE;
 /** Whether to show the memory summary stats. */
 UBOOL GShowMemorySummaryStats = FALSE;
 /** Whether to show the level stats */
+#if UE3_RETAIL_TD
+enum ERetailLevelStats
+{
+	RLS_All = 1,
+	RLS_Unloaded = 2,
+	RLS_Loaded = 4
+};
+enum ERetailUnitStats
+{
+	RUS_Unit = 1,
+	RUS_FPS = 2,
+	RUS_Extended = 7,
+	RUS_Aligned = 16
+};
+#endif
 static UBOOL GShowLevelStats = FALSE;
 /** Whether to show overhead view of streaming volumes */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL GShowLevelStatusMap = FALSE;
+#endif
 /** Whether to show the CPU thread and GPU frame times */
 UBOOL GShowUnitTimes = FALSE;
 /** Whether to show the CPU thread and GPU max frame times */
 UBOOL GShowUnitMaxTimes = FALSE;
 /** Whether to draw a simple unit time graph on the HUD */
 UBOOL GShowUnitTimeGraph = FALSE;
+#if UE3_RETAIL_TD
+UBOOL ExecRetailViewportStat(const TCHAR* Cmd)
+{
+	if (ParseCommand(&Cmd, TEXT("FPS")))
+	{
+		GShowFpsCounter ^= TRUE;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("LEVELS")))
+	{
+		GShowLevelStats = ~GShowLevelStats & RLS_All;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("LEVELSUNLOADED")))
+	{
+		GShowLevelStats = ~GShowLevelStats & RLS_Unloaded;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("LEVELSLOADED")))
+	{
+		GShowLevelStats = ~GShowLevelStats & RLS_Loaded;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("UNIT")))
+	{
+		GShowUnitTimes ^= RUS_Unit;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("XUNITX")))
+	{
+		GShowUnitTimes ^= RUS_Aligned;
+		return TRUE;
+	}
+	if (ParseCommand(&Cmd, TEXT("XUNIT")))
+	{
+		GShowUnitTimes ^= RUS_Extended;
+		return TRUE;
+	}
+	return FALSE;
+}
+#endif
 /** Whether to filter unit time data for graphs/peaks; Default to filtered times as raw times are much too noisy in charts */
 UBOOL GShowRawUnitTimes = FALSE;
 /** Whether to show active sound waves */
@@ -496,8 +653,72 @@ IMPLEMENT_CLASS(UEngineTypes);
 IMPLEMENT_CLASS(UEngineBaseTypes);
 IMPLEMENT_CLASS(UEngine);
 IMPLEMENT_CLASS(UGameEngine);
+#if UE3_RETAIL_NATIVE_LOOKUP
+IMPLEMENT_CLASS(UDebugManager);
+IMPLEMENT_CLASS(USaveGameSummary);
+
+static_assert(sizeof(UDebugManager) == 0x44);
+static_assert(offsetof(UDebugManager, FirstColoredMip) == 0x3c);
+static_assert(offsetof(UEngine, DebugManager) == 0x2e4);
+static_assert(sizeof(USaveGameSummary) == 0x50);
+static_assert(offsetof(USaveGameSummary, BaseLevel) == 0x3c);
+static_assert(offsetof(USaveGameSummary, Description) == 0x44);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassDebugManager() { return UDebugManager::StaticClass(); }
+UClass* StaticClassSaveGameSummary() { return USaveGameSummary::StaticClass(); }
+}
+#else
 IMPLEMENT_CLASS(UDEPRECATED_SaveGameSummary);
+#endif
 IMPLEMENT_CLASS(UObjectReferencer);
+
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace
+{
+	const Native* FindEngineNative(const TCHAR* Name)
+	{
+		static const struct
+		{
+			const TCHAR* Name;
+			Native Function;
+		} Entries[] =
+		{
+			{ TEXT("intUEngineexecAddOverlayWrapped"), static_cast<Native>(&UEngine::execAddOverlayWrapped) },
+			{ TEXT("intUEngineexecAddOverlay"), static_cast<Native>(&UEngine::execAddOverlay) },
+			{ TEXT("intUEngineexecRemoveAllOverlays"), static_cast<Native>(&UEngine::execRemoveAllOverlays) },
+			{ TEXT("intUEngineexecStopMovie"), static_cast<Native>(&UEngine::execStopMovie) },
+			{ TEXT("intUEngineexecPlayLoadMapMovie"), static_cast<Native>(&UEngine::execPlayLoadMapMovie) },
+			{ TEXT("intUEngineexecGetLastMovieName"), static_cast<Native>(&UEngine::execGetLastMovieName) },
+			{ TEXT("intUEngineexecGetAudioDevice"), static_cast<Native>(&UEngine::execGetAudioDevice) },
+			{ TEXT("intUEngineexecIsSplitScreen"), static_cast<Native>(&UEngine::execIsSplitScreen) },
+			{ TEXT("intUEngineexecGetAdditionalFont"), static_cast<Native>(&UEngine::execGetAdditionalFont) },
+			{ TEXT("intUEngineexecGetLargeFont"), static_cast<Native>(&UEngine::execGetLargeFont) },
+			{ TEXT("intUEngineexecGetMediumFont"), static_cast<Native>(&UEngine::execGetMediumFont) },
+			{ TEXT("intUEngineexecGetSmallFont"), static_cast<Native>(&UEngine::execGetSmallFont) },
+			{ TEXT("intUEngineexecGetTinyFont"), static_cast<Native>(&UEngine::execGetTinyFont) },
+			{ TEXT("intUEngineexecGetCurrentWorldInfo"), static_cast<Native>(&UEngine::execGetCurrentWorldInfo) },
+		};
+
+		for (const auto& Entry : Entries)
+		{
+			if (appStrcmp(Name, Entry.Name) == 0)
+			{
+				return &Entry.Function;
+			}
+		}
+		return nullptr;
+	}
+}
+
+void InitializeRetailEngineRegistrant(INT& Lookup)
+{
+	UEngine::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindEngineNative);
+}
+#endif
 
 
 /**
@@ -565,6 +786,7 @@ public:
 };
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Helper class inhibiting screen saver by e.g. moving the mouse by 0 pixels every 50 seconds on Windows.
  */
@@ -591,6 +813,7 @@ class FScreenSaverInhibitor : public FRunnable
 		return 0;
 	}
 };
+#endif
 
 /*-----------------------------------------------------------------------------
 	Engine init and exit.
@@ -611,9 +834,9 @@ void UEngine::StaticConstructor()
 }
 
 //
-// Initialize the engine.
-//
-void UEngine::Init()
+namespace UE3::EngineStartup
+{
+void InitializeBase(UEngine& Engine)
 {
 	// Add input key names.
 	#define DEFINE_KEY(Name, Unused) KEY_##Name = FName(TEXT(#Name));
@@ -623,6 +846,7 @@ void UEngine::Init()
 	// Subsystems.
 	FURL::StaticInit();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Check for overrides to the default map on the command line
 	TCHAR MapName[512];
 	if ( Parse(appCmdLine(), TEXT("DEFAULTMAP="), MapName, ARRAY_COUNT(MapName)) )
@@ -639,6 +863,7 @@ void UEngine::Init()
 #if WITH_SUBSTANCE_AIR
 	SubstanceAir::Helpers::SetupSubstanceAir();
 #endif // WITH_SUBSTANCE_AIR
+#endif
 	
 	// Initialize random number generator.
 	if( GIsBenchmarking || ParseParam(appCmdLine(),TEXT("FIXEDSEED")) )
@@ -653,7 +878,22 @@ void UEngine::Init()
 	}
 
 	// Add to root.
-	AddToRoot();
+	Engine.AddToRoot();
+}
+}
+
+// Initialize the engine.
+//
+void UEngine::Init()
+{
+	UE3::EngineStartup::InitializeBase(*this);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (GIsUCCMake)
+	{
+		return;
+	}
+#endif
 
 	// Assign thumbnail compressor/decompressor
 	FObjectThumbnail::SetThumbnailCompressor( new FPNGThumbnailCompressor() );
@@ -701,19 +941,27 @@ void UEngine::Init()
 		}
 #endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// Set colors for selection materials
 		SelectedMaterialColor = DefaultSelectedMaterialColor;
 		UnselectedMaterialColor = FLinearColor::Black;
+#endif
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+		DebugManager = ConstructObject<UDebugManager>(UDebugManager::StaticClass());
+#endif
 
 		// Create the global chart-drawing object.
 		GStatChart = new FStatChart();
 
 		if (GConfig)
 		{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			UBOOL bTemp = TRUE;
 			GConfig->GetBool(TEXT("Engine.Engine"), TEXT("bEnableOnScreenDebugMessages"), bTemp, GEngineIni);
 			bEnableOnScreenDebugMessages = bTemp ? TRUE : FALSE;
 			bEnableOnScreenDebugMessagesDisplay = bEnableOnScreenDebugMessages;
+#endif
 
 			GConfig->GetBool(TEXT("DevOptions.Debug"), TEXT("ShowSelectedLightmap"), GShowDebugSelectedLightmap, GEngineIni);
 		}
@@ -729,13 +977,15 @@ void UEngine::Init()
 		UWorld::CreateNew();
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if ( GlobalTranslationContext == NULL )
 	{
 		GlobalTranslationContext = ConstructObject<UTranslationContext>(UTranslationContext::StaticClass(), this);
 		
 		UStringsTag* StringsTag = ConstructObject<UStringsTag>(UStringsTag::StaticClass(), GlobalTranslationContext);
 		GlobalTranslationContext->RegisterTranslatorTag(StringsTag);
-	}  
+	}
+#endif
 
 #if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 	// Zero out unit time history
@@ -799,6 +1049,52 @@ void LoadSpecialMaterial(const FString& MaterialName, UMaterial*& Material, UBOO
  */
 void UEngine::InitializeObjectReferences()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	LoadSpecialMaterial(DefaultMaterialName, DefaultMaterial, TRUE);
+	LoadSpecialMaterial(WireframeMaterialName, WireframeMaterial, TRUE);
+	LoadSpecialMaterial(EmissiveTexturedMaterialName, EmissiveTexturedMaterial, FALSE);
+	LoadSpecialMaterial(LevelColorationLitMaterialName, LevelColorationLitMaterial, TRUE);
+	LoadSpecialMaterial(LevelColorationUnlitMaterialName, LevelColorationUnlitMaterial, TRUE);
+	LoadSpecialMaterial(SceneCaptureReflectActorMaterialName, SceneCaptureReflectActorMaterial, FALSE);
+	LoadSpecialMaterial(SceneCaptureCubeActorMaterialName, SceneCaptureCubeActorMaterial, FALSE);
+	LoadSpecialMaterial(TerrainCollisionMaterialName, TerrainCollisionMaterial, TRUE);
+	LoadSpecialMaterial(TerrainErrorMaterialName, TerrainErrorMaterial, TRUE);
+	LoadSpecialMaterial(DefaultFogVolumeMaterialName, DefaultFogVolumeMaterial, FALSE);
+	LoadSpecialMaterial(DefaultUICaretMaterialName, DefaultUICaretMaterial, FALSE);
+
+	if (GIsEditor == TRUE)
+	{
+		LoadSpecialMaterial(GeomMaterialName, GeomMaterial, FALSE);
+		LoadSpecialMaterial(TickMaterialName, TickMaterial, FALSE);
+		LoadSpecialMaterial(CrossMaterialName, CrossMaterial, FALSE);
+		LoadSpecialMaterial(EditorBrushMaterialName, EditorBrushMaterial, FALSE);
+
+		if (!RemoveSurfaceMaterial)
+		{
+			RemoveSurfaceMaterial = LoadObject<UMaterial>(NULL, *RemoveSurfaceMaterialName, NULL, LOAD_None, NULL);
+		}
+	}
+	else
+	{
+		LoadSpecialMaterial(DefaultMaterialName, GeomMaterial, FALSE);
+		LoadSpecialMaterial(DefaultMaterialName, TickMaterial, FALSE);
+		LoadSpecialMaterial(DefaultMaterialName, CrossMaterial, FALSE);
+		LoadSpecialMaterial(DefaultMaterialName, EditorBrushMaterial, FALSE);
+	}
+
+	if (!RandomAngleTexture)
+	{
+		RandomAngleTexture = LoadObject<UTexture2D>(NULL, *RandomAngleTextureName, NULL, LOAD_None, NULL);
+	}
+	if (!RandomNormalTexture)
+	{
+		RandomNormalTexture = LoadObject<UTexture2D>(NULL, *RandomNormalTextureName, NULL, LOAD_None, NULL);
+	}
+	if (!DefaultPhysMaterial)
+	{
+		DefaultPhysMaterial = LoadObject<UPhysicalMaterial>(NULL, *DefaultPhysMaterialName, NULL, LOAD_None, NULL);
+	}
+#else
 	if (DefaultMaterialName.Len() == 0)
 	{
 		appErrorf(TEXT("Invalid DefaultMaterialName! Make sure that script was compiled successfully, especially if running with -unattended."));
@@ -936,6 +1232,8 @@ void UEngine::InitializeObjectReferences()
 		return;
 	}
 
+#endif
+
 	if ( ConsoleClass == NULL )
 	{
 		ConsoleClass = LoadClass<UConsole>(NULL, *ConsoleClassName, NULL, LOAD_None, NULL);
@@ -956,7 +1254,16 @@ void UEngine::InitializeObjectReferences()
 		DataStoreClientClass = LoadClass<UDataStoreClient>(NULL, *DataStoreClientClassName, NULL, LOAD_None, NULL);
 	}
 
-#if WITH_UE3_NETWORKING
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (!OnlineSubsystemClass && DefaultOnlineSubsystemName.Len())
+	{
+		OnlineSubsystemClass = LoadClass<UOnlineSubsystem>(NULL, *DefaultOnlineSubsystemName, NULL, LOAD_None, NULL);
+	}
+	if (!DefaultPostProcess && DefaultPostProcessName.Len())
+	{
+		DefaultPostProcess = LoadObject<UPostProcessChain>(NULL, *DefaultPostProcessName, NULL, LOAD_None, NULL);
+	}
+#elif WITH_UE3_NETWORKING
 	const TCHAR* OSSName = appGetOSSPackageName();
 	if (OnlineSubsystemClass == NULL && OSSName != NULL)
 	{
@@ -1007,10 +1314,13 @@ void UEngine::InitializeObjectReferences()
 		DefaultUIScenePostProcess = LoadObject<UPostProcessChain>(NULL,*DefaultUIScenePostProcessName,NULL,LOAD_None,NULL);
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if( DefaultSound == NULL && DefaultSoundName.Len() )
 	{
 		DefaultSound = LoadObject<USoundNodeWave>( NULL, *DefaultSoundName, NULL, LOAD_None, NULL );
 	}
+
+#endif
 
 	// set the font object pointers
 	if( TinyFont == NULL && TinyFontName.Len() )
@@ -1094,10 +1404,12 @@ void UEngine::CleanupGameViewport()
 	{
 		if(It->ViewportClient && !It->ViewportClient->Viewport)
 		{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (!It->IsPendingKill() && !It->HasAnyFlags(RF_Unreachable))
 			{
 				It->eventViewportClosed();
 			}
+#endif
 
 			It->ViewportClient = NULL;
 #if WITH_GFx
@@ -1149,10 +1461,17 @@ AWorldInfo* UEngine::GetCurrentWorldInfo()
  */
 FString UEngine::GetBuildDate( void )
 {
-	FString BuildDate = ANSI_TO_TCHAR( __DATE__ );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FString BuildDate = ANSI_TO_TCHAR(UE3_RETAIL_BUILD_DATE);
+#elif defined(UE3_EDITOR_BUILD_DATE)
+	FString BuildDate = ANSI_TO_TCHAR(UE3_EDITOR_BUILD_DATE);
+#else
+	FString BuildDate = ANSI_TO_TCHAR(__DATE__);
+#endif
 	return BuildDate;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Returns the UUID of the device (or empty if cannot be determined)
  */
@@ -1168,6 +1487,8 @@ FString UEngine::GetDeviceUUID()
 #endif
 }
 
+#endif
+
 /**
  * Return OS version number
  */
@@ -1182,6 +1503,7 @@ FLOAT UEngine::GetOSVersion()
 #endif
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Returns the push notification token for the device + application
  */
@@ -1197,6 +1519,8 @@ FString UEngine::GetDevicePushNotificationToken()
 	return FString();
 #endif
 }
+
+#endif
 
 /**
  * Builds and adds correct seperators for a bug string to be sent to debug console 
@@ -1407,9 +1731,17 @@ void UEngine::RemoveAllOverlays()
  * @param ScaleY Text vertical scale
  * @param bIsCentered TRUE if the text should be centered
  */
-void UEngine::AddOverlay( UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, UBOOL bIsCentered )
+void UEngine::AddOverlay( UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, UBOOL bIsCentered
+#if UE3_RETAIL_NATIVE_LOOKUP
+	, const FLinearColor* TextColor
+#endif
+	)
 {
-	GFullScreenMovie->GameThreadAddOverlay( Font, Text, X, Y, ScaleX, ScaleY, bIsCentered, FALSE, 0 );
+	GFullScreenMovie->GameThreadAddOverlay( Font, Text, X, Y, ScaleX, ScaleY, bIsCentered, FALSE, 0
+#if UE3_RETAIL_NATIVE_LOOKUP
+		, TextColor
+#endif
+		);
 }
 
 
@@ -1424,9 +1756,17 @@ void UEngine::AddOverlay( UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FL
  * @param ScaleY Text vertical scale
  * @param WrapWidth Width before text is wrapped to the next line
  */
-void UEngine::AddOverlayWrapped( UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, FLOAT WrapWidth )
+void UEngine::AddOverlayWrapped( UFont* Font, const FString& Text, FLOAT X, FLOAT Y, FLOAT ScaleX, FLOAT ScaleY, FLOAT WrapWidth
+#if UE3_RETAIL_NATIVE_LOOKUP
+	, const FLinearColor* TextColor
+#endif
+	)
 {
-	GFullScreenMovie->GameThreadAddOverlay( Font, Text, X, Y, ScaleX, ScaleY, FALSE, TRUE, WrapWidth );
+	GFullScreenMovie->GameThreadAddOverlay( Font, Text, X, Y, ScaleX, ScaleY, FALSE, TRUE, WrapWidth
+#if UE3_RETAIL_NATIVE_LOOKUP
+		, TextColor
+#endif
+		);
 }
 
 /**
@@ -1461,11 +1801,17 @@ struct FSortedTexture
  	INT		LODGroup;
  	UBOOL	bIsStreaming;
 	INT		UsageCount;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	INT		bForcePVRTC4;
+#endif
 	INT		Format;
 
 	/** Constructor, initializing every member variable with passed in values. */
-	FSortedTexture(	INT InOrigSizeX, INT InOrigSizeY, INT InCookedSizeX, INT InCookedSizeY, INT InCurSizeX, INT InCurSizeY, INT InLODBias, INT InMaxSize, INT InCurrentSize, const FString& InName, INT InLODGroup, UBOOL bInIsStreaming, INT InUsageCount, UBOOL InbForcePVRTC4, INT InFormat )
+	FSortedTexture(	INT InOrigSizeX, INT InOrigSizeY, INT InCookedSizeX, INT InCookedSizeY, INT InCurSizeX, INT InCurSizeY, INT InLODBias, INT InMaxSize, INT InCurrentSize, const FString& InName, INT InLODGroup, UBOOL bInIsStreaming, INT InUsageCount,
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		UBOOL InbForcePVRTC4,
+#endif
+		INT InFormat )
 	:	OrigSizeX( InOrigSizeX )
 	,	OrigSizeY( InOrigSizeY )
 	,	CookedSizeX( InCookedSizeX )
@@ -1479,7 +1825,9 @@ struct FSortedTexture
  	,	LODGroup( InLODGroup )
  	,	bIsStreaming( bInIsStreaming )
 	,	UsageCount( InUsageCount )
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	,	bForcePVRTC4( InbForcePVRTC4 )
+#endif
 	,	Format( InFormat )
 	{}
 };
@@ -1602,6 +1950,10 @@ IMPLEMENT_COMPARE_CONSTREF( FMemItem, BaseEngine, { return B.Res - A.Res; } );
 
 #endif // !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 
+#if UE3_RETAIL_TD
+UBOOL ExecRetailAmbientOcclusion(const TCHAR* Cmd);
+#endif
+
 //
 // This always going to be the last exec handler in the chain. It
 // handles passing the command to all other global handlers.
@@ -1630,6 +1982,10 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 	if (DwTriovizImpl_Exec							(Cmd, Ar)) return TRUE;
 #endif
 
+#if UE3_RETAIL_TD
+	if (ExecRetailAmbientOcclusion(Cmd)) return TRUE;
+#endif
+
 	// Handle engine command line.
 	if( ParseCommand(&Cmd,TEXT("SHOWLOG")) )
 	{
@@ -1640,6 +1996,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return 1;
 	}
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("STARTMOVIECAPTURE")) )
 	{
 		FAVIWriter* AVIWriter = FAVIWriter::GetInstance();
@@ -1661,6 +2018,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return FALSE;
 	}
+#endif
 #if WITH_ES2_RHI
 	else if( ParseCommand(&Cmd,TEXT("PRINTMISSINGSHADERKEYS")) )
 	{
@@ -1766,6 +2124,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("Occlusion queries are now %s"),GIgnoreAllOcclusionQueries ? TEXT("disabled") : TEXT("enabled")); 
 		return TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("LANDSCAPE")) )
 	{
 		extern UBOOL GUseLandscapeBatching;
@@ -1793,6 +2152,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return TRUE;
 	}
+#endif
 	else if( ParseCommand(&Cmd,TEXT("ToggleHiPriThreadPool")) )
 	{
 		GHiPriThreadPoolForceOff = !GHiPriThreadPoolForceOff;
@@ -1920,6 +2280,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // DO_CHARTING
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("LOWRESTRANSLUCENCY")) )
 	{
 		extern FLOAT GDownsampledTransluencyDistanceThreshold;
@@ -1945,6 +2306,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("GSkipShadowDepthRendering %u"), GSkipShadowDepthRendering);
 		return TRUE;
 	}
+#endif
 	else if( ParseCommand(&Cmd,TEXT("TOGGLEDEFERRED")) )
 	{
 		// Have to repopulate static draw lists to propagate the change
@@ -1981,6 +2343,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else if (ParseCommand(&Cmd, TEXT("REBUILDMESH")))
 	{
 		TArray<FString> Tokens, Switches;
@@ -2079,6 +2442,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			}
 		}
 	}
+#endif
 	else if( ParseCommand(&Cmd,TEXT("SHADERCOMPILINGSTATS")) )
 	{
 		GShaderCompilingThreadManager->DumpStats();
@@ -2152,11 +2516,13 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 		return TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("LIGHTENV")) )
 	{
 		extern UBOOL ExecLightEnvironment(const TCHAR* Cmd, FOutputDevice& Ar);
 		return ExecLightEnvironment(Cmd, Ar);
 	}
+#endif
 	else if( ParseCommand(&Cmd,TEXT("rebuilddistro")) )
 	{
 		for (TObjectIterator<UDistributionFloat> It; It; ++It)
@@ -2174,6 +2540,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		GWorld->Scene->DumpDynamicLightShadowInteractions( TRUE );
 		return TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("DUMPDEVICETOKENS")) )
 	{
 		FString DeviceUUID = GetDeviceUUID();
@@ -2192,7 +2559,8 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("Device Push Notification Token:"));
 		Ar.Logf(TEXT("       %s"), *DevicePushNotificationToken);
 	}
-#if !FINAL_RELEASE
+#endif
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("QUERYPERFDB")) )
 	{
 		// Check whether we have an active DB connection for perf tracking and try to use it if we do.
@@ -2411,6 +2779,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		ProcessToggleFreezeCommand();
 		return TRUE;
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else if( ParseCommand(&Cmd,TEXT("FREEZESTREAMING")) )
 	{
 		ProcessToggleFreezeStreamingCommand();
@@ -2422,6 +2791,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		ProcessToggleFreezeStreamingCommand();
 		return TRUE;
 	}
+#endif
 #if !FINAL_RELEASE
 	else if( ParseCommand(&Cmd,TEXT("SHOWMATERIALDRAWEVENTS")) )
 	{
@@ -2574,7 +2944,11 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			INT				DroppedMips			= Texture->Mips.Num() - Texture->ResidentMips;
 			INT				CurSizeX			= Texture->SizeX >> DroppedMips;
 			INT				CurSizeY			= Texture->SizeY >> DroppedMips;
+#if UE3_RETAIL_TD
+			const UBOOL bIsStreamingTexture = Texture->bIsStreamable;
+#else
 			UBOOL			bIsStreamingTexture = GStreamingManager->IsManagedStreamingResource( Texture );
+#endif
 			INT				MaxSize				= Texture->CalcTextureMemorySize( TMC_AllMips );
 			INT				CurrentSize			= Texture->CalcTextureMemorySize( TMC_ResidentMips );
 			INT				UsageCount			= TextureToUsageMap.FindRef( Texture );
@@ -2597,7 +2971,9 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 										LODGroup, 
 										bIsStreamingTexture,
 										UsageCount,
+#if !UE3_RETAIL_NATIVE_LOOKUP
 										Texture->bForcePVRTC4,
+#endif
 										Texture->Format);
 			}
 		}
@@ -2611,11 +2987,19 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		// Display.
 		INT TotalMaxSize		= 0;
 		INT TotalCurrentSize	= 0;
-		Ar.Logf( TEXT(",Authored Width,Authored Height,Cooked Width,Cooked Height,Current Width,Current Height,Max Size,Current Size,LODBias,LODGroup,Name,Streaming,Usage Count,ForcePVRTC4,Format") );
+		Ar.Logf( TEXT(",Authored Width,Authored Height,Cooked Width,Cooked Height,Current Width,Current Height,Max Size,Current Size,LODBias,LODGroup,Name,Streaming,Usage Count")
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			TEXT(",ForcePVRTC4")
+#endif
+			TEXT(",Format") );
 		for( INT TextureIndex=0; TextureIndex<SortedTextures.Num(); TextureIndex++ )
  		{
  			const FSortedTexture& SortedTexture = SortedTextures(TextureIndex);
-			Ar.Logf( TEXT(",%i,%i,%i,%i,%i,%i,%i,%i,%i,%s,%s,%s,%i,%i,%s"),
+			Ar.Logf( TEXT(",%i,%i,%i,%i,%i,%i,%i,%i,%i,%s,%s,%s,%i")
+#if !UE3_RETAIL_NATIVE_LOOKUP
+				TEXT(",%i")
+#endif
+				TEXT(",%s"),
  				SortedTexture.OrigSizeX,
  				SortedTexture.OrigSizeY,
 				SortedTexture.CookedSizeX,
@@ -2629,7 +3013,9 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				*SortedTexture.Name,
 				SortedTexture.bIsStreaming ? TEXT("YES") : TEXT("NO"),
 				SortedTexture.UsageCount,
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				SortedTexture.bForcePVRTC4,
+#endif
 				GPixelFormats[SortedTexture.Format].Name);
 			
 			TotalMaxSize		+= SortedTexture.MaxSize;
@@ -2850,6 +3236,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("Total Size:%d(%0.2f KB, %0.2f MB)"), TotalSize, TotalSize/1024.f, TotalSize/1024.f/1024.f);
 		return TRUE;
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else if(ParseCommand(&Cmd,TEXT("LISTANIMTREES")))
 	{
 		bAlphaSort = ParseParam( Cmd, TEXT("ALPHASORT") );
@@ -2879,6 +3266,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("Total Size:%d(%0.2f KB)"), TotalSize, TotalSize/1024.f);
 		return TRUE;
 	}
+#endif
 #if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 	else if(ParseCommand(&Cmd,TEXT("LISTPARTICLESYSTEMS")))
 	{
@@ -3067,10 +3455,12 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif
+#if !UE3_RETAIL_TD
 	else if(ParseCommand(&Cmd,TEXT("LISTSEQPOOL")))
 	{
 		UAnimNodeSlot::PrintSlotNodeSequencePool();
 	}
+#endif
 #if !FINAL_RELEASE
 	else if(ParseCommand(&Cmd,TEXT("ANIMSEQSTATS")))
 	{
@@ -3160,6 +3550,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf( TEXT("GMinScreenRadiusForShadowDepth = %g"), appSqrt(GMinScreenRadiusForShadowDepthSquared) );
 		return TRUE;
 	}
+#if !UE3_RETAIL_TD
 	else if (ParseCommand(&Cmd, TEXT("PreshadowNearPlaneExtension")))
 	{
 		extern FLOAT GDirectionalLightPreshadowNearPlaneExtensionFactor;
@@ -3204,6 +3595,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf( TEXT("GLogNextFrameShadowGenerationData = %s"), GLogNextFrameShadowGenerationData ? TEXT("TRUE") : TEXT("FALSE") );
 		return TRUE;
 	}
+#endif
 #endif // !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 
 #if !CONSOLE && defined(_MSC_VER)
@@ -3302,6 +3694,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // !FINAL_RELEASE
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("TOGGLEMINDISTORT")) )
 	{
 		extern UBOOL GRenderMinimalDistortion;
@@ -3320,6 +3713,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			GRenderMinimalTranslucency ? TEXT("TRUE") : TEXT("FALSE"));
 		return TRUE;
 	}
+#endif
 #if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 	else if( ParseCommand(&Cmd,TEXT("LISTSPAWNEDACTORS")) )
 	{
@@ -3394,7 +3788,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // !FINAL_RELEASE
-#if !FINAL_RELEASE
+#if !UE3_RETAIL_NATIVE_LOOKUP && !FINAL_RELEASE
 	else if (ParseCommand(&Cmd,TEXT("MERGEMESH")))
 	{
 		FString CmdCopy = Cmd;
@@ -3491,6 +3885,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // !FINAL_RELEASE
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	else if (ParseCommand(&Cmd,TEXT("TOGGLEONSCREENDEBUGMESSAGEDISPLAY")))
 	{
 		GEngine->bEnableOnScreenDebugMessagesDisplay = !GEngine->bEnableOnScreenDebugMessagesDisplay;
@@ -3507,6 +3902,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		debugf(TEXT("OnScreenDebug Message System is now %s"), 
 			GEngine->bEnableOnScreenDebugMessages ? TEXT("ENABLED") : TEXT("DISABLED"));
 	}
+#endif
 	else if (ParseCommand(&Cmd, TEXT("SetMaxMipLevel")))
 	{
 		GLargestLightmapMipLevel = appAtof(Cmd);
@@ -3562,7 +3958,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		}
 	}
 #endif
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 	else if (ParseCommand(&Cmd,TEXT("CountDisabledParticleItems")))
 	{
 		INT ParticleSystemCount = 0;
@@ -3670,6 +4066,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("STAT")) )
 	{
 		const TCHAR* Temp = Cmd;
@@ -3717,12 +4114,14 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			GShowLevelStats ^= TRUE;
 			return TRUE;
 		}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Check for Level status map
 		else if (ParseCommand(&Temp,TEXT("LEVELMAP")))
 		{
 			GShowLevelStatusMap ^= TRUE;
 			return TRUE;
 		}
+#endif
 		// Check for idle times.
 		else if (ParseCommand(&Temp,TEXT("UNIT")))
 		{
@@ -3857,6 +4256,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return FALSE;
 #endif
 	}
+#endif
 #if !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
 	else if (ParseCommand(&Cmd,TEXT("PRIM")))
 	{
@@ -3967,7 +4367,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf(TEXT("DrawGFx = %d"), GDrawGFx);
 		return TRUE;
 	}
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	else if (ParseCommand(&Cmd, TEXT("VisualizeTexture")) || ParseCommand(&Cmd, TEXT("Vis")))
 	{
 		extern INT GVisualizeTexture;
@@ -4184,10 +4584,13 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // !FINAL_RELEASE
+#if !UE3_RETAIL_TD
 	else if (GStreamingManager && GStreamingManager->Exec(Cmd,Ar))
 	{
 		// The streaming manager has handled the exec command.
 	}
+#endif
+
 #if _WINDOWS && USE_DYNAMIC_RHI && !USE_NULL_RHI
 	else if (ParseCommand(&Cmd,TEXT("TexturePoolSize")))
 	{
@@ -4343,7 +4746,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // !FINAL_RELEASE || FINAL_RELEASE_DEBUGCONSOLE
-#if USE_AI_PROFILER
+#if USE_AI_PROFILER && !UE3_RETAIL_TD
 	else if ( FAIProfiler::Exec( Cmd, Ar ) )
 	{
 		return TRUE;
@@ -4354,7 +4757,7 @@ UBOOL UEngine::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		// console variable interaction (get value, set value or get help)
 		return TRUE;
 	}
-#if USE_UNIT_TESTS
+#if USE_UNIT_TESTS && !UE3_RETAIL_TD
 	// Handle unit test functionality
 	else if ( ParseCommand( &Cmd, TEXT("UNITTEST") ) )
 	{
@@ -4491,6 +4894,7 @@ UBOOL UEngine::ExecMemFunctions( const TCHAR* Cmd, FOutputDevice& Ar )
 
 		FileAr.Logf( LINE_TERMINATOR );
 
+#if !UE3_RETAIL_TD
 		// get our location in the level via the BugIt method
 		{
 			MEMLEAK_TIME_THIS_SCOPE;
@@ -4514,6 +4918,7 @@ UBOOL UEngine::ExecMemFunctions( const TCHAR* Cmd, FOutputDevice& Ar )
 				}
 			}
 		}
+#endif
 
 		if (bPerformSlowCommands)
 		{
@@ -4864,7 +5269,9 @@ UBOOL UEngine::ExecMemFunctions( const TCHAR* Cmd, FOutputDevice& Ar )
 
 			// Pathing Size
 			if( Object->IsA(UReachSpec::StaticClass())
+#if !UE3_RETAIL_TD
 				||	Object->IsA(UNavigationMeshBase::StaticClass())
+#endif
 				||	Object->IsA(APathNode::StaticClass()) 
 				)
 			{
@@ -5100,6 +5507,7 @@ UBOOL UEngine::ExecMemFunctions( const TCHAR* Cmd, FOutputDevice& Ar )
 		return TRUE;
 	}
 #endif // WITH_GFx
+#if !UE3_RETAIL_TD
 	else if( ParseCommand(&Cmd,TEXT("TVisualizeSkeletalMeshTickOptimization")) )
 	{
 		extern UBOOL GVisualizeSkeletalMeshTickOptimization;
@@ -5129,6 +5537,7 @@ UBOOL UEngine::ExecMemFunctions( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf( TEXT( "Visualization for skeletal mesh tick optimization is %s" ), GVisualizeSkeletalMeshTickOptimization == TRUE ? TEXT( "enabled" ) : TEXT( "disabled" ) );
 		return TRUE;
 	}
+#endif
 #endif // !FINAL_RELEASE
 
 	return FALSE;
@@ -5173,6 +5582,7 @@ UBOOL UEngine::GetPropertyColorationColor(UObject* Object, FColor& OutColor)
 	return FALSE;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Uses StatColorMappings to find a color for this stat's value. */
 UBOOL UEngine::GetStatValueColoration(const FString& StatName, FLOAT Value, FColor& OutColor)
 {
@@ -5239,6 +5649,7 @@ UBOOL UEngine::GetStatValueColoration(const FString& StatName, FLOAT Value, FCol
 	// No entry for this stat name
 	return FALSE;
 }
+#endif
 
 void UEngine::OnLostFocusPause(UBOOL EnablePause)
 {
@@ -5260,6 +5671,9 @@ void UEngine::OnLostFocusPause(UBOOL EnablePause)
 /** Get tick rate limitor. */
 FLOAT UEngine::GetMaxTickRate( FLOAT DeltaTime, UBOOL bAllowFrameRateSmoothing )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return 0.f;
+#else
 	FLOAT MaxTickRate = 0;
 
 #if !CONSOLE || MOBILE
@@ -5295,8 +5709,10 @@ FLOAT UEngine::GetMaxTickRate( FLOAT DeltaTime, UBOOL bAllowFrameRateSmoothing )
 #endif
 
 	return MaxTickRate;
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Updates all physics constraint actor joint locations.
  */
@@ -5363,6 +5779,7 @@ void UEngine::SetRequestScreenshot()
 {
 	GEngine->bScreenshotRequested = TRUE;	
 }
+#endif
 
 /**
  * Starts playing a loading movie from memory.
@@ -5374,6 +5791,7 @@ void UEngine::PlayLoadingMovie( const TCHAR* MovieName )
 {
 	if ( GFullScreenMovie )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// If we aren't already tracking the loading movie time
 		if ( appIsNearlyZero(LoadingMovieStartTime) )
 		{
@@ -5384,6 +5802,7 @@ void UEngine::PlayLoadingMovie( const TCHAR* MovieName )
 			debugf( TEXT("--- LOADING MOVIE START ---") );
 		}
 
+#endif
 		GFullScreenMovie->GameThreadPlayMovie( MM_LoopFromMemory, MovieName );
 	}
 }
@@ -5460,6 +5879,7 @@ UPostProcessChain* UEngine::GetDefaultPostProcessChain()
 	return DefaultPostProcess; 
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Returns the post process chain to be used with the world. 
  */
@@ -5486,6 +5906,7 @@ UPostProcessChain* UEngine::GetWorldPostProcessChain()
 
 	return PostProcessChain;
 }
+#endif
 
 /**
  * Queue up view "slave" locations to the streaming system. These locations will be added properly at the next call to AddViewInformation,
@@ -5496,11 +5917,14 @@ UPostProcessChain* UEngine::GetWorldPostProcessChain()
  * @param bOverrideLocation		Whether this is an override location, which forces the streaming system to ignore all other locations
  * @param OverrideDuration		How long the streaming system should keep checking this location if bOverrideLocation is TRUE, in seconds. 0 means just for the next Tick.
  */
+#if !UE3_RETAIL_TD
 void UEngine::AddTextureStreamingSlaveLoc(FVector InLoc, FLOAT BoostFactor, UBOOL bOverrideLocation, FLOAT OverrideDuration)
 {
 	GStreamingManager->AddViewSlaveLocation(InLoc, BoostFactor, bOverrideLocation, OverrideDuration);
 }
+#endif
 
+#if !UE3_RETAIL_TD
 /** Header to determine if an archive is encrypted or not. **/
 static UINT EncryptedMagic = 0xC0DEDBAD;
 
@@ -5626,6 +6050,8 @@ UBOOL UEngine::BasicLoadObject(UObject* Obj, const FString& PathName, UBOOL bIsS
 	return FALSE;
 }
 
+#endif
+
 /** Launches the specified platform via appLaunchURL (platform dependent support) */
 void UEngine::LaunchURL(const FString& URL)
 {
@@ -5658,7 +6084,7 @@ INT UServerCommandlet::Main( const FString& Params )
 	GForceEnableScopedCycleStats++;
 #endif
 
-#if !SHIPPING_PC_GAME && WITH_UE3_NETWORKING 
+#if WITH_UNREAL_CONSOLE
 	if (GDebugChannel)
 	{
 		GDebugChannel->Init();
@@ -5689,7 +6115,7 @@ INT UServerCommandlet::Main( const FString& Params )
 		GStatManager.AdvanceFrame();
 #endif
 
-#if WITH_UE3_NETWORKING && !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 		if ( GDebugChannel )
 		{
 			GDebugChannel->Tick();
@@ -5763,6 +6189,22 @@ INT SmokeTest_RunServer( const TCHAR* Parms );
  */
 INT USmokeTestCommandlet::Main( const FString& Params )
 {
+#if UE3_RETAIL_TD
+	if (ParseParam(appCmdLine(), TEXT("SERVER")))
+	{
+		const INT Result = SmokeTest_RunServer(*Params);
+		GIsRequestingExit = TRUE;
+		return Result;
+	}
+
+	if (ParseParam(appCmdLine(), TEXT("CHECK_NATIVE_CLASS_SIZES")))
+	{
+		return SmokeTest_CheckNativeClassSizes(*Params);
+	}
+
+	GIsRequestingExit = TRUE;
+	return 0;
+#else
 	const TCHAR* Parms = *Params;
 
 	INT Retval = 0;
@@ -5792,6 +6234,7 @@ INT USmokeTestCommandlet::Main( const FString& Params )
 
 
 	return Retval;
+#endif
 }
 IMPLEMENT_CLASS(USmokeTestCommandlet)
 
@@ -6155,6 +6598,7 @@ FColor GetColorForLevelStatus(INT Status)
 	return Color;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Transforms a location in 3D space into 'map space', in 2D */
 static FVector2D TransformLocationToMap(FVector2D TopLeftPos, FVector2D BottomRightPos, FVector2D MapOrigin, const FVector2D& MapSize, FVector Loc)
 {
@@ -6467,6 +6911,8 @@ void DrawLevelStatusMap(FCanvas* Canvas, const FVector2D& MapOrigin, const FVect
 	}
 }
 
+#endif
+
 /**
  *	Render the level stats
  *
@@ -6479,7 +6925,9 @@ void DrawLevelStatusMap(FCanvas* Canvas, const FVector2D& MapOrigin, const FVect
 INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 {
 	// Render level stats.
+#if !UE3_RETAIL_TD
 	INT MaxY = Y;
+#endif
 	if( GShowLevelStats )
 	{
 		TMap<FName,INT> StreamingLevels;	
@@ -6488,6 +6936,9 @@ INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 
 		// now do drawing to the screen
 
+#if UE3_RETAIL_TD
+		const INT FontSize = 12;
+#else
 		// Render unloaded levels in red, loaded ones in yellow and visible ones in green. Blue signifies that a level is unloaded but
 		// hasn't been garbage collected yet.
 		FLOAT SavedFontScale = GEngine->SmallFont->GetFontScalingFactor();
@@ -6495,6 +6946,7 @@ INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 		INT FontSize = (INT)(12.0f * FontScale);
  		GEngine->SmallFont->SetFontScalingFactor(FontScale);
 
+#endif
 		DrawShadowedString(Canvas, X, Y, TEXT("Level streaming"), GEngine->SmallFont, FLinearColor::White );
 		Y+=FontSize;
 
@@ -6514,11 +6966,14 @@ INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 
 		Y+=FontSize;
 
+#if !UE3_RETAIL_TD
 		INT BaseY = Y;
+#endif
 
 		// now draw the levels
 		for( TMap<FName,INT>::TIterator It(StreamingLevels); It; ++It )
 		{	
+#if !UE3_RETAIL_TD
 			// Wrap around at the bottom.
 #if MOBILE
 			if( Y > GScreenHeight - 30 )
@@ -6531,8 +6986,17 @@ INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 				X += 250;
 			}
 
+#endif
+
 			FString	LevelName	= It.Key().ToString();
 			INT		Status		= It.Value();
+#if UE3_RETAIL_TD
+			if (((GShowLevelStats & RLS_Unloaded) && Status != LEVEL_Unloaded)
+				|| ((GShowLevelStats & RLS_Loaded) && Status == LEVEL_Unloaded))
+			{
+				continue;
+			}
+#endif
 			FColor	Color		= GetColorForLevelStatus(Status);
 
 			UPackage* LevelPackage = FindObject<UPackage>( NULL, *LevelName );
@@ -6562,10 +7026,16 @@ INT DrawLevelStats( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 			Y+=FontSize;
 		}
 
+#if !UE3_RETAIL_TD
 		GEngine->SmallFont->SetFontScalingFactor(SavedFontScale);
+#endif
 	}
 
+#if UE3_RETAIL_TD
+	return Y;
+#else
 	return Max( MaxY, Y);
+#endif
 }
 
 /**
@@ -6659,7 +7129,7 @@ INT DrawSoundCues(FViewport* Viewport, FCanvas* Canvas, INT X, INT& Y)
 					if (AudioComponent && AudioComponent->SoundCue &&
 						(AudioComponent->CurrentVolume*AudioComponent->CurrentVolumeMultiplier) > 0) 
 					{
-						const FString TheString = FString::Printf(TEXT("%4i. %s %s"), ActiveSoundCues, *AudioComponent->SoundCue->GetPathName(), *AudioComponent->SoundCue->SoundClass.GetNameString() );
+						const FString TheString = FString::Printf(TEXT("%4i. %s %s"), ActiveSoundCues, *AudioComponent->SoundCue->GetPathName(), *AudioComponent->SoundCue->GetSoundGroupName().GetNameString() );
 						DrawShadowedString(Canvas, X, Y, *TheString, GEngine->SmallFont, FColor(255, 255, 255));
 						Y += 12;
 
@@ -6775,8 +7245,9 @@ INT DrawSounds(FViewport* Viewport, FCanvas* Canvas, INT X, INT& Y)
 				{
 					const FString PathName = AudioComponent->SoundCue->GetPathName();
 					const FLOAT Distance = (ListenerPosition-AudioComponent->ComponentLocation).Size();
-					const FString ClassName = *AudioComponent->SoundCue->SoundClass.GetNameString();
+					const FString ClassName = *AudioComponent->SoundCue->GetSoundGroupName().GetNameString();
 
+#if !UE3_RETAIL_TD
 					if( bDebug )
 					{
 						if( AudioComponent->SoundCue->bDebug )
@@ -6785,6 +7256,7 @@ INT DrawSounds(FViewport* Viewport, FCanvas* Canvas, INT X, INT& Y)
 						}
 					}
 					else
+#endif
 					{
 						SoundCueInfos.Set( AudioComponent, new FSoundCueInfo( PathName, Distance, ClassName, AudioComponent ) );
 					}
@@ -6879,6 +7351,7 @@ INT DrawSounds(FViewport* Viewport, FCanvas* Canvas, INT X, INT& Y)
 			DrawShadowedString( Canvas, X, Y, *FString::Printf( TEXT("Total sound cues: %i, sound waves: %i"), CueIndex, TotalSoundWavesNum ), GEngine->SmallFont, FColor(0, 255, 0) );
 			Y += 12;
 
+#if !UE3_RETAIL_TD
 			// Draw sound cue's sphere.
 			if( bDebug && GWorld && GWorld->GetWorldInfo() )
 			{
@@ -6903,6 +7376,7 @@ INT DrawSounds(FViewport* Viewport, FCanvas* Canvas, INT X, INT& Y)
  					}
 				}
 			}
+#endif
 
 			for( TMapSounds::TConstIterator It(SoundCueInfos); It; ++It )
 			{
@@ -6930,7 +7404,7 @@ static void DrawProperty(UCanvas* CanvasObject, UObject* Obj, const FDebugDispla
 		{
 			UStructProperty* StructProp = Cast<UStructProperty>(Prop);
 			if (StructProp != NULL && 
-				StructProp->Struct != NULL && StructProp->Struct->GetFName() == NAME_UniqueNetId)
+				StructProp->Struct != NULL && StructProp->Struct->GetFName() == TEXT("UniqueNetId"))
 			{
 				FUniqueNetId StructNetIdVal = *(FUniqueNetId*)((BYTE*)Obj + StructProp->Offset);
 				ValueText = UOnlineSubsystem::UniqueNetIdToString(StructNetIdVal);
@@ -7210,6 +7684,7 @@ static UBOOL ShowStableFrameTime()
  *	@param Y		Suggested Y coordinate for where to start drawing
  *	@return			Y coordinate of the next line after this output
  */
+#if !UE3_RETAIL_TD
 INT DrawUnitTimes( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 {
 	/** How many cycles the renderthread used (excluding idle time). It's set once per frame in FViewport::Draw. */
@@ -7480,7 +7955,98 @@ INT DrawUnitTimes( FViewport* Viewport, FCanvas* Canvas, INT X, INT Y )
 
 	return Y;
 }
+#endif
 
+#if UE3_RETAIL_TD
+static INT DrawRetailFrameTime(FViewport* Viewport, FCanvas* Canvas, INT Y)
+{
+	if (!GShowFpsCounter)
+	{
+		return Y;
+	}
+
+	static DOUBLE LastTime = 0.0;
+	const DOUBLE Time = appSeconds();
+	const FLOAT FrameMillis = (Time - LastTime) * 1000.0;
+	LastTime = Time;
+
+	UFont* Font = GEngine->MediumFont;
+	DrawShadowedString(Canvas, Viewport->GetSizeX() - 220, 120,
+		*FString::Printf(TEXT("%4.2f ms"), FrameMillis), Font, FLinearColor::White);
+	return 120 + appTrunc(Font->GetMaxCharHeight() * 1.1f);
+}
+
+static FColor RetailUnitTimeColor(FLOAT Time)
+{
+	return Time < 34.0f ? FColor(0, 255, 0)
+		: Time < 40.0f ? FColor(255, 255, 0)
+		: FColor(255, 0, 0);
+}
+
+static void DrawRetailUnitTimes(FCanvas* Canvas, INT X, INT Y)
+{
+	if (!GShowUnitTimes)
+	{
+		return;
+	}
+
+	extern DWORD GGameThreadTime;
+	extern DWORD GRenderThreadTime;
+	static DOUBLE LastTime = 0.0;
+	static FLOAT FrameMillis = 0.0f;
+	static FLOAT GameMillis = 0.0f;
+	static FLOAT DrawMillis = 0.0f;
+	const DOUBLE Time = appSeconds();
+	const DOUBLE FrameSeconds = LastTime != 0.0 ? Time - LastTime : 0.0;
+	LastTime = Time;
+	FrameMillis = FrameMillis * 0.9 + 100.0 * FrameSeconds;
+	GameMillis = GameMillis * 0.9 + 100.0 * GGameThreadTime * GSecondsPerCycle;
+	DrawMillis = DrawMillis * 0.9 + 100.0 * GRenderThreadTime * GSecondsPerCycle;
+
+	UFont* Font = GEngine->SmallFont;
+	const INT RowHeight = appTrunc(Font->GetMaxCharHeight() * 1.1f);
+	const INT LabelWidth = Font->GetStringSize(TEXT("Frame: "));
+	INT ValueX = X + LabelWidth;
+	if (GShowUnitTimes & RUS_Aligned)
+	{
+		const INT ValueWidth = Font->GetStringSize(TEXT(" 000.00 ms "));
+		X = X - LabelWidth - ValueWidth;
+		ValueX = X + LabelWidth;
+	}
+
+	if (GShowUnitTimes & RUS_FPS)
+	{
+		DrawShadowedString(Canvas, X, Y, TEXT("FPS:"), Font, FLinearColor::White);
+		DrawShadowedString(Canvas, ValueX, Y, *FString::Printf(TEXT("%3.2f"), 1000.0f / FrameMillis),
+			Font, RetailUnitTimeColor(FrameMillis));
+		Y += RowHeight;
+	}
+
+	const TCHAR* Labels[] = { TEXT("Frame:"), TEXT("Game:"), TEXT("Draw:") };
+	const FLOAT Times[] = { FrameMillis, GameMillis, DrawMillis };
+	for (INT Index = 0; Index < ARRAY_COUNT(Labels); ++Index)
+	{
+		DrawShadowedString(Canvas, X, Y, Labels[Index], Font, FLinearColor::White);
+		DrawShadowedString(Canvas, ValueX, Y, *FString::Printf(TEXT("%3.2f ms"), Times[Index]),
+			Font, RetailUnitTimeColor(Times[Index]));
+		Y += RowHeight;
+	}
+}
+
+void DrawRetailViewportStats(FViewport* Viewport, FCanvas* Canvas)
+{
+	const INT StatX = Viewport->GetSizeX() - 90;
+	const INT StatY = DrawRetailFrameTime(Viewport, Canvas, 20);
+	DrawRetailUnitTimes(Canvas, StatX, StatY);
+	DrawLevelStats(Viewport, Canvas, 4, 20);
+	if (GStatChart)
+	{
+		GStatChart->Render(Viewport, Canvas);
+	}
+}
+#endif
+
+#if !UE3_RETAIL_TD
 /**
  *	Renders stats
  *
@@ -7512,7 +8078,7 @@ void DrawStatsHUD( FViewport* Viewport, FCanvas* Canvas, UCanvas* CanvasObject, 
 	const INT StatsXOffset	= 4;
 #endif
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 	if( !GIsHighResScreenshot && !GIsTiledScreenshot && !GIsDumpingMovie && GAreScreenMessagesEnabled )
 	{
 		AWorldInfo* WorldInfo = GWorld->GetWorldInfo();
@@ -7586,6 +8152,7 @@ void DrawStatsHUD( FViewport* Viewport, FCanvas* Canvas, UCanvas* CanvasObject, 
 					);
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (GWorld->bIsLevelStreamingFrozen)
 			{
 				MessageY += 20;
@@ -7598,6 +8165,7 @@ void DrawStatsHUD( FViewport* Viewport, FCanvas* Canvas, UCanvas* CanvasObject, 
 					);
 			}
 
+#endif
 			if (GIsPrepareMapChangeBroken)
 			{
 				MessageY += 20;
@@ -7848,8 +8416,10 @@ void DrawStatsHUD( FViewport* Viewport, FCanvas* Canvas, UCanvas* CanvasObject, 
 #endif
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Draw top-down streaming level map
 	DrawLevelStatusMap( Canvas, FVector2D(512,128), FVector2D(512,512), ViewLocation, ViewRotation );
+#endif
 
 	// Render the stat chart.
 	if(GStatChart)
@@ -7980,8 +8550,7 @@ void DrawStatsHUD( FViewport* Viewport, FCanvas* Canvas, UCanvas* CanvasObject, 
 	SET_CYCLE_COUNTER(STAT_DrawStats, DrawStatsEndTime - DrawStatsBeginTime, 1);
 #endif
 }
-
-
+#endif
 
 /**
  * Stats objects for Engine
@@ -8085,6 +8654,7 @@ IMPLEMENT_CLASS(ALightmassCharacterIndirectDetailVolume);
 IMPLEMENT_CLASS(ULightmappedSurfaceCollection);
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	AMassiveLODOverrideVolume
 -----------------------------------------------------------------------------*/
@@ -8121,6 +8691,7 @@ void AMassiveLODOverrideVolume::UpdateComponentsInternal( UBOOL bCollisionUpdate
 		WorldVolumes.AddUniqueItem(this);
 	}
 }
+#endif
 
 IMPLEMENT_CLASS(UHttpBaseInterface);
 IMPLEMENT_CLASS(UHttpRequestInterface);
@@ -8213,3 +8784,11 @@ FString UHttpResponseInterface::GetContentAsString()
 	return FString();
 }
 
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+static_assert(sizeof(UObjectReferencer) == 0x48);
+
+UClass* StaticClassObjectReferencer() { return UObjectReferencer::StaticClass(); }
+}
+#endif
