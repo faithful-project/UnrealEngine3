@@ -86,7 +86,11 @@ public:
 	 * @param	LoadAsTemplate	Forces the map to load into an untitled outermost package
 	 *							preventing the map saving over the original file.
 	 */
+#if UE3_RETAIL_TD
+	static void LoadMap(const FFilename& Filename);
+#else
 	static void LoadMap(const FFilename& Filename, UBOOL LoadAsTemplate = FALSE);
+#endif
 
 	////////////////////////////////////////////////////////////////////////////
 	// Saving
@@ -100,7 +104,11 @@ public:
 	 *
 	 * @return					TRUE if the map was saved successfully.
 	 */
+#if UE3_RETAIL_TD
+	static UBOOL SaveMap(UWorld* World, const FFilename& Filename);
+#else
 	static UBOOL SaveMap(UWorld* World, const FFilename& Filename, const UBOOL bAddToMRUList );
+#endif
 
 	/**
 	 * Saves the specified level.  SaveAs is performed as necessary.
