@@ -569,7 +569,8 @@ public:
 	friend inline FNboSerializeToBuffer& operator<<(FNboSerializeToBuffer& Ar,const FUniqueNetId& Id)
 	{
 		check(sizeof(FUniqueNetId) == sizeof(QWORD));
-		Ar << (QWORD&)Id;
+		const QWORD Uid = Id.Uid;
+		Ar << Uid;
 		return Ar;
 	}
 
@@ -913,7 +914,13 @@ public:
 	friend inline FNboSerializeFromBuffer& operator>>(FNboSerializeFromBuffer& Ar,FUniqueNetId& Id)
 	{
 		checkSlow(sizeof(FUniqueNetId) == sizeof(QWORD));
-		Ar >> (QWORD&)Id;
+		const INT StartOffset = Ar.CurrentOffset;
+		QWORD Uid;
+		Ar >> Uid;
+		if (Ar.CurrentOffset != StartOffset)
+		{
+			Id.Uid = Uid;
+		}
 		return Ar;
 	}
 
@@ -1021,6 +1028,18 @@ protected:
 	static const DWORD HashLength = 20;
 	/** Whether to enable digital signatures on the stored data */
 	UBOOL bUseDigitalSignature;
+	const ECompressionFlags CompressionMethod;
+
+	ECompressionFlags GetCompressionMethod() const
+	{
+		if (CompressionMethod != COMPRESS_None)
+			return CompressionMethod;
+#if !_XBOX
+		return GBaseCompressionMethod;
+#else
+		return COMPRESS_LZO;
+#endif
+	}
 
 	/** Hidden on purpose */
 	FProfileSettingsStorageBase(void);
@@ -1032,10 +1051,11 @@ public:
 	 * @param InMaxProfileSize the max size to allow when writing to the profile buffer
 	 * @param bInUseDigitalSignature whether to sign the data or not
 	 */
-	FProfileSettingsStorageBase(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature) :
+	FProfileSettingsStorageBase(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature,ECompressionFlags InCompressionMethod) :
 		MaxProfileSize(InMaxProfileSize),
 		MaxUncompressedProfileSize(InMaxProfileSize * 2),
-		bUseDigitalSignature(bInUseDigitalSignature)
+		bUseDigitalSignature(bInUseDigitalSignature),
+		CompressionMethod(InCompressionMethod)
 	{
 	}
 };
@@ -1058,8 +1078,9 @@ public:
 	 * @param InMaxProfileSize the max size to allow when writing to the profile buffer
 	 * @param bInUseDigitalSignature whether to sign the data or not
 	 */
-	FProfileSettingsWriter(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature) :
-		FProfileSettingsStorageBase(InMaxProfileSize,bInUseDigitalSignature),
+	FProfileSettingsWriter(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature,
+		ECompressionFlags InCompressionMethod=COMPRESS_None) :
+		FProfileSettingsStorageBase(InMaxProfileSize,bInUseDigitalSignature,InCompressionMethod),
 		FinalBuffer(InMaxProfileSize)
 	{
 	}
@@ -1083,37 +1104,32 @@ public:
 		{
 			TempBuffer << ProfileSettings(Index);
 		}
-		// Store the uncompressed size
-		DWORD UncompressedSize = TempBuffer.GetByteCount();
-		// Reserve space for the hash in the final buffer
+		const DWORD UncompressedSize = TempBuffer.GetByteCount();
+		const DWORD PayloadOffset = FinalBuffer.GetByteCount() + (bUseDigitalSignature ? HashLength : 0) + sizeof(UncompressedSize);
+		if (PayloadOffset >= FinalBuffer.GetBufferSize())
+		{
+			return FALSE;
+		}
+
+		INT CompressedSize = FinalBuffer.GetBufferSize() - PayloadOffset;
+		if (!appCompressMemory(GetCompressionMethod(),
+			FinalBuffer.GetRawBuffer(PayloadOffset), CompressedSize,
+			TempBuffer.GetRawBuffer(0), UncompressedSize))
+		{
+			return FALSE;
+		}
+
 		if (bUseDigitalSignature)
 		{
 			FinalBuffer.SkipAheadBy(HashLength);
 		}
-		// Write the uncompressed size
 		FinalBuffer << UncompressedSize;
-		INT CompressedSize = FinalBuffer.GetBufferSize() - FinalBuffer.GetByteCount();
-		check(TempBuffer.GetByteCount() <= MaxUncompressedProfileSize);
-#if !_XBOX
-		ECompressionFlags CompressType = GBaseCompressionMethod;
-#else
-		// LZX isn't robust so always use LZO on Xbox
-		ECompressionFlags CompressType = COMPRESS_LZO;
-#endif
-		// Compress the resulting data
-		UBOOL bSuccess = appCompressMemory(CompressType,
-			FinalBuffer.GetRawBuffer(FinalBuffer.GetByteCount()),
-			CompressedSize,
-			TempBuffer.GetRawBuffer(0),
-			TempBuffer.GetByteCount());
-		// Move to the end of the compressed data
 		FinalBuffer.SkipAheadBy(CompressedSize);
-		if (bSuccess && bUseDigitalSignature)
+		if (bUseDigitalSignature)
 		{
-			// Sign the buffer
 			HashBuffer();
 		}
-		return bSuccess;
+		return TRUE;
 	}
 
 	/**
@@ -1166,8 +1182,9 @@ public:
 	 * @param InData the buffer holding the profile data to read
 	 * @param InNumBytes the number of bytes in the buffer
 	 */
-	FProfileSettingsReader(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature,const BYTE* InData,DWORD InNumBytes) :
-		FProfileSettingsStorageBase(InMaxProfileSize,bInUseDigitalSignature),
+	FProfileSettingsReader(DWORD InMaxProfileSize,UBOOL bInUseDigitalSignature,const BYTE* InData,DWORD InNumBytes,
+		ECompressionFlags InCompressionMethod=COMPRESS_None) :
+		FProfileSettingsStorageBase(InMaxProfileSize,bInUseDigitalSignature,InCompressionMethod),
 		UncompressedBuffer(NULL),
 		Data(InData),
 		NumBytes(InNumBytes)
@@ -1245,14 +1262,8 @@ public:
 			else
 #endif
 			{
-#if !_XBOX
-				ECompressionFlags CompressType = GBaseCompressionMethod;
-#else
-				// LZX isn't robust so always use LZO on Xbox
-				ECompressionFlags CompressType = COMPRESS_LZO;
-#endif
 				// Decompress the resulting data
-				bSuccess = appUncompressMemory(CompressType,
+				bSuccess = appUncompressMemory(GetCompressionMethod(),
 					UncompressedBuffer,
 					UncompressedSize,
 					(void*)CompressedBufferStart,

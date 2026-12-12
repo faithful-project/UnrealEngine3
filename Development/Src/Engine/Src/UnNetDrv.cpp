@@ -5,6 +5,26 @@
 
 #include "EnginePrivate.h"
 #include "UnNet.h"
+#include "DemoRecording.h"
+
+void UWorld::TickNetClient(FLOAT DeltaSeconds)
+{
+	if (NetDriver->ServerConnection->State == USOCK_Closed)
+	{
+#if UE3_RETAIL_TD
+		GEngine->SetProgress(PMT_ConnectionFailure, TEXT(""),
+			LocalizeError(TEXT("ConnectionFailed"), TEXT("Engine")));
+#else
+		UGameEngine* GameEngine = Cast<UGameEngine>(GEngine);
+		if (GameEngine == NULL || GameEngine->GPendingLevel == NULL)
+		{
+			GEngine->SetProgress(PMT_ConnectionFailure,
+				LocalizeError(TEXT("ConnectionFailed_Title"), TEXT("Engine")),
+				LocalizeError(TEXT("ConnectionFailed"), TEXT("Engine")));
+		}
+#endif
+	}
+}
 
 // Default net driver stats
 DECLARE_STATS_GROUP(TEXT("Net"),STATGROUP_Net);
@@ -346,7 +366,9 @@ IMPLEMENT_CLASS(UPackageMapSeekFree);
 UNetDriver::UNetDriver()
 :	ClientConnections()
 ,	Time( 0.f )
+#if !UE3_RETAIL_TD
 ,	bIsPeer(FALSE)
+#endif
 ,	DownloadManagers( E_NoInit )
 ,	InBytes(0)
 ,	OutBytes(0)
@@ -388,8 +410,10 @@ void UNetDriver::StaticConstructor()
 	new(GetClass(),TEXT("NetServerMaxTickRate"), RF_Public)UIntProperty  (CPP_PROPERTY(NetServerMaxTickRate ), TEXT("Client"), CPF_Config );
 	new(GetClass(),TEXT("bClampListenServerTickRate"),RF_Public)UBoolProperty(CPP_PROPERTY(bClampListenServerTickRate), TEXT("Client"), CPF_Config );
 	new(GetClass(),TEXT("AllowDownloads"),       RF_Public)UBoolProperty (CPP_PROPERTY(AllowDownloads       ), TEXT("Client"), CPF_Config );
+#if !UE3_RETAIL_TD
 	new(GetClass(),TEXT("AllowPeerConnections"), RF_Public)UBoolProperty(CPP_PROPERTY(AllowPeerConnections	), TEXT("Client"), CPF_Config );
 	new(GetClass(),TEXT("AllowPeerVoice"),		 RF_Public)UBoolProperty(CPP_PROPERTY(AllowPeerVoice		), TEXT("Client"), CPF_Config );
+#endif
 	new(GetClass(),TEXT("MaxDownloadSize"),	     RF_Public)UIntProperty  (CPP_PROPERTY(MaxDownloadSize      ), TEXT("Client"), CPF_Config );
 	new(GetClass(),TEXT("NetConnectionClassName"),RF_Public)UStrProperty(CPP_PROPERTY(NetConnectionClassName), TEXT("Client"), CPF_Config );	
 
@@ -429,11 +453,13 @@ void UNetDriver::TickFlush()
 		InBytes = appTrunc(InBytes / RealTime);
 		OutBytes = appTrunc(OutBytes / RealTime);
 
+#if !UE3_RETAIL_TD
 		// Save off for stats later
 
 		InBytesPerSecond = InBytes;
 		OutBytesPerSecond = OutBytes;
 
+#endif
 		InPackets = appTrunc(InPackets / RealTime);
 		OutPackets = appTrunc(OutPackets / RealTime);
 		InBunches = appTrunc(InBunches / RealTime);
@@ -442,7 +468,7 @@ void UNetDriver::TickFlush()
 		InPacketsLost = appTrunc(100.f * InPacketsLost / ::Max((FLOAT)InPackets + InPacketsLost,1.f));
 
 
-#if DEDICATED_SERVER
+#if DEDICATED_SERVER && !UE3_RETAIL_TD
 		//Update total connections
 		GDedicatedServerPerfCounters.NumClientConnections = ClientConnections.Num();
 
@@ -469,6 +495,7 @@ void UNetDriver::TickFlush()
 
 		
 #if STATS
+#if !UE3_RETAIL_TD
 		if (bIsPeer)
 		{
 			// Copy the net status values over
@@ -520,6 +547,7 @@ void UNetDriver::TickFlush()
 			SET_DWORD_STAT(STAT_PeerPercentOutVoice,VoiceOutPercent);
 		}
 		else
+#endif
 		{
 			// Copy the net status values over
 			if (ServerConnection != NULL && ServerConnection->Actor != NULL && ServerConnection->Actor->PlayerReplicationInfo != NULL)
@@ -660,6 +688,7 @@ UBOOL UNetDriver::InitPeer( FNetworkNotify* InNotify, const FURL& ConnectURL, FU
 	return TRUE;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Update peer connections. Associate each connection with the net owner.
  *
@@ -744,6 +773,7 @@ void UNetDriver::UpdatePeerConnections(APlayerController* NetOwner)
 		}
 	}
 }
+#endif
 
 void UNetDriver::TickDispatch( FLOAT DeltaTime )
 {
@@ -752,8 +782,10 @@ void UNetDriver::TickDispatch( FLOAT DeltaTime )
 	// Get new time.
 	Time += DeltaTime;
 
+#if !UE3_RETAIL_TD
 	// Checks for standby cheats if enabled
 	UpdateStandbyCheatStatus();
+#endif
 
 	// Delete any straggler connections.
 	if( !ServerConnection )
@@ -768,6 +800,7 @@ void UNetDriver::TickDispatch( FLOAT DeltaTime )
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Updates the standby cheat information triggering/removing the cheat dialog as needed
  */
@@ -841,6 +874,7 @@ void UNetDriver::UpdateStandbyCheatStatus(void)
 		}
 	}
 }
+#endif
 
 void UNetDriver::Serialize( FArchive& Ar )
 {
@@ -911,7 +945,11 @@ UBOOL UNetDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		for( INT i=0; i<ClientConnections.Num(); i++ )
 		{
 			UNetConnection* Connection = ClientConnections(i);
+#if UE3_RETAIL_TD
+			Ar.Logf(TEXT("   Client %s"), *Connection->LowLevelDescribe());
+#else
 			Ar.Logf( TEXT("   Client (0x%016I64X) %s"), Connection->PlayerId.Uid, *Connection->LowLevelDescribe() );
+#endif
 			for( INT j=0; j<Connection->OpenChannels.Num(); j++ )
 				Ar.Logf( TEXT("      Channel %i: %s"), Connection->OpenChannels(j)->ChIndex, *Connection->OpenChannels(j)->Describe() );
 		}
@@ -1016,7 +1054,7 @@ UBOOL UNetDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			debugf(NAME_DevNet,TEXT("%s disconnecting connection from host [%s]"), 
 				*GetDescription(),*ServerConnection->LowLevelDescribe());
 
-			FNetControlMessage<NMT_Failure>::Send(ServerConnection,Msg);
+			ServerConnection->SendControlFailure(Msg);
 		}
 		else
 		{
@@ -1028,7 +1066,7 @@ UBOOL UNetDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 					debugf(NAME_DevNet,TEXT("%s disconnecting from client [%s]"), 
 						*GetDescription(),*Connection->LowLevelDescribe());
 
-					FNetControlMessage<NMT_Failure>::Send(Connection,Msg);
+					Connection->SendControlFailure(Msg);
 					Connection->FlushNet(TRUE);
 				}
 			}
@@ -1164,11 +1202,14 @@ void UNetDriver::ProcessLocalServerPackets(void)
 			ReplicateVoicePacket(VoicePacket,NULL);
 			// Relase our copy of the packet
 			VoicePacket->DecRef();
-			// once all local voice packets are processed then call ClearLocalVoicePackets()
+#if UE3_RETAIL_TD
+			LocalPacket.Length = 0;
+#endif
 		}
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Determine if local voice pakcets should be replicated to server.
  * If there are peer connections that can handle the data then no need to replicate to host.
@@ -1211,16 +1252,19 @@ UBOOL UNetDriver::ShouldSendVoicePacketsToServer()
 		return TRUE;
 	}
 }
+#endif
 
 /**
  * Process any local talker packets that need to be sent to the server
  */
 void UNetDriver::ProcessLocalClientPackets(void)
 {
+#if !UE3_RETAIL_TD
 	//@todo peer - verify that voice packets are only replicated to server when needed
 	// should occur if server is a player host and is not muted for this local sender
 	// should occur if server is a player or dedicated host and there is a missing peer connection that is not muted for this player
 	// note that ded server has no player so no need to send to it unless above condition
+#endif
 
 	UVoiceChannel* VoiceChannel = ServerConnection->GetVoiceChannel();
 	// Process all of the local packets
@@ -1231,8 +1275,12 @@ void UNetDriver::ProcessLocalClientPackets(void)
 		if (LocalPacket.Length > 0)
 		{
 			// If there is a voice channel to the server, submit the packets
+#if UE3_RETAIL_TD
+			if (VoiceChannel != NULL)
+#else
 			if (VoiceChannel != NULL &&
 				ShouldSendVoicePacketsToServer())
+#endif
 			{
 				// Create a new ref counted packet that is a copy of this local packet
 				FVoicePacket* VoicePacket = new FVoicePacket(LocalPacket,1);
@@ -1241,7 +1289,9 @@ void UNetDriver::ProcessLocalClientPackets(void)
 				// Relase our copy of the packet
 				VoicePacket->DecRef();
 			}
-			// once all local voice packets are processed then call ClearLocalVoicePackets()
+#if UE3_RETAIL_TD
+			LocalPacket.Length = 0;
+#endif
 		}
 	}
 }
@@ -1262,12 +1312,16 @@ void UNetDriver::ReplicateVoicePacket(FVoicePacket* VoicePacket,UNetConnection* 
 		// Skip the originating connection
 		if (CameFromConn != Conn)
 		{
+#if UE3_RETAIL_TD
+			if (Conn->ShouldReplicateVoicePacketFrom(VoicePacket->Sender))
+#else
 			// If server then determine if it should replicate the voice packet from another sender to this connection
 			const UBOOL bReplicateAsServer = !bIsPeer && Conn->ShouldReplicateVoicePacketFrom(VoicePacket->Sender);
 			// If client peer then determine if it should send the voice packet to another client peer
 			const UBOOL bReplicateAsPeer = (bIsPeer && AllowPeerVoice) && Conn->ShouldReplicateVoicePacketToPeer(Conn->PlayerId);
 			
 			if (bReplicateAsServer || bReplicateAsPeer)
+#endif
 			{
 				UVoiceChannel* VoiceChannel = Conn->GetVoiceChannel();
 				if (VoiceChannel != NULL)
@@ -1279,6 +1333,15 @@ void UNetDriver::ReplicateVoicePacket(FVoicePacket* VoicePacket,UNetConnection* 
 		}
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP && _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(UNetDriver) == 0x160);
+static_assert(offsetof(UNetDriver, Time) == 0x5c);
+static_assert(offsetof(UNetDriver, ConnectionTimeout) == 0x64);
+static_assert(offsetof(UNetDriver, MaxDownloadSize) == 0xa4);
+static_assert(offsetof(UNetDriver, DownloadManagers) == 0xa8);
+static_assert(offsetof(UNetDriver, NetConnectionClass) == 0x148);
+#endif
 
 IMPLEMENT_CLASS(UNetDriver);
 
@@ -1355,3 +1418,9 @@ UBOOL FPacketSimulationSettings::ParseSettings(const TCHAR* Cmd)
 }
 
 #endif
+
+#if UE3_RETAIL_TD
+#include "UnNetworkRelevance.inl"
+#endif
+
+#include "UnNetworkReplication.inl"

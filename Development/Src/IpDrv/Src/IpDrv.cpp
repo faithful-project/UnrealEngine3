@@ -5,6 +5,9 @@
 
 #include "UnIpDrv.h"
 #include "HTTPDownload.h"
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+#endif
 
 #if WITH_UE3_NETWORKING
 
@@ -12,6 +15,11 @@
 	Declarations.
 -----------------------------------------------------------------------------*/
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#define AUTOGENERATE_NAME(Name) FName IPDRV_##Name;
+#include "IpDrvRetailNames.inl"
+#undef AUTOGENERATE_NAME
+#else
 #define STATIC_LINKING_MOJO 1
 
 // Register things.
@@ -62,6 +70,60 @@ void AutoCheckNativeClassSizesIpDrv( UBOOL& Mismatch )
 #endif
 #endif
 
+#endif
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+
+namespace
+{
+const Native* FindIpDrvNative(const TCHAR* Name)
+{
+	struct FEntry
+	{
+		const TCHAR* Name;
+		Native Function;
+	};
+	static const FEntry Entries[] =
+	{
+		{ TEXT("intUOnlineGameInterfaceImplexecEndOnlineGame"), static_cast<Native>(&UOnlineGameInterfaceImpl::execEndOnlineGame) },
+		{ TEXT("intUOnlineGameInterfaceImplexecStartOnlineGame"), static_cast<Native>(&UOnlineGameInterfaceImpl::execStartOnlineGame) },
+		{ TEXT("intUOnlineGameInterfaceImplexecGetResolvedConnectString"), static_cast<Native>(&UOnlineGameInterfaceImpl::execGetResolvedConnectString) },
+		{ TEXT("intUOnlineGameInterfaceImplexecJoinOnlineGame"), static_cast<Native>(&UOnlineGameInterfaceImpl::execJoinOnlineGame) },
+		{ TEXT("intUOnlineGameInterfaceImplexecFreeSearchResults"), static_cast<Native>(&UOnlineGameInterfaceImpl::execFreeSearchResults) },
+		{ TEXT("intUOnlineGameInterfaceImplexecCancelFindOnlineGames"), static_cast<Native>(&UOnlineGameInterfaceImpl::execCancelFindOnlineGames) },
+		{ TEXT("intUOnlineGameInterfaceImplexecFindOnlineGames"), static_cast<Native>(&UOnlineGameInterfaceImpl::execFindOnlineGames) },
+		{ TEXT("intUOnlineGameInterfaceImplexecDestroyOnlineGame"), static_cast<Native>(&UOnlineGameInterfaceImpl::execDestroyOnlineGame) },
+		{ TEXT("intUOnlineGameInterfaceImplexecCreateOnlineGame"), static_cast<Native>(&UOnlineGameInterfaceImpl::execCreateOnlineGame) },
+	};
+	for (const FEntry& Entry : Entries)
+	{
+		if (appStrcmp(Entry.Name, Name) == 0)
+		{
+			return &Entry.Function;
+		}
+	}
+	return NULL;
+}
+}
+
+void AutoInitializeRegistrantsIpDrv(INT& Lookup)
+{
+	UHTTPDownload::StaticClass();
+	UOnlineGameInterfaceImpl::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindIpDrvNative);
+	UOnlineSubsystemCommonImpl::StaticClass();
+	UTcpipConnection::StaticClass();
+	UTcpNetDriver::StaticClass();
+}
+
+void AutoGenerateNamesIpDrv()
+{
+#define AUTOGENERATE_NAME(Name) IPDRV_##Name = FName(TEXT(#Name));
+#include "IpDrvRetailNames.inl"
+#undef AUTOGENERATE_NAME
+}
+
+#else
 /**
  * Initialize registrants, basically calling StaticClass() to create the class and also 
  * populating the lookup table.
@@ -90,9 +152,8 @@ void AutoGenerateNamesIpDrv()
 	#undef AUTOGENERATE_FUNCTION
 	#undef NAMES_ONLY
 }
+#endif
 
-DECLARE_STAT_NOTIFY_PROVIDER_FACTORY(FStatNotifyProvider_UDPFactory,
-	FStatNotifyProvider_UDP,UdpProvider);
 
 
 
@@ -100,7 +161,7 @@ DECLARE_STAT_NOTIFY_PROVIDER_FACTORY(FStatNotifyProvider_UDPFactory,
 	Global variables (maybe move this to DebugCommunication.cpp)
 -----------------------------------------------------------------------------*/
 
-#if !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 /** Network communication between UE3 executable and the "Unreal Console" tool.								*/
 FDebugServer*	GDebugChannel						= NULL;
 #endif

@@ -6,150 +6,9 @@
 #include "EnginePrivate.h"
 #include "UnNet.h"
 #include "NetworkProfiler.h"
-
-/*-----------------------------------------------------------------------------
-	UGuidCache implementation.
------------------------------------------------------------------------------*/
-
-/**
- * Create an instance of this class given a filename. First try to load from disk and if not found
- * will construct object and store the filename for later use during saving.
- *
- * @param	Filename	Filename to use for serialization
- * @return	instance of the cache associated with the filename
- */
-UGuidCache* UGuidCache::CreateInstance(const TCHAR* Filename)
-{
-	UGuidCache* Instance = NULL;
-
-	// Find it on disk first.
-	if (!Instance)
-	{
-		// Try to load the package.
-		UPackage* Package = LoadPackage(NULL, Filename, LOAD_NoWarn | LOAD_Quiet);
-
-		// Find in memory if package loaded successfully.
-		if (Package)
-		{
-			Instance = FindObject<UGuidCache>(Package, TEXT("GuidCache"));
-		}
-	}
-
-	// If not create an instance.
-	if( !Instance )
-	{
-		check(GIsCooking);
-		UPackage* Package = UObject::CreatePackage( NULL, NULL );
-		Instance = ConstructObject<UGuidCache>(UGuidCache::StaticClass(), Package, TEXT("GuidCache"));
-		check( Instance );
-	}
-
-	// make sure it's not in the package map
-	Instance->GetOutermost()->PackageFlags |= PKG_ServerSideOnly;
-	Instance->GetOutermost()->PackageFlags &= ~PKG_AllowDownload;
-
-	// Keep the filename around for serialization and add to root to prevent garbage collection.
-	Instance->Filename = Filename;
-	Instance->AddToRoot();
-
-	return Instance;
-}
-
-/**
- * Saves the data to disk.
- *
- * @param bShouldByteSwapData If TRUE, this will byteswap on save
- */
-void UGuidCache::SaveToDisk(UBOOL bShouldByteSwapData)
-{
-	// Set the cooked flag on the GuildCache package so that it gets treated like the other packages which are going to end up on the DVD
-	// For example, ECC alignment in UObject::SavePackage
-	GetOutermost()->PackageFlags |= PKG_Cooked;
-	// Save package to disk using filename that was passed to CreateInstance.
-	UObject::SavePackage(GetOutermost(), this, 0, *Filename, GError, NULL, bShouldByteSwapData);
-}
-
-/**
- * Serialize function.
- *
- * @param	Ar	Archive to serialize with.
- */
-void UGuidCache::Serialize(FArchive& Ar)
-{
-	Super::Serialize(Ar);
-
-	// just write out the map
-	Ar << PackageGuidMap;
-
-	if (ParseParam(appCmdLine(), TEXT("dumpguidcache")))
-	{
-		debugf(TEXT("Guid Cache:"));
- 		for (TMap<FName, FGuid>::TIterator It(PackageGuidMap); It; ++It)
- 		{
- 			debugf(TEXT("%s = %s"), *It.Key().ToString(), *It.Value().String());
-		}
-	}
-}
-
-/**
- * Stores the guid for a package
- *
- * @param	PackageName				Name of the package to cache the guid of
- * @param	Guid					Guid on disk of the package
- */
-void UGuidCache::SetPackageGuid(FName PackageName, const FGuid& Guid)
-{
-	// just set the package's guid. Easy!
-	PackageGuidMap.Set(PackageName, Guid);
-}
-
-/**
- * Retrieves the guid for the given package
- *
- * @param	PackageName				Name of the package to lookup the guid of
- * @param	Guid					[out] Guid of the package
- *
- * @return TRUE if the Guid was found
- */
-UBOOL UGuidCache::GetPackageGuid(FName PackageName, FGuid& Guid)
-{
-	// look it up
-	FGuid* FoundGuid = PackageGuidMap.Find(PackageName);
-
-	// if we found it, then copy it to the out param
-	if (FoundGuid)
-	{
-		Guid = *FoundGuid;
-	}
-
-	// return true if we found it
-	return FoundGuid != NULL;
-}
-
-/**
- * Merge another guid cache object into this one
- *
- * @param Other Other guid cache to merge in
- */
-void UGuidCache::Merge(UGuidCache* Other)
-{
-	for (TMap<FName, FGuid>::TIterator It(Other->PackageGuidMap); It; ++It)
-	{
-		// look for existing
-		FGuid* Existing = PackageGuidMap.Find(It.Key());
-
-		// look to see if they don't match, and emit a warning
-		if (Existing && *Existing != It.Value() && !It.Key().ToString().StartsWith(TEXT("LocalShaderCache")))
-		{
-			debugf(TEXT("Mismatched Guid while merging guid caches for package %s, overwriting with Other"), *It.Key().ToString());
-		}
-		// update our map with the other guid cache info
-		PackageGuidMap.Set(It.Key(), It.Value());
-	}
-}
-
-
-IMPLEMENT_CLASS(UGuidCache);
+#if UE3_RETAIL_TD
+#include "DemoRecording.h"
+#endif
 
 /*-----------------------------------------------------------------------------
 	UNetConnection implementation.
@@ -166,10 +25,15 @@ UNetConnection::UNetConnection()
 ,	InternalAck			( FALSE )
 ,	ResponseId			( 0 )
 ,	NegotiatedVer		( GEngineNegotiationVersion )
+#if UE3_RETAIL_TD
+,	UserFlags			( 0 )
+#endif
 
 ,	QueuedBytes			( 0 )
 ,	TickCount			( 0 )
+#if !UE3_RETAIL_TD
 ,	ConnectTime			( 0.0 )
+#endif
 
 ,	AllowMerge			( FALSE )
 ,	TimeSensitive		( FALSE )
@@ -206,10 +70,12 @@ UNetConnection::UNetConnection()
  */
 void UNetConnection::StaticConstructor()
 {
+#if !UE3_RETAIL_TD
 	// need access to these in script
 	UArrayProperty*	ChildrenProperty = new(GetClass(),TEXT("Children"),RF_Public) UArrayProperty(CPP_PROPERTY(Children),TEXT(""),CPF_Transient|CPF_DuplicateTransient);
 	ChildrenProperty->Inner = new(ChildrenProperty,TEXT("Children"),RF_Public) UObjectProperty(EC_CppProperty,0,TEXT(""),CPF_Transient|CPF_Const,NULL);
 	Cast<UObjectProperty>(ChildrenProperty->Inner)->PropertyClass = UChildConnection::StaticClass();
+#endif
 
 	UClass* TheClass = GetClass();
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UNetConnection, PackageMap ) );
@@ -228,8 +94,10 @@ void UNetConnection::StaticConstructor()
  */
 void UChildConnection::StaticConstructor()
 {
+#if !UE3_RETAIL_TD
 	// need access to these in script
 	new(GetClass(),TEXT("Parent"),RF_Public) UObjectProperty(CPP_PROPERTY(Parent),TEXT(""),CPF_Transient|CPF_Const|CPF_DuplicateTransient, UNetConnection::StaticClass());
+#endif
 
 	//@note: below line needed because Link(Ar, TRUE) is not called for intrinsic classes, so properties don't get GC tokens
 	GetClass()->EmitObjectReference(STRUCT_OFFSET(UChildConnection, Parent));
@@ -283,11 +151,13 @@ void UNetConnection::InitConnection(UNetDriver* InDriver,class FSocket* InSocket
 	// Create the voice channel
 	CreateChannel(CHTYPE_Voice,TRUE,VOICE_CHANNEL_INDEX);
 
+#if !UE3_RETAIL_TD
 	if (InDriver->bIsPeer)
 	{
 		// Notify game vp client of a new peer connection attempt
 		GEngine->SetProgress(PMT_Information, TEXT(""),LocalizeProgress(TEXT("PeerConnecting"), TEXT("Engine")));
 	}
+#endif
 }
 
 /**
@@ -331,6 +201,13 @@ void UNetConnection::InitConnection(UNetDriver* InDriver, EConnectionState InSta
 	}
 
 	// Create package map.
+#if UE3_RETAIL_TD
+	if (InDriver->IsA(UDemoRecDriver::StaticClass()))
+	{
+		PackageMap = new(this)UPackageMapLevel(this);
+	}
+	else
+#endif
 	if( GUseSeekFreePackageMap )
 	{
 		PackageMap = new(this)UPackageMapSeekFree(this);
@@ -351,6 +228,7 @@ void UNetConnection::Serialize( FArchive& Ar )
 	}
 	Ar << Download;
 
+#if !UE3_RETAIL_TD
 	if (Ar.IsCountingMemory())
 	{
 		Children.CountBytes(Ar);
@@ -363,7 +241,19 @@ void UNetConnection::Serialize( FArchive& Ar )
 		SentTemporaries.CountBytes(Ar);
 		ActorChannels.CountBytes(Ar);
 	}
+#endif
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UNetConnection::Serialize(const TCHAR* Text, EName Event)
+{
+	UControlChannel* Control = GetControlChannel();
+	if (Control && !Control->Closing)
+	{
+		Control->Serialize(Text, Event);
+	}
+}
+#endif
 
 /** closes the connection (including sending a close notify across the network) */
 void UNetConnection::Close()
@@ -378,6 +268,7 @@ void UNetConnection::Close()
 			debugf(NAME_NetComeGo, TEXT("Close %s %s %s %s"), *Driver->GetDescription(), *GetName(), *LowLevelGetRemoteAddress(TRUE),
 				appTimestamp());
 
+#if !UE3_RETAIL_TD
 			extern void appAuthConnectionClose(UNetConnection* Connection);
 
 #if WITH_STEAMWORKS_SOCKETS
@@ -398,6 +289,7 @@ void UNetConnection::Close()
 					}
 				}
 			}
+#endif
 		}
 
 		if (Channels[0] != NULL)
@@ -480,6 +372,7 @@ void UNetConnection::CleanUp()
 	if (GIsRunning)
 	{
 		// Cleanup the connection controller
+#if !UE3_RETAIL_TD
 		if (Driver != NULL && Driver->bIsPeer)
 		{
 			Actor = NULL;
@@ -490,6 +383,7 @@ void UNetConnection::CleanUp()
 			}
 		}
 		else
+#endif
 		{
 			// destroy the PC that was waiting for a swap, if it exists
 			if (GWorld != NULL)
@@ -501,6 +395,7 @@ void UNetConnection::CleanUp()
 			{
 				CleanUpActor();
 			}
+#if !UE3_RETAIL_TD
 			else if (GWorld != NULL && GWorld->GetWorldInfo() != NULL)
 			{
 				AGameInfo* GameInfo = GWorld->GetWorldInfo()->Game;
@@ -509,6 +404,7 @@ void UNetConnection::CleanUp()
 					GameInfo->eventNotifyPendingConnectionLost();
 				}
 			}
+#endif
 		}		
 	}
 
@@ -556,6 +452,11 @@ UBOOL UNetConnection::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 	}
 	return FALSE;
 }
+UControlChannel* UNetConnection::GetControlChannel()
+{
+	return static_cast<UControlChannel*>(Channels[0]);
+}
+
 void UNetConnection::AssertValid()
 {
 	// Make sure this connection is in a reasonable state.
@@ -588,7 +489,12 @@ void UNetConnection::SendPackageMap()
 			if( *(*Params) )
 			{
 				FString ClassPath(DownloadClass->GetPathName());
+#if UE3_RETAIL_TD
+				Serialize(*FString::Printf(TEXT("DLMGR CLASS=%s PARAMS=%s COMPRESSION=%d"),
+					*ClassPath, *Params, Compression), NAME_None);
+#else
 				FNetControlMessage<NMT_DLMgr>::Send(this, ClassPath, Params, Compression);
+#endif
 			}
 		}
 	}
@@ -598,6 +504,7 @@ void UNetConnection::SendPackageMap()
  * @param Text pointer to the string
  * @param Info (out) FPackageInfo that receives the parsed data
  */
+#if !UE3_RETAIL_TD
 void UNetConnection::ParsePackageInfo(FInBunch& Bunch, FPackageInfo& Info)
 {
 	FString PackageName, FileName, ForcedExportName;
@@ -607,13 +514,62 @@ void UNetConnection::ParsePackageInfo(FInBunch& Bunch, FPackageInfo& Info)
 	Info.ForcedExportBasePackageName = FName(*ForcedExportName);
 }
 
+#else
+void UNetConnection::ParsePackageInfo(const TCHAR* Text, FPackageInfo& Info)
+{
+	Parse(Text, TEXT("GUID="), Info.Guid);
+	Parse(Text, TEXT("GEN="), Info.RemoteGeneration);
+	Parse(Text, TEXT("FLAGS="), Info.PackageFlags);
+	Parse(Text, TEXT("PKG="), Info.PackageName);
+	Parse(Text, TEXT("EXT="), Info.Extension);
+	Parse(Text, TEXT("BASEPKG="), Info.ForcedExportBasePackageName);
+}
+#endif
+
 /** sends text describing the given package info to the client via Logf() */
 void UNetConnection::SendPackageInfo(FPackageInfo& Info)
 {
+#if UE3_RETAIL_TD
+	const FName BasePackage = Info.Parent ? Info.Parent->GetForcedExportBasePackageName() : NAME_None;
+	Serialize(*FString::Printf(
+		TEXT("USES GUID=%s PKG=%s EXT=%s FLAGS=%i GEN=%i BASEPKG=%s"),
+		*Info.Guid.String(), *Info.PackageName.ToString(), *Info.Extension,
+		Info.PackageFlags, Info.LocalGeneration,
+		BasePackage != NAME_None ? *BasePackage.ToString() : TEXT("")), NAME_None);
+#else
 	FString PackageName(Info.PackageName.ToString());
 	FString FileName(Info.FileName.ToString());
 	FString ForcedExportName((Info.Parent != NULL && Info.Parent->GetForcedExportBasePackageName() != NAME_None) ? *Info.Parent->GetForcedExportBasePackageName().ToString() : TEXT(""));
 	FNetControlMessage<NMT_Uses>::Send(this, Info.Guid, PackageName, FileName, Info.Extension, Info.PackageFlags, Info.LocalGeneration, ForcedExportName, Info.LoadingPhase);
+#endif
+}
+
+void UNetConnection::SendPackageGeneration(const FGuid& Guid, INT Generation)
+{
+#if UE3_RETAIL_TD
+	Serialize(*FString::Printf(TEXT("HAVE GUID=%s GEN=%i"), *Guid.String(), Generation), NAME_None);
+#else
+	FNetControlMessage<NMT_Have>::Send(this, Guid, Generation);
+#endif
+}
+
+void UNetConnection::SendControlFailure(const FString& Error)
+{
+#if UE3_RETAIL_TD
+	Serialize(*FString::Printf(TEXT("FAILURE %s"), *Error), NAME_None);
+#else
+	FString Message(Error);
+	FNetControlMessage<NMT_Failure>::Send(this, Message);
+#endif
+}
+
+void UNetConnection::SendPlayerControllerSwap(INT ChildIndex)
+{
+#if UE3_RETAIL_TD
+	Serialize(*FString::Printf(TEXT("PCSWAP CHILD=%i"), ChildIndex), NAME_None);
+#else
+	FNetControlMessage<NMT_PCSwap>::Send(this, ChildIndex);
+#endif
 }
 
 /** adds a package to this connection's PackageMap and synchronizes it with the client
@@ -661,7 +617,11 @@ void UNetConnection::RemoveNetPackage(UPackage* Package)
 			PendingRemovePackageGUIDs.AddItem(Package->GetGuid());
 		}
 		FGuid SendGuid = Package->GetGuid();
+#if UE3_RETAIL_TD
+		Serialize(*FString::Printf(TEXT("UNLOAD GUID=%s"), *SendGuid.String()), NAME_None);
+#else
 		FNetControlMessage<NMT_Unload>::Send(this, SendGuid);
+#endif
 	}
 }
 
@@ -713,9 +673,13 @@ void UNetConnection::ReceivedRawPacket( void* InData, INT Count )
 	BYTE* Data = (BYTE*)InData;
 
 	// Handle an incoming raw packet from the driver.
+#if !UE3_RETAIL_TD
 	debugfSuppressed( NAME_DevNetTrafficDetail, TEXT("%6.3f: Received %i"), appSeconds() - GStartTime, Count );
+#endif
 	INT PacketBytes = Count + PacketOverhead;
+#if !UE3_RETAIL_TD
 	InBytes += PacketBytes;
+#endif
 	Driver->InBytes += PacketBytes;
 	Driver->InPackets++;
 	if( Count>0 )
@@ -848,7 +812,9 @@ void UNetConnection::FlushNet(UBOOL bIgnoreSimulation)
 		LastSendTime = Driver->Time;
 		INT PacketBytes = Out.GetNumBytes() + PacketOverhead;
 		QueuedBytes += PacketBytes;
+#if !UE3_RETAIL_TD
 		OutBytes += PacketBytes;
+#endif
 		Driver->OutBytes += PacketBytes;
 		InitOut();
 	}
@@ -876,6 +842,23 @@ INT UNetConnection::IsNetReady( UBOOL Saturate )
 
 void UNetConnection::ReadInput( FLOAT DeltaSeconds )
 {}
+#if UE3_RETAIL_NATIVE_LOOKUP && _WINDOWS && !PLATFORM_64BITS
+static_assert(offsetof(UNetConnection, PackageMap) == 0xb0);
+static_assert(offsetof(UNetConnection, bNeedsByteSwapping) == 0xb4);
+static_assert(offsetof(UNetConnection, bWelcomed) == 0xb8);
+static_assert(offsetof(UNetConnection, ProtocolVersion) == 0xbc);
+static_assert(offsetof(UNetConnection, MaxPacket) == 0xc0);
+static_assert(offsetof(UNetConnection, InternalAck) == 0xc8);
+static_assert(offsetof(UNetConnection, Challenge) == 0xcc);
+static_assert(offsetof(UNetConnection, ClientResponse) == 0xd8);
+static_assert(offsetof(UNetConnection, ResponseId) == 0xe4);
+static_assert(offsetof(UNetConnection, NegotiatedVer) == 0xe8);
+static_assert(offsetof(UNetConnection, UserFlags) == 0xec);
+#if WITH_UE3_NETWORKING
+static_assert(offsetof(UNetConnection, LastOut) == 0x150);
+#endif
+#endif
+
 IMPLEMENT_CLASS(UNetConnection);
 IMPLEMENT_CLASS(UChildConnection);
 
@@ -919,7 +902,7 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 	// Update receive time to avoid timeout.
 	LastReceiveTime = Driver->Time;
 
-#if WITH_STEAMWORKS_SOCKETS
+#if WITH_STEAMWORKS_SOCKETS && !UE3_RETAIL_TD
 	// Check packet UID
 	if (bUseSessionUID)
 	{
@@ -959,7 +942,9 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 	if( PacketId > InPacketId )
 	{
 		INT PacketsLost = PacketId - InPacketId - 1;
+#if !UE3_RETAIL_TD
 		InPacketsLost += PacketsLost;
+#endif
 		Driver->InPacketsLost += PacketsLost;
 		InPacketId = PacketId;
 	}
@@ -988,7 +973,9 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 		// Process the bunch.
 		if( IsAck )
 		{
+#if !UE3_RETAIL_TD
 			LastRecvAckTime = Driver->Time;
+#endif
 
 			// This is an acknowledgement.
 			INT AckPacketId = MakeRelative(Reader.ReadInt(MAX_PACKETID),OutAckPacketId,MAX_PACKETID);
@@ -1008,7 +995,11 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 				// So the original code here will never call ReceivedNak for it, causing the reliable queue to get blocked permanently which is very bad
 				// The code toward the end of this block will catch missed naks
 
-				for (INT NakPacketId = OutAckPacketId + 1; NakPacketId<AckPacketId; NakPacketId++, OutPacketsLost++, Driver->OutPacketsLost++)
+				for (INT NakPacketId = OutAckPacketId + 1; NakPacketId<AckPacketId; ++NakPacketId,
+#if !UE3_RETAIL_TD
+					++OutPacketsLost,
+#endif
+					++Driver->OutPacketsLost)
 				{
 					debugfSuppressed( NAME_DevNetTraffic, TEXT("   Received virtual nak %i (%.1f)"), NakPacketId, (Reader.GetPosBits()-StartPos)/8.f );
 					ReceivedNak( NakPacketId );
@@ -1030,7 +1021,9 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 			}
 
 			// Forward the ack to the channel.
+#if !UE3_RETAIL_TD
 			debugfSuppressed( NAME_DevNetTrafficDetail, TEXT("   Received ack %i (%.1f)"), AckPacketId, (Reader.GetPosBits()-StartPos)/8.f );
+#endif
 			for( INT i=OpenChannels.Num()-1; i>=0; i-- )
 			{
 				UChannel* Channel = OpenChannels(i);
@@ -1230,7 +1223,9 @@ void UNetConnection::ReceivedPacket( FBitReader& Reader )
 		}
 
 		// Resend each nak
+#if !UE3_RETAIL_TD
 		OutPacketsLost += NakPacketIds.Num();
+#endif
 		Driver->OutPacketsLost += NakPacketIds.Num();
 		for (INT i=0; i < NakPacketIds.Num(); i++)
 		{
@@ -1421,7 +1416,7 @@ UChannel* UNetConnection::CreateChannel( EChannelType ChType, UBOOL bOpenedLocal
 		// Fail to create if the channel array is full
 		if( ChIndex==MAX_CHANNELS )
 		{
-			warnf(NAME_Warning,TEXT("WARNING! Failed to create network channel for actor.  Out of channels!! (%i max)."),MAX_NET_CHANNELS);
+			warnf(NAME_Warning,TEXT("WARNING! Failed to create network channel for actor.  Out of channels!! (%i max)."),static_cast<INT>(MAX_CHANNELS));
 			return NULL;
 		}
 	}
@@ -1507,13 +1502,22 @@ void UNetConnection::Tick()
 
 		if (Actor != NULL)
 		{
-			INT MaxPktLoss = ::Max(InPacketsLost, OutPacketsLost);
+#if UE3_RETAIL_TD
+			const DWORD MaxPktLoss = ::Max(Driver->InPacketsLost, Driver->OutPacketsLost);
+			if (Actor->PlayerReplicationInfo != NULL)
+			{
+				Actor->PlayerReplicationInfo->PacketLoss = BYTE(MaxPktLoss);
+			}
+#else
+			const INT MaxPktLoss = ::Max(InPacketsLost, OutPacketsLost);
+#endif
 			if (Actor->myHUD != NULL)
 			{
 				FLOAT PktLoss = FLOAT(MaxPktLoss) * 0.01f;
 				FLOAT ModifiedLag = BestLag + 1.2f * PktLoss;
 				Actor->myHUD->bShowBadConnectionAlert = !InternalAck && ((ModifiedLag>0.8 || CurrentNetSpeed * (1 - PktLoss)<2000) && ActorChannels.FindRef(Actor) || Driver->InPackets < 2); 
 			}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (Actor->PlayerReplicationInfo != NULL)
 			{
 				// Track Ping and PktLoss
@@ -1560,6 +1564,7 @@ void UNetConnection::Tick()
 					Actor->PlayerReplicationInfo->StatMaxOutBPS = OutBPS;
 				}
 			}
+#endif
 		}
 
 		// Init counters.
@@ -1567,10 +1572,12 @@ void UNetConnection::Tick()
 		StatUpdateTime = Driver->Time;
 		BestLagAcc = 9999;
 		LagCount = 0;
+#if !UE3_RETAIL_TD
 		InPacketsLost = 0;
 		OutPacketsLost = 0;
 		InBytes = 0;
 		OutBytes = 0;
+#endif
 	}
 
 	// Compute time passed since last update.
@@ -1588,6 +1595,7 @@ void UNetConnection::Tick()
 		{
 			debugf( NAME_DevNet, TEXT("%s Connection timed out after %f seconds (%f)"), *Driver->GetName(), Timeout, Driver->Time - LastReceiveTime );
 		}
+#if !UE3_RETAIL_TD
 		if (Driver->bIsPeer)
 		{
 			// Notify peer connection failure
@@ -1603,6 +1611,7 @@ void UNetConnection::Tick()
 				LocalizeError(TEXT("ConnectionTimeout"),TEXT("Engine")),
 				LocalizeError(TEXT("ConnectionFailed_Title"),TEXT("Engine")));
 		}
+#endif
 		Close();
 	}
 	else
@@ -1616,12 +1625,14 @@ void UNetConnection::Tick()
 			State = USOCK_Closed;
 	}
 
+#if !UE3_RETAIL_TD
 	// Handle timeout from paused login
 	if (bLoginPaused && (CurrentTime - PauseTimestamp) >= 30.0)
 	{
 		debugf(TEXT("Warning, paused login timed out after 30 seconds ('%s')"), *LowLevelGetRemoteAddress(TRUE));
 		Close();
 	}
+#endif
 
 	// Flush.
 	PurgeAcks();
@@ -1672,8 +1683,7 @@ void UNetConnection::HandleClientPlayer( APlayerController *PC )
 			// tell the server the swap is complete
 			// we cannot use a replicated function here because the server has already transferred ownership and will reject it
 			// so use a control channel message
-			INT Index = INDEX_NONE;
-			FNetControlMessage<NMT_PCSwap>::Send(this, Index);
+			SendPlayerControllerSwap(INDEX_NONE);
 		}
 		LocalPlayer->Actor->Player = NULL;
 		LocalPlayer->Actor = NULL;
@@ -1760,8 +1770,7 @@ void UChildConnection::HandleClientPlayer(APlayerController* PC)
 			// tell the server the swap is complete
 			// we cannot use a replicated function here because the server has already transferred ownership and will reject it
 			// so use a control channel message
-			INT Index = Parent->Children.FindItemIndex(this);
-			FNetControlMessage<NMT_PCSwap>::Send(Parent, Index);
+			Parent->SendPlayerControllerSwap(Parent->Children.FindItemIndex(this));
 		}
 		NewPlayer->Actor->Player = NULL;
 		NewPlayer->Actor = NULL;
@@ -1823,6 +1832,20 @@ void UNetConnection::UpdatePacketSimulationSettings(void)
  */
 UBOOL UNetConnection::ShouldReplicateVoicePacketFrom(const FUniqueNetId& Sender)
 {
+#if UE3_RETAIL_TD
+	if (!Actor)
+		return TRUE;
+	// The retail relay uses the mute match as the gate for querying child connections.
+	if (Actor->IsPlayerMuted(Sender))
+	{
+		for (INT Index = 0; Index < Children.Num(); ++Index)
+		{
+			if (Children(Index)->ShouldReplicateVoicePacketFrom(Sender))
+				return TRUE;
+		}
+	}
+	return FALSE;
+#else
 	if (Actor &&
 		// Has the handshaking of the mute list completed?
 		Actor->bHasVoiceHandshakeCompleted)
@@ -1849,8 +1872,10 @@ UBOOL UNetConnection::ShouldReplicateVoicePacketFrom(const FUniqueNetId& Sender)
 	}
 	// Not able to handle voice yet
 	return FALSE;
+#endif
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Determine if a voice packet should be replicated from the local sender to a peer connection as identified by a net id.
  *
@@ -1889,6 +1914,7 @@ UBOOL UNetConnection::ShouldReplicateVoicePacketToPeer(const FUniqueNetId& DestP
 	// Not able to handle voice yet
 	return FALSE;
 }
+#endif
 
 /**
  * @return Finds the voice channel for this connection or NULL if none

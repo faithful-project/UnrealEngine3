@@ -9,6 +9,12 @@
 // include for all definitions
 #include "Engine.h"
 
+#if defined(UE3_RETAIL_TD) || SHIPPING_PC_GAME
+#define WITH_UNREAL_CONSOLE 0
+#else
+#define WITH_UNREAL_CONSOLE WITH_UE3_NETWORKING
+#endif
+
 #if WITH_UE3_NETWORKING
 
 #ifndef ERROR_SUCCESS
@@ -20,7 +26,7 @@
 #endif
 
 // Set the socket api name depending on platform
-#if _MSC_VER
+#if defined(_WIN32) || XBOX
 #if XBOX || WITH_PANORAMA
 	#define SOCKET_API TEXT("LiveSock")
 #else
@@ -36,13 +42,21 @@
 	#define SOCKET_API TEXT("Sockets")
 #endif
 
-// BSD socket includes.
+// Platform socket headers.
 #if NGP 
 	#include <net.h>
 #elif WIIU
 	#include <cafe.h>
 	#include <cafe/network.h>
-#elif !_MSC_VER
+#elif defined(_WIN32) && !XBOX
+	#include "PreWindowsApi.h"
+	#if WITH_PANORAMA
+		#include <winsock2.h>
+	#else
+		#include <winsock.h>
+	#endif
+	#include "PostWindowsApi.h"
+#elif !XBOX
 	#include <stdio.h>
 	#include <unistd.h>
 	#include <sys/types.h>
@@ -76,7 +90,7 @@
 	#ifndef MSG_NOSIGNAL
 	#define MSG_NOSIGNAL 0x4000
 	#endif
-#endif	// !_MSC_VER
+#endif
 
 
 /*-----------------------------------------------------------------------------
@@ -116,7 +130,7 @@ checkAtCompileTime(SE_UDP_ERR_PORT_UNREACH != SE_UDP_ERR_PORT_UNREACH + 1, Compi
 // Globals.
 extern UBOOL GIpDrvInitialized;
 
-#if !SHIPPING_PC_GAME
+#if WITH_UNREAL_CONSOLE
 /** Network communication between UE3 executable and the "Unreal Console" tool. */
 extern class FDebugServer*				GDebugChannel;
 #endif
@@ -188,7 +202,14 @@ class FUncompressAsyncWorker;
 #include "VoiceInterface.h"
 // Common code shared across all platforms for the online subsystem
 #include "OnlineSubsystemUtilities.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#define AUTOGENERATE_NAME(Name) extern FName IPDRV_##Name;
+#include "IpDrvRetailNames.inl"
+#undef AUTOGENERATE_NAME
+#include "../../../Retail/Src/IpDrv/Inc/IpDrvClasses.h"
+#else
 #include "IpDrvClasses.h"
+#endif
 #include "EngineUserInterfaceClasses.h"
 #include "EngineUIPrivateClasses.h"
 #include "IpDrvUIPrivateClasses.h"

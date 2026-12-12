@@ -9,6 +9,7 @@ Revision history:
 #include "EnginePrivate.h"
 #include "DemoRecording.h"
 #define PACKETSIZE 512
+static constexpr INT DemoConnectionSpeed = 1000000;
 
 /*-----------------------------------------------------------------------------
 	UDemoRecConnection.
@@ -66,16 +67,14 @@ INT UDemoRecConnection::IsNetReady( UBOOL Saturate )
 
 void UDemoRecConnection::FlushNet(UBOOL bIgnoreSimulation)
 {
-	// in playback, there is no data to send except
-	// channel closing if an error occurs.
 	if (GetDriver()->ServerConnection != NULL)
 	{
+#if !UE3_RETAIL_TD
 		InitOut();
+#endif
+		return;
 	}
-	else
-	{
-		Super::FlushNet(bIgnoreSimulation);
-	}
+	Super::FlushNet(bIgnoreSimulation);
 }
 
 void UDemoRecConnection::HandleClientPlayer( APlayerController* PC )
@@ -109,6 +108,71 @@ UBOOL UDemoRecDriver::InitBase( UBOOL Connect, FNetworkNotify* InNotify, const F
 	return TRUE;
 }
 
+#if UE3_RETAIL_TD
+static void SendDemoHello(UNetConnection* Connection)
+{
+	UControlChannel* Control = static_cast<UControlChannel*>(Connection->CreateChannel(CHTYPE_Control, TRUE, 0));
+	Control->SendControlText(FString::Printf(TEXT("HELLO P=%i REVISION=0 MINVER=%i VER=%i"),
+		INT(appGetPlatformType()), GEngineMinNetVersion, GEngineVersion));
+	Connection->FlushNet();
+}
+
+void UDemoRecDriver::CloseDemoArchive()
+{
+	delete FileAr;
+	FileAr = NULL;
+}
+
+UBOOL UDemoRecDriver::InitMemoryPlayback(FNetworkNotify* InNotify, const FURL& URL, TArray<BYTE>& Data, FString& Error)
+{
+	if (!UNetDriver::InitConnect(InNotify, URL, Error) || !InitBase(TRUE, InNotify, URL, Error))
+		return FALSE;
+
+	ServerConnection = ConstructObject<UDemoRecConnection>(UDemoRecConnection::StaticClass());
+	ServerConnection->InitConnection(this, USOCK_Pending, URL, DemoConnectionSpeed);
+	FileAr = new FMemoryReader(Data, TRUE);
+	PlaybackStartTime = appSeconds();
+	LastFrameTime = appSeconds();
+	return TRUE;
+}
+
+UBOOL UDemoRecDriver::InitMemoryRecording(FNetworkNotify* InNotify, FURL& URL, TArray<BYTE>& Data, FString& Error)
+{
+	if (!UNetDriver::InitListen(InNotify, URL, Error) || !InitBase(FALSE, InNotify, URL, Error))
+		return FALSE;
+
+	UDemoRecConnection* Connection = ConstructObject<UDemoRecConnection>(UDemoRecConnection::StaticClass());
+	Connection->InitConnection(this, USOCK_Open, URL, DemoConnectionSpeed);
+	Connection->InitOut();
+	Data.Empty();
+	FileAr = new FMemoryWriter(Data, TRUE);
+	ClientConnections.AddItem(Connection);
+	ComputeMemoryDemoPackageMap(MasterMap);
+
+	SendDemoHello(Connection);
+	Connection->PackageMap->Copy(MasterMap);
+	UPackage* WorldPackage = GWorld->GetOutermost();
+	Connection->ClientWorldPackageName = WorldPackage->GetIndex() == INDEX_NONE
+		? FName(TEXT("<uninitialized>")) : WorldPackage->GetFName();
+	const FString LevelName = GWorld->PersistentLevel->GetOutermost()->GetName();
+	Connection->GetControlChannel()->SendControlText(FString::Printf(TEXT("WELCOME LEVEL=%s"), *LevelName));
+	Connection->FlushNet();
+	Connection->bWelcomed = TRUE;
+	return TRUE;
+}
+
+void UDemoRecDriver::ComputeMemoryDemoPackageMap(UPackageMap* Map)
+{
+	Map->AddNetPackages();
+	for (INT Index = 0; Index < Map->List.Num(); ++Index)
+	{
+		FPackageInfo& Package = Map->List(Index);
+		Package.RemoteGeneration = Package.LocalGeneration;
+	}
+	Map->Compute();
+}
+#endif
+
 UBOOL UDemoRecDriver::InitConnect( FNetworkNotify* InNotify, const FURL& ConnectURL, FString& Error )
 {
 #if !PS3
@@ -124,7 +188,7 @@ UBOOL UDemoRecDriver::InitConnect( FNetworkNotify* InNotify, const FURL& Connect
 
 	// Playback, local machine is a client, and the demo stream acts "as if" it's the server.
 	ServerConnection = ConstructObject<UNetConnection>(UDemoRecConnection::StaticClass());
-	ServerConnection->InitConnection(this, USOCK_Pending, ConnectURL, 1000000);
+	ServerConnection->InitConnection(this, USOCK_Pending, ConnectURL, DemoConnectionSpeed);
 
 	// open the pre-recorded demo file
 	FileAr = GFileManager->CreateFileReader(*DemoFilename);
@@ -134,6 +198,9 @@ UBOOL UDemoRecDriver::InitConnect( FNetworkNotify* InNotify, const FURL& Connect
 		return 0;
 	}
 
+#if UE3_RETAIL_TD
+	PlaybackTotalFrames = INDEX_NONE;
+#else
 	// use the same byte format regardless of platform so that the demos are cross platform
 	//@note: swap on non console platforms as the console archives have byte swapping compiled out by default
 #if !XBOX && !PS3
@@ -150,6 +217,7 @@ UBOOL UDemoRecDriver::InitConnect( FNetworkNotify* InNotify, const FURL& Connect
 	debugf(TEXT("Starting demo playback with demo %s recorded with version %i, changelist %i"), *DemoFilename, EngineVersion, ChangeList);
 #endif
 	(*FileAr) << PlaybackTotalFrames;
+#endif
 
 	LoopURL								= ConnectURL;
 	bNoFrameCap							= ConnectURL.HasOption(TEXT("timedemo"));
@@ -209,7 +277,7 @@ UBOOL UDemoRecDriver::InitListen( FNetworkNotify* InNotify, FURL& ConnectURL, FS
 
 	// Recording, local machine is server, demo stream acts "as if" it's a client.
 	UDemoRecConnection* Connection = ConstructObject<UDemoRecConnection>(UDemoRecConnection::StaticClass());
-	Connection->InitConnection(this, USOCK_Open, ConnectURL, 1000000);
+	Connection->InitConnection(this, USOCK_Open, ConnectURL, DemoConnectionSpeed);
 	Connection->InitOut();
 
 	FileAr = GFileManager->CreateFileWriter( *DemoFilename );
@@ -221,6 +289,7 @@ UBOOL UDemoRecDriver::InitListen( FNetworkNotify* InNotify, FURL& ConnectURL, FS
 		return 0;
 	}
 
+#if !UE3_RETAIL_TD
 	// use the same byte format regardless of platform so that the demos are cross platform
 	//@note: swap on non console platforms as the console archives have byte swapping compiled out by default
 #if !XBOX && !PS3
@@ -239,6 +308,7 @@ UBOOL UDemoRecDriver::InitListen( FNetworkNotify* InNotify, FURL& ConnectURL, FS
 
 	// Setup
 	UGameEngine* GameEngine = CastChecked<UGameEngine>(GEngine);
+#endif
 
 	// Build package map.
 	MasterMap->AddNetPackages();
@@ -251,6 +321,16 @@ UBOOL UDemoRecDriver::InitListen( FNetworkNotify* InNotify, FURL& ConnectURL, FS
 
 	UPackage::NetObjectNotifies.AddItem(this);
 
+#if UE3_RETAIL_TD
+	SendDemoHello(Connection);
+	const BYTE NetMode = WorldInfo->NetMode;
+	const TCHAR* DemoMode = NetMode == NM_Client ? TEXT("NETCLIENTDEMO")
+		: NetMode == NM_Standalone ? TEXT("CLIENTDEMO") : TEXT("SERVERDEMO");
+	const INT TickRate = NetMode == NM_DedicatedServer
+		? appRound(GEngine->GetMaxTickRate(0.f, FALSE)) : NetServerMaxTickRate;
+	const FString WelcomeOptions = FString::Printf(TEXT("%s TICKRATE=%d"), DemoMode, TickRate);
+	GWorld->WelcomePlayer(Connection, *WelcomeOptions);
+#else
 	// Create the control channel.
 	Connection->CreateChannel( CHTYPE_Control, 1, 0 );
 
@@ -261,6 +341,7 @@ UBOOL UDemoRecDriver::InitListen( FNetworkNotify* InNotify, FURL& ConnectURL, FS
 
 	// Welcome the player to the level.
 	GWorld->WelcomePlayer(Connection);
+#endif
 
 	// Spawn the demo recording spectator.
 	SpawnDemoRecSpectator(Connection);
@@ -288,13 +369,18 @@ void UDemoRecDriver::NotifyNetPackageAdded(UPackage* Package)
 void UDemoRecDriver::StaticConstructor()
 {
 	new(GetClass(),TEXT("DemoSpectatorClass"), RF_Public)UStrProperty(CPP_PROPERTY(DemoSpectatorClass), TEXT("Client"), CPF_Config);
+#if !UE3_RETAIL_TD
 	new(GetClass(),TEXT("MaxRewindPoints"), RF_Public)UIntProperty(CPP_PROPERTY(MaxRewindPoints), TEXT("Rewind"), CPF_Config);
 	new(GetClass(),TEXT("RewindPointInterval"), RF_Public)UFloatProperty(CPP_PROPERTY(RewindPointInterval), TEXT("Rewind"), CPF_Config);
 	new(GetClass(),TEXT("NumRecentRewindPoints"), RF_Public)UIntProperty(CPP_PROPERTY(NumRecentRewindPoints), TEXT("Rewind"), CPF_Config);
+#endif
 }
 
 void UDemoRecDriver::LowLevelDestroy()
 {
+#if UE3_RETAIL_TD
+	CloseDemoArchive();
+#else
 	debugf( TEXT("Closing down demo driver.") );
 
 	// Shut down file.
@@ -303,6 +389,7 @@ void UDemoRecDriver::LowLevelDestroy()
 		delete FileAr;
 		FileAr = NULL;
 	}
+#endif
 }
 
 UBOOL UDemoRecDriver::UpdateDemoTime( FLOAT* DeltaTime, FLOAT TimeDilation )
@@ -465,7 +552,11 @@ void UDemoRecDriver::TickDispatch( FLOAT DeltaTime )
 
 	if( ServerConnection && (ServerConnection->State==USOCK_Pending || ServerConnection->State==USOCK_Open) )
 	{	
+#if UE3_RETAIL_TD
+		BYTE Data[PACKETSIZE];
+#else
 		BYTE Data[PACKETSIZE + 8];
+#endif
 		// Read data from the demo file
 		DWORD PacketBytes;
 		INT PlayedThisTick = 0;
@@ -489,6 +580,13 @@ void UDemoRecDriver::TickDispatch( FLOAT DeltaTime )
 				break;
 			}
 			*FileAr << PacketBytes;
+#if UE3_RETAIL_TD
+			if (FileAr->IsError() || PacketBytes > ARRAY_COUNT(Data))
+			{
+				DemoPlaybackEnded();
+				return;
+			}
+#endif
 
 			if( PacketBytes )
 			{
@@ -515,13 +613,14 @@ void UDemoRecDriver::TickDispatch( FLOAT DeltaTime )
 				return;
 			}
 
-			// Only play one packet per tick on demo playback, until we're 
-			// fully connected.  This is like the handshake for net play.
-			if(ServerConnection->State == USOCK_Pending)
+#if !UE3_RETAIL_TD
+			// Later stock demos wait for one handshake packet per driver tick.
+			if (ServerConnection->State == USOCK_Pending)
 			{
 				FrameNum = ServerFrameNum;
 				break;
 			}
+#endif
 		}
 	}
 }
@@ -836,6 +935,7 @@ public:
 		Info->Pauser = Pauser;
 		Info->bPlayersOnly = bPlayersOnly;
 
+#if !UE3_RETAIL_TD
 		// notify relevant Actors that we have rewound the demo
 		for (TLookupMap<UObject*>::TIterator It(SerializedObjects); It; ++It)
 		{
@@ -845,6 +945,7 @@ public:
 				Actor->eventPostDemoRewind();
 			}
 		}
+#endif
 
 		UNCLOCK_CYCLES(Time);
 		debugf(TEXT("Rewinding demo took %f"), FLOAT(Time * GSecondsPerCycle * 1000.0f));
@@ -1042,6 +1143,7 @@ UBOOL UDemoRecDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 		Ar.Logf( TEXT("Demo %s stopped at frame %d"), *DemoFilename, FrameNum );//@todo demorec: localize
 		if( !ServerConnection )
 		{
+#if !UE3_RETAIL_TD
 			// write the total number of frames in the placeholder at the beginning of the file
 			if (FileAr != NULL && GWorld != NULL)
 			{
@@ -1051,6 +1153,7 @@ UBOOL UDemoRecDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 				(*FileAr) << PlaybackTotalFrames;
 				FileAr->Seek(OldPos);
 			}
+#endif
 			// let GC cleanup the object
 			if (ClientConnections.Num() > 0 && ClientConnections(0) != NULL)
 			{
@@ -1068,8 +1171,12 @@ UBOOL UDemoRecDriver::Exec( const TCHAR* Cmd, FOutputDevice& Ar )
 			GEngine->SetClientTravel(TEXT("?closed"), TRAVEL_Absolute);
 		}
 
+#if UE3_RETAIL_TD
+		CloseDemoArchive();
+#else
 		delete FileAr;
 		FileAr = NULL;
+#endif
 		return TRUE;
 	}
 	else if (ParseCommand(&Cmd, TEXT("DEMOREWIND")))
@@ -1200,6 +1307,23 @@ UDemoPlayPendingLevel::UDemoPlayPendingLevel(const FURL& InURL)
 //
 // FNetworkNotify interface.
 //
+#if UE3_RETAIL_TD
+void UDemoPlayPendingLevel::NotifyReceivedText(UNetConnection* Connection, const TCHAR* Text)
+{
+	if (ParseCommand(&Text, TEXT("USES")))
+	{
+		FPackageInfo& Info = *new(Connection->PackageMap->List) FPackageInfo(NULL);
+		Connection->ParsePackageInfo(Text, Info);
+		RegisterRemotePackage(Connection, Info);
+	}
+	else if (ParseCommand(&Text, TEXT("WELCOME")))
+	{
+		Parse(Text, TEXT("LEVEL="), URL.Map);
+		DemoRecDriver->Time = 0;
+		bSuccessfullyConnected = TRUE;
+	}
+}
+#else
 void UDemoPlayPendingLevel::NotifyControlMessage(UNetConnection* Connection, BYTE MessageType, class FInBunch& Bunch)
 {
 #if !SHIPPING_PC_GAME
@@ -1216,58 +1340,7 @@ void UDemoPlayPendingLevel::NotifyControlMessage(UNetConnection* Connection, BYT
 #if !SHIPPING_PC_GAME
 			debugf(NAME_DevNet, TEXT(" ---> GUID: %s, Generation: %i"), *Info.Guid.String(), Info.RemoteGeneration);
 #endif
-			// in the seekfree loading case, we load the requested map first and then attempt to load requested packages that haven't been loaded yet
-			// as packages referenced by the map might be forced exports and not actually have a file associated with them
-			//@see UGameEngine::LoadMap()
-			//@todo: figure out some early-out code to detect when missing downloadable content, etc so we don't have to load the level first
-			if( !GUseSeekFreeLoading )
-			{
-				// verify that we have this package, or it is downloadable
-				FString Filename;
-				if (GPackageFileCache->FindPackageFile(*Info.PackageName.ToString(), DemoRecDriver->bShouldSkipPackageChecking ? NULL : &Info.Guid, Filename))
-				{
-					Info.Parent = CreatePackage(NULL, *Info.PackageName.ToString());
-					// check that the GUID matches (meaning it is the same package or it has been conformed)
-					BeginLoad();
-					ULinkerLoad* Linker = GetPackageLinker(Info.Parent, NULL, LOAD_NoWarn | LOAD_NoVerify | LOAD_Quiet, NULL, DemoRecDriver->bShouldSkipPackageChecking ? NULL : &Info.Guid);
-					EndLoad();
-					if (Linker == NULL || (!DemoRecDriver->bShouldSkipPackageChecking && Linker->Summary.Guid != Info.Guid))
-					{
-						// incompatible files
-						debugf(NAME_DevNet, TEXT("Package '%s' mismatched - Server GUID: %s Client GUID: %s"), *Info.Parent->GetName(), *Info.Guid.String(), (Linker != NULL) ? *Linker->Summary.Guid.String() : TEXT("None"));
-						ConnectionError = FString::Printf(TEXT("Package '%s' version mismatch"), *Info.Parent->GetName());
-						DemoRecDriver->ServerConnection->Close();
-						return;
-					}
-					else
-					{
-						Info.LocalGeneration = Linker->Summary.Generations.Num();
-						if (Info.LocalGeneration < Info.RemoteGeneration)
-						{
-							// the indices will be mismatched in this case as there's no real server to adjust them for our older package version
-							debugf(NAME_DevNet, TEXT("Package '%s' mismatched for demo playback - local version: %i, demo version: %i"), *Info.Parent->GetName(), Info.LocalGeneration, Info.RemoteGeneration);
-							ConnectionError = FString::Printf(TEXT("Package '%s' version mismatch"), *Info.Parent->GetName());
-							DemoRecDriver->ServerConnection->Close();
-							return;
-						}
-					}
-				}
-				else
-				{
-					// we need to download this package
-					FilesNeeded++;
-					Info.PackageFlags |= PKG_Need;
-					/*@todo:
-					if (DemoRecDriver->ClientRedirectURLs.Num()==0 || !DemoRecDriver->AllowDownloads || !(Info.PackageFlags & PKG_AllowDownload))
-					*/
-					if (TRUE)
-					{
-						ConnectionError = FString::Printf(TEXT("Demo requires missing/mismatched package '%s'"), *Info.PackageName.ToString());
-						DemoRecDriver->ServerConnection->Close();
-						return;
-					}
-				}
-			}
+			RegisterRemotePackage(Connection, Info);
 			break;
 		}
 		case NMT_Welcome:
@@ -1286,6 +1359,64 @@ void UDemoPlayPendingLevel::NotifyControlMessage(UNetConnection* Connection, BYT
 			DemoRecDriver->Time = 0;
 			bSuccessfullyConnected = TRUE;
 			break;
+		}
+	}
+}
+
+#endif
+
+void UDemoPlayPendingLevel::RegisterRemotePackage(UNetConnection* Connection, FPackageInfo& Info)
+{
+	// in the seekfree loading case, we load the requested map first and then attempt to load requested packages that haven't been loaded yet
+	// as packages referenced by the map might be forced exports and not actually have a file associated with them
+	//@see UGameEngine::LoadMap()
+	//@todo: figure out some early-out code to detect when missing downloadable content, etc so we don't have to load the level first
+	if( !GUseSeekFreeLoading )
+	{
+		// verify that we have this package, or it is downloadable
+		FString Filename;
+		if (GPackageFileCache->FindPackageFile(*Info.PackageName.ToString(), DemoRecDriver->bShouldSkipPackageChecking ? NULL : &Info.Guid, Filename))
+		{
+			Info.Parent = CreatePackage(NULL, *Info.PackageName.ToString());
+			// check that the GUID matches (meaning it is the same package or it has been conformed)
+			BeginLoad();
+			ULinkerLoad* Linker = GetPackageLinker(Info.Parent, NULL, LOAD_NoWarn | LOAD_NoVerify | LOAD_Quiet, NULL, DemoRecDriver->bShouldSkipPackageChecking ? NULL : &Info.Guid);
+			EndLoad();
+			if (Linker == NULL || (!DemoRecDriver->bShouldSkipPackageChecking && Linker->Summary.Guid != Info.Guid))
+			{
+				// incompatible files
+				debugf(NAME_DevNet, TEXT("Package '%s' mismatched - Server GUID: %s Client GUID: %s"), *Info.Parent->GetName(), *Info.Guid.String(), (Linker != NULL) ? *Linker->Summary.Guid.String() : TEXT("None"));
+				ConnectionError = FString::Printf(TEXT("Package '%s' version mismatch"), *Info.Parent->GetName());
+				DemoRecDriver->ServerConnection->Close();
+				return;
+			}
+			else
+			{
+				Info.LocalGeneration = Linker->Summary.Generations.Num();
+				if (Info.LocalGeneration < Info.RemoteGeneration)
+				{
+					// the indices will be mismatched in this case as there's no real server to adjust them for our older package version
+					debugf(NAME_DevNet, TEXT("Package '%s' mismatched for demo playback - local version: %i, demo version: %i"), *Info.Parent->GetName(), Info.LocalGeneration, Info.RemoteGeneration);
+					ConnectionError = FString::Printf(TEXT("Package '%s' version mismatch"), *Info.Parent->GetName());
+					DemoRecDriver->ServerConnection->Close();
+					return;
+				}
+			}
+		}
+		else
+		{
+			// we need to download this package
+			FilesNeeded++;
+			Info.PackageFlags |= PKG_Need;
+			/*@todo:
+			if (DemoRecDriver->ClientRedirectURLs.Num()==0 || !DemoRecDriver->AllowDownloads || !(Info.PackageFlags & PKG_AllowDownload))
+			*/
+			if (TRUE)
+			{
+				ConnectionError = FString::Printf(TEXT("Demo requires missing/mismatched package '%s'"), *Info.PackageName.ToString());
+				DemoRecDriver->ServerConnection->Close();
+				return;
+			}
 		}
 	}
 }
@@ -1319,3 +1450,125 @@ UNetDriver* UDemoPlayPendingLevel::GetDriver()
 
 IMPLEMENT_CLASS(UDemoPlayPendingLevel);
 
+#if UE3_RETAIL_TD
+static void DemoReplicateActor(AActor* Actor, UNetConnection* Connection, UBOOL IsNetClient)
+{
+	// All replicatable actors are assumed to be relevant for demo recording.
+	if
+		(	Actor
+		&&	((IsNetClient && Actor->bTearOff) || Actor->RemoteRole != ROLE_None || (IsNetClient && Actor->Role != ROLE_None && Actor->Role != ROLE_Authority) || Actor->bForceDemoRelevant)
+		&&  (!Actor->bNetTemporary || !Connection->SentTemporaries.ContainsItem(Actor))
+		&& (Actor == Connection->Actor || Actor->GetAPlayerController() == NULL)
+		)
+	{
+		// Create a new channel for this actor.
+		UActorChannel* Channel = Connection->ActorChannels.FindRef( Actor );
+		if( !Channel && Connection->PackageMap->SupportsObject(Actor->GetClass()) &&
+			Connection->PackageMap->SupportsObject((Actor->IsStatic() || Actor->bNoDelete) ? Actor : Actor->GetArchetype()) &&
+			((!Actor->IsStatic() && !Actor->bNoDelete) || Connection->ClientHasInitializedLevelFor(Actor)) )
+		{
+			// create a channel if possible
+			Channel = (UActorChannel*)Connection->CreateChannel( CHTYPE_Actor, 1 );
+			if (Channel != NULL)
+			{
+				Channel->SetChannelActor( Actor );
+			}
+		}
+		if( Channel )
+		{
+			// Send it out!
+			check(!Channel->Closing);
+			if( Channel->IsNetReady(0) )
+			{
+				Actor->bDemoRecording = 1;
+#if CLIENT_DEMO
+				Actor->bClientDemoRecording = IsNetClient;
+#endif
+				UBOOL TornOff = 0;
+				if(IsNetClient)
+				{
+					if( Actor->bTearOff && Actor->Role==ROLE_Authority && Actor->RemoteRole==ROLE_None )
+					{
+						TornOff = 1;
+						Actor->RemoteRole = ROLE_SimulatedProxy;
+					}
+					else
+						Exchange(Actor->RemoteRole, Actor->Role);
+				}
+				Channel->ReplicateActor();
+				if(IsNetClient)
+				{
+					if( TornOff )
+						Actor->RemoteRole = ROLE_None;
+					else
+						Exchange(Actor->RemoteRole, Actor->Role);
+				}
+				Actor->bDemoRecording = 0;
+#if CLIENT_DEMO
+				Actor->bClientDemoRecording = 0;
+#endif
+			}
+		}
+	}
+}
+
+INT UWorld::TickDemoRecord( FLOAT DeltaSeconds )
+{
+	UNetConnection* Connection = DemoRecDriver->ClientConnections(0);
+
+	// if we're not also running "real" networking, we need to mark demorec channels dirty here
+	if (NetDriver == NULL)
+	{
+		AActor* WorldInfoActor = GetWorldInfo();
+		if( WorldInfoActor && WorldInfoActor->bNetDirty )
+		{
+			Connection->SetActorDirty(WorldInfoActor);
+			WorldInfoActor->bNetDirty = 0;
+		}
+
+		for( FNetRelevantActorIterator It; It; ++It )
+		{
+			AActor* Actor = *It;
+			if( Actor && Actor->bNetDirty )
+			{
+				if (Actor->RemoteRole != ROLE_None || Actor->bForceDemoRelevant)
+				{
+					Connection->SetActorDirty(Actor);
+				}
+				Actor->bNetDirty = 0;
+			}
+		}
+	}
+
+	UBOOL IsNetClient = (GetNetMode() == NM_Client);
+	DemoReplicateActor(GetWorldInfo(), Connection, IsNetClient);
+	for (FNetRelevantActorIterator It; It; ++It)
+	{
+		DemoReplicateActor(*It, Connection, IsNetClient);
+	}
+	return 1;
+}
+
+INT UWorld::TickDemoPlayback( FLOAT DeltaSeconds )
+{
+	if (GEngine->TransitionType==TT_Connecting && DemoRecDriver->ServerConnection->State != USOCK_Pending)
+	{
+		GEngine->TransitionType = TT_None;
+		GEngine->SetProgress( PMT_Clear, TEXT(""),  TEXT("") );
+	} 
+	if( DemoRecDriver->ServerConnection->State==USOCK_Closed && DemoRecDriver->PlayCount==0 )
+	{
+		// Demo stopped playing
+		GEngine->SetClientTravel( TEXT("?closed"), TRAVEL_Absolute );
+	}
+
+	// @todo demo: Somewhere handle playback with rendering disabled for timedemo?
+	return 1;
+}
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassDemoRecConnection() { return UDemoRecConnection::StaticClass(); }
+UClass* StaticClassDemoRecDriver() { return UDemoRecDriver::StaticClass(); }
+}
+#endif

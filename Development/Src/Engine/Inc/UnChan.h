@@ -32,7 +32,6 @@ class UChannel : public UObject
 	INT				NegotiatedVer;	// Negotiated version of engine = Min(client version, server version).
 	FInBunch*		InRec;			// Incoming data with queued dependencies.
 	FOutBunch*		OutRec;			// Outgoing reliable unacked data.
-	DOUBLE			LastUnqueueTime;	// Last time the reliable queue was cleared.
 
 	// Statics.
 	static UClass* ChannelClasses[CHTYPE_MAX];
@@ -682,8 +681,19 @@ DEFINE_CONTROL_CHANNEL_MESSAGE_ZEROPARAM(AuthRetry, 38);
 // A channel for exchanging connection control messages
 //
 class UControlChannel : public UChannel
+#if UE3_RETAIL_NATIVE_LOOKUP
+    , private FNetTextOutput
+#endif
 {
-	DECLARE_CLASS_INTRINSIC(UControlChannel,UChannel,CLASS_Transient,Engine);
+#if UE3_RETAIL_NATIVE_LOOKUP
+    DECLARE_BASE_CLASS(UControlChannel,UChannel,CLASS_Transient,CASTCLASS_None,Engine)
+    DECLARE_SERIALIZER_AND_DTOR(UControlChannel)
+    enum {IsIntrinsic=0};
+    DECLARE_INTRINSIC_CONSTRUCTOR(UControlChannel)
+    void Serialize(const TCHAR* Text, EName Event) override;
+#else
+    DECLARE_CLASS_INTRINSIC(UControlChannel,UChannel,CLASS_Transient,Engine)
+#endif
 	/**
 	 * Used to interrogate the first packet received to determine endianess
 	 * of the sending client
@@ -694,7 +704,11 @@ class UControlChannel : public UChannel
 	 * as we must be able to guarantee delivery for them
 	 * because they include package map updates and other info critical to client/server synchronization
 	 */
+#if UE3_RETAIL_NATIVE_LOOKUP
+    TArray<FString> QueuedMessages;
+#else
 	TArray< TArray<BYTE> > QueuedMessages;
+#endif
 
 	/** maximum size of additional buffer
 	 * if this is exceeded as well, we kill the connection
@@ -713,7 +727,9 @@ class UControlChannel : public UChannel
 	UBOOL CheckEndianess(FInBunch& Bunch);
 
 	/** adds the given bunch to the QueuedMessages list. Closes the connection if MAX_QUEUED_CONTROL_MESSAGES is exceeded */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	void QueueMessage(const FOutBunch* Bunch);
+#endif
 
 	// Constructor.
 	/**
@@ -730,7 +746,11 @@ class UControlChannel : public UChannel
 
 	// UChannel interface.
 #if WITH_UE3_NETWORKING
+#if UE3_RETAIL_NATIVE_LOOKUP
+    void SendControlText(const FString& Text);
+#else
 	virtual INT SendBunch(FOutBunch* Bunch, UBOOL Merge);
+#endif
 	void ReceivedBunch( FInBunch& Bunch );
 #endif	//#if WITH_UE3_NETWORKING
 	virtual void Tick();
@@ -743,22 +763,10 @@ class UControlChannel : public UChannel
 	UActorChannel.
 -----------------------------------------------------------------------------*/
 
-/** struct containing property and offset for replicated actor properties */
-struct FReplicatedActorProperty
-{
-	/** offset into the Actor where this reference is located - includes offsets from any outer structs */
-	INT Offset;
-	/** Reference to property object - primarily used for debug logging */
-	const UObjectProperty* Property;
-
-	FReplicatedActorProperty(INT InOffset, const UObjectProperty* InProperty)
-		: Offset(InOffset), Property(InProperty)
-	{}
-};	
-
 //
 // A channel for exchanging actor properties.
 //
+#pragma pack(push, 4)
 class UActorChannel : public UChannel
 {
 	DECLARE_CLASS_INTRINSIC(UActorChannel,UChannel,CLASS_Transient,Engine);
@@ -769,6 +777,7 @@ class UActorChannel : public UChannel
 	UClass* ActorClass;		// Class of the actor.
 	DOUBLE	RelevantTime;	// Last time this actor was relevant to client.
 	DOUBLE	LastUpdateTime;	// Last time this actor was replicated.
+	DOUBLE	LastFullUpdateTime;
 	BITFIELD SpawnAcked:1;	    // Whether spawn has been acknowledged.
 	BITFIELD ActorDirty:1;		// Whether actor is dirty
 	BITFIELD bActorMustStayDirty:1; // ActorDirty may not be cleared at end of this tick
@@ -785,7 +794,7 @@ class UActorChannel : public UChannel
 	/** list of replicated actor properties for ActorClass
 	 * this is used to NULL Recent's references to Actors that lose relevancy
 	 */
-	TArray<FReplicatedActorProperty> ReplicatedActorProperties;
+	TArray<UObjectProperty*> ReplicatedActorProperties;
 
 	// Constructor.
 	void StaticConstructor();
@@ -828,6 +837,7 @@ protected:
 	/** cleans up channel structures and NULLs references to the channel */
 	virtual void CleanUp();
 };
+#pragma pack(pop)
 
 /*-----------------------------------------------------------------------------
 	File transfer channel.
@@ -838,7 +848,14 @@ protected:
 //
 class UFileChannel : public UChannel
 {
-	DECLARE_CLASS_INTRINSIC(UFileChannel,UChannel,CLASS_Transient,Engine);
+#if UE3_RETAIL_NATIVE_LOOKUP
+    DECLARE_BASE_CLASS(UFileChannel,UChannel,CLASS_Transient,CASTCLASS_None,Engine)
+    DECLARE_SERIALIZER_AND_DTOR(UFileChannel)
+    enum {IsIntrinsic=0};
+    DECLARE_INTRINSIC_CONSTRUCTOR(UFileChannel)
+#else
+    DECLARE_CLASS_INTRINSIC(UFileChannel,UChannel,CLASS_Transient,Engine)
+#endif
 
 	// Receive Variables.
 	UChannelDownload*	Download;		 // UDownload when receiving.
@@ -846,7 +863,11 @@ class UFileChannel : public UChannel
 	// Send Variables.
 	FArchive*			SendFileAr;		 // File being sent.
 	TCHAR				SrcFilename[256];// Filename being sent.
+#if UE3_RETAIL_NATIVE_LOOKUP
+    INT                 PackageIndex;
+#else
 	FGuid				PackageGUID;	 // GUID of the package, for looking up in PackageMap.
+#endif
 	INT					SentData;		 // Number of bytes sent.
 
 	// Constructor.

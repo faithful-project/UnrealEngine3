@@ -92,7 +92,7 @@ class UGuidCache : public UObject
 	 *
 	 * @param bShouldByteSwapData If TRUE, this will byteswap on save
 	 */
-	void SaveToDisk(UBOOL bShouldByteSwapData);
+	UBOOL SaveToDisk(UBOOL bShouldByteSwapData);
 
 	/**
 	 * Serialize function.
@@ -143,14 +143,33 @@ class UGuidCache : public UObject
 #define MAX_NET_CHANNELS 2048
 #endif 
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+class FNetTextOutput
+{
+public:
+	virtual ~FNetTextOutput() {}
+	virtual void Serialize(const TCHAR* Text, EName Event) = 0;
+	virtual void Flush() {}
+	virtual void TearDown() {}
+};
+#endif
+
 class UNetConnection : public UPlayer
+#if UE3_RETAIL_NATIVE_LOOKUP
+	, public FNetTextOutput
+#endif
 {
 	DECLARE_ABSTRACT_CLASS_INTRINSIC(UNetConnection,UPlayer,CLASS_Transient|CLASS_Config,Engine)
 
 	// Constants.
 	enum{ MAX_PROTOCOL_VERSION = 1     };	// Maximum protocol version supported.
 	enum{ MIN_PROTOCOL_VERSION = 1     };	// Minimum protocol version supported.
-	enum{ MAX_CHANNELS         = MAX_NET_CHANNELS  };	// Maximum channels.
+#if UE3_RETAIL_TD
+	// The table size is also the exclusive wire bound for channel indices.
+	enum { MAX_CHANNELS = 1023 };
+#else
+	enum { MAX_CHANNELS = MAX_NET_CHANNELS };
+#endif
 
 	// Connection information.
 	UNetDriver*			Driver;					// Owning driver.
@@ -161,8 +180,10 @@ class UNetConnection : public UPlayer
 	UBOOL				bNeedsByteSwapping;
 	/** whether the server has welcomed this client (i.e. called UWorld::WelcomePlayer() for it) */
 	UBOOL				bWelcomed;
+#if !UE3_RETAIL_TD
 	/** Net id of remote player on this connection. Only valid on client connections. */
 	FUniqueNetId		PlayerId;
+#endif
 
 	// Negotiated parameters.
 	INT				ProtocolVersion;		// Protocol version we're communicating with (<=PROTOCOL_VERSION).
@@ -173,6 +194,9 @@ class UNetConnection : public UPlayer
 	FString			ClientResponse;			// Client-generated response.
 	INT				ResponseId;				// Id assigned by the server for linking responses to connections upon authentication
 	INT				NegotiatedVer;			// Negotiated version for new channels.
+#if UE3_RETAIL_TD
+	INT				UserFlags;
+#endif
 	FStringNoInit	RequestURL;				// URL requested by client
 
 	// CD key authentication
@@ -185,10 +209,12 @@ class UNetConnection : public UPlayer
 	DOUBLE			LastTickTime;			// Last time of polling.
 	INT				QueuedBytes;			// Bytes assumed to be queued up.
 	INT				TickCount;				// Count of ticks.
+#if !UE3_RETAIL_TD
 	/** The last time an ack was received */
 	FLOAT			LastRecvAckTime;
 	/** Time when connection request was first initiated */
 	FLOAT			ConnectTime;
+#endif
 
 	// Merge info.
 #if WITH_UE3_NETWORKING
@@ -215,10 +241,12 @@ class UNetConnection : public UPlayer
 	DOUBLE			LastTime, FrameTime;	// Monitors frame time.
 	DOUBLE			CumulativeTime, AverageFrameTime;
 	INT				CountedFrames;
+#if !UE3_RETAIL_TD
 	/** bytes sent/received on this connection */
 	INT InBytes, OutBytes;
 	/** packets lost on this connection */
 	INT InPacketsLost, OutPacketsLost;
+#endif
 
 	// Packet.
 #if WITH_UE3_NETWORKING
@@ -244,6 +272,7 @@ class UNetConnection : public UPlayer
 	UDownload*				Download;
 	TArray<FDownloadInfo>	DownloadInfo;
 
+#if !UE3_RETAIL_TD
 	// This is set to TRUE when server sees NMT_Hello, so we know this client has an auth-enabled online subsystem, only relevant if AccessControl.bAuthenticateClients is set
 	UBOOL					bSupportsAuth;
 	// whether or not the login process has been paused; Welcome/Login will not be called, until the login process is resumed
@@ -252,6 +281,7 @@ class UNetConnection : public UPlayer
 	FLOAT					PauseTimestamp;
 	// Whether or not the connection is ready to have Welcome/Login called (used when bLoginPaused is set)
 	UBOOL					bWelcomeReady;
+#endif
 
 	/** list of packages the client has received info from the server on via "USES" but can't verify until async loading has completed
 	 * @see UWorld::NotifyReceivedText() and UWorld::VerifyPackageInfo()
@@ -276,11 +306,13 @@ class UNetConnection : public UPlayer
 	AActor **OwnedConsiderList;
 	INT OwnedConsiderListSize;
 
+#if !UE3_RETAIL_TD
 	/** The serverside status of the control channel handshake */
 	EHandshakeStatus HandshakeStatus;
 
 	/** The stored handshake challenge */
 	DWORD HandshakeChallenge;
+#endif
 
 #if WITH_STEAMWORKS_SOCKETS
 	/** whether or not to sign all packets with a UID, shared between the client/server, rejecting packets not matching that UID */
@@ -322,6 +354,9 @@ class UNetConnection : public UPlayer
 
 	// UObject interface.
 	void Serialize( FArchive& Ar );
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void Serialize(const TCHAR* Text, EName Event) override;
+#endif
 	void FinishDestroy();
 
 	// UPlayer interface.
@@ -398,11 +433,18 @@ class UNetConnection : public UPlayer
 	 * @param Bunch network data bunch received on control channel
 	 * @param Info (out) FPackageInfo that receives the parsed data
 	 */
+#if UE3_RETAIL_TD
+	void ParsePackageInfo(const TCHAR* Text, FPackageInfo& Info);
+#else
 	void ParsePackageInfo(FInBunch& Bunch, FPackageInfo& Info);
+#endif
 	/** sends text describing the given package info to the client via the control channel
 	 * @note: parameter lacks const due to FArchive/FOutBunch interface; it won't be modified
 	 */
 	void SendPackageInfo(FPackageInfo& Info);
+	void SendPackageGeneration(const FGuid& Guid, INT Generation);
+	void SendControlFailure(const FString& Error);
+	void SendPlayerControllerSwap(INT ChildIndex);
 	/** adds a package to this connection's PackageMap and synchronizes it with the client
 	 * @param Package the package to add
 	 */
@@ -450,6 +492,7 @@ class UNetConnection : public UPlayer
 	 */
 	UBOOL ShouldReplicateVoicePacketFrom(const FUniqueNetId& Sender);
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Determine if a voice packet should be replicated from the local sender to a peer connection as identified by a net id.
 	 *
@@ -458,6 +501,7 @@ class UNetConnection : public UPlayer
 	 * @return true if it should be sent on this connection, false otherwise
 	 */
 	UBOOL ShouldReplicateVoicePacketToPeer(const FUniqueNetId& DestPlayer);
+#endif
 
 	/**
 	 * @return Finds the voice channel for this connection or NULL if none

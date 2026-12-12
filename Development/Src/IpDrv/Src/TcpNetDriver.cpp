@@ -53,8 +53,10 @@ void UTcpipConnection::InitConnection(UNetDriver* InDriver,FSocket* InSocket,
 	LastReceiveTime = Driver->Time;
 	LastSendTime = Driver->Time;
 	LastTickTime = Driver->Time;
+#if !UE3_RETAIL_TD
 	LastRecvAckTime = Driver->Time;
 	ConnectTime = Driver->Time;
+#endif
 	RemoteAddr = InRemoteAddr;
 	URL = InURL;
 	OpenedLocally = InOpenedLocally;
@@ -207,6 +209,7 @@ UBOOL UTcpNetDriver::InitListen( FNetworkNotify* InNotify, FURL& LocalURL, FStri
 	return TRUE;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Initialize a new peer connection on the net driver
  *
@@ -309,6 +312,7 @@ UBOOL UTcpNetDriver::InitPeer( FNetworkNotify* InNotify, const FURL& ConnectURL,
 
 	return TRUE;
 }
+#endif
 
 void UTcpNetDriver::TickDispatch( FLOAT DeltaTime )
 {
@@ -417,20 +421,26 @@ void UTcpNetDriver::TickDispatch( FLOAT DeltaTime )
 			// If we didn't find a client connection, maybe create a new one.
 			if( !Connection )
 			{
+#if !UE3_RETAIL_TD
 				// Determine if allowing for peer/peer connections
 				const UBOOL bAcceptingPeerConnection = bIsPeer && Notify->NotifyAcceptingPeerConnection()==ACCEPTC_Accept;
 				// Determine if allowing for client/server connections
 				const UBOOL bAcceptingConnection = !bIsPeer && Notify->NotifyAcceptingConnection()==ACCEPTC_Accept;
 
 				if (bAcceptingConnection || bAcceptingPeerConnection)
+#else
+                if (Notify->NotifyAcceptingConnection() == ACCEPTC_Accept)
+#endif
 				{
 					Connection = ConstructObject<UTcpipConnection>(NetConnectionClass);
 					Connection->InitConnection( this, Socket, FromAddr, USOCK_Open, FALSE, FURL() );
+#if !UE3_RETAIL_TD
 					if (bAcceptingPeerConnection)
 					{
 						Notify->NotifyAcceptedPeerConnection( Connection );
 					}
 					else
+#endif
 					{
 						Notify->NotifyAcceptedConnection( Connection );
 					}

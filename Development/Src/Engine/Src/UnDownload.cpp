@@ -8,6 +8,15 @@
 #include "FConfigCacheIni.h"
 #include "FCodec.h"
 
+#if UE3_RETAIL_TD
+static_assert(sizeof(UDownload) == 0xa70);
+static_assert(offsetof(UDownload, Connection) == 0x3c);
+static_assert(offsetof(UDownload, RecvFileAr) == 0x58);
+static_assert(offsetof(UDownload, bDownloadSendsFileSizeInData) == 0xa6c);
+static_assert(sizeof(UChannelDownload) == 0xa74);
+static_assert(offsetof(UChannelDownload, Ch) == 0xa70);
+#endif
+
 BYTE* FCodecBWT::CompressBuffer;
 INT   FCodecBWT::CompressLength;
 
@@ -287,8 +296,17 @@ UChannelDownload::UChannelDownload()
 {
 	// this download types sends filesize
 	bDownloadSendsFileSizeInData = TRUE;
+#if !UE3_RETAIL_TD
+	DownloadParams = TEXT("Enabled");
+#endif
+}
+
+#if UE3_RETAIL_TD
+void UChannelDownload::InitializeIntrinsicPropertyValues()
+{
 	DownloadParams = TEXT("Enabled");
 }
+#endif
 
 void UChannelDownload::Serialize( FArchive& Ar )
 {
@@ -328,10 +346,11 @@ void UChannelDownload::ReceiveFile( UNetConnection* InConnection, INT InPackageI
 	// Set channel properties.
 	Ch->Download = this;
 
-	// NOTE: There is an inconsistency between the UDownload class (which stores PackageMap index) and UFileChannel (which stores GUID);
-	//			this does not matter, as it is safe for UDownload to track PackageIndex clientside, but it is not safe for the server to track by index,
-	//			it must use the GUID (this value is not even used clientside, but is set here regardless)
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Ch->PackageIndex = PackageIndex;
+#else
 	Ch->PackageGUID = Connection->PackageMap->List(PackageIndex).Guid;
+#endif
 
 	// Send file request.
 #if WITH_UE3_NETWORKING

@@ -4,6 +4,9 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#if UE3_RETAIL_TD
+#include "DemoRecording.h"
+#endif
 #include "UnIpDrv.h"
 #include "UnNet.h"
 
@@ -207,37 +210,29 @@ INT UChannel::MaxSendBytes()
 void UChannel::Tick()
 {
 #if WITH_UE3_NETWORKING
-	checkSlow(Connection->Channels[ChIndex]==this);
-
-	// Check if we have any reliable packets that have been blocked for too long
-	// For some reason we are seeing this from time to time on iOS devices
-	// Leave this failsafe in until we solve the underlying issue
-	// @todo ib2merge: Should this maybe be IPHONE only, or maybe removed?
-	if( NumInRec > 0 && Connection->Driver->Time - LastUnqueueTime > Connection->Driver->ConnectionTimeout )
+	if( ChIndex != 0 || OpenAcked )
 	{
-		// Timeout.
-		if( Connection->State != USOCK_Closed )
-		{
-			debugf( NAME_DevNet, TEXT("%s Reliable packets blocked for %f seconds (%f)"), *Connection->Driver->GetName(), Connection->Driver->ConnectionTimeout, Connection->Driver->Time - LastUnqueueTime );
-		}
-		if (Connection->Driver->bIsPeer)
-		{
-			// Notify peer connection failure
-			GEngine->SetProgress(PMT_PeerConnectionFailure,
-				LocalizeError(TEXT("ConnectionFailed_Title"),TEXT("Engine")),
-				LocalizeError(TEXT("ConnectionTimeout"),TEXT("Engine")));
-				
-		}
-		else if (Connection->Actor != NULL)
-		{
-			// Let the player controller know why the connection was dropped
-			Connection->Actor->eventClientSetProgressMessage(PMT_ConnectionFailure,
-				LocalizeError(TEXT("ConnectionTimeout"),TEXT("Engine")),
-				LocalizeError(TEXT("ConnectionFailed_Title"),TEXT("Engine")));
-		}
-		Connection->Close();
+		return;
 	}
-#endif	//#if WITH_UE3_NETWORKING
+
+	INT UnackedCount = 0;
+	for( const FOutBunch* Out = OutRec; Out; Out = Out->Next )
+	{
+		UnackedCount += !Out->ReceivedAck;
+	}
+	static const INT MaxUnackedBunchesForRetry = 8;
+	static const DOUBLE RetryInterval = 1.0;
+	if( UnackedCount <= MaxUnackedBunchesForRetry )
+	{
+		for( FOutBunch* Out = OutRec; Out; Out = Out->Next )
+		{
+			if( !Out->ReceivedAck && Connection->Driver->Time - Out->Time > RetryInterval )
+			{
+				Connection->SendRawBunch(*Out, FALSE);
+			}
+		}
+	}
+#endif
 }
 
 //
@@ -324,10 +319,6 @@ void UChannel::ReceivedRawBunch( FInBunch& Bunch )
 		NumInRec++;
 		checkSlow(NumInRec<=RELIABLE_BUFFER);
 		//AssertInSequenced();
-		if( NumInRec == 1 )
-		{
-			LastUnqueueTime = Connection->Driver->Time;
-		}
 	}
 	else
 	{
@@ -353,7 +344,6 @@ void UChannel::ReceivedRawBunch( FInBunch& Bunch )
 				return;
 			}
 			//AssertInSequenced();
-			LastUnqueueTime = Connection->Driver->Time;
 		}
 	}
 }
@@ -564,12 +554,17 @@ void UControlChannel::Init( UNetConnection* InConnection, INT InChannelIndex, UB
 {
 	Super::Init( InConnection, InChannelIndex, InOpenedLocally );
 
-	// Assume all clients use same byte order. So, skip endian swapping handshake.
-	UBOOL bIsPeerConnect = InConnection != NULL && InConnection->Driver != NULL && InConnection->Driver->bIsPeer;
+#if !UE3_RETAIL_TD
+	const UBOOL bIsPeerConnect = InConnection != NULL && InConnection->Driver != NULL && InConnection->Driver->bIsPeer;
+#endif
 
 	// If we are opened as a server connection, do the endian checking
 	// The client assumes that the data will always have the correct byte order
+#if UE3_RETAIL_TD
+    if (!InOpenedLocally)
+#else
 	if (!InOpenedLocally && !bIsPeerConnect)
+#endif
 	{
 		// Mark this channel as needing endianess determination
 		bNeedsEndianInspection = TRUE;
@@ -588,6 +583,22 @@ void UControlChannel::Init( UNetConnection* InConnection, INT InChannelIndex, UB
  */
 UBOOL UControlChannel::CheckEndianess(FInBunch& Bunch)
 {
+#if UE3_RETAIL_TD
+	static const ANSICHAR HelloPrefix[] = "HELLO P=";
+	const BYTE* Header = Bunch.GetData();
+	if (Bunch.GetNumBytes() < sizeof(INT) + sizeof(HelloPrefix) ||
+		appMemcmp(Header + sizeof(INT), HelloPrefix, sizeof(HelloPrefix) - 1) != 0)
+	{
+		return FALSE;
+	}
+
+	const UE3::EPlatformType Platform = UE3::EPlatformType(Header[sizeof(INT) + sizeof(HelloPrefix) - 1] - '0');
+	const UBOOL SwapBytes = appNetworkNeedsByteSwapping(Platform);
+	Bunch.SetByteSwapping(SwapBytes);
+	Connection->bNeedsByteSwapping = SwapBytes;
+	bNeedsEndianInspection = FALSE;
+	return TRUE;
+#else
 	// Assume the packet is bogus and the connection needs closing
 	UBOOL bConnectionOk = FALSE;
 	// Get pointers to the raw packet data
@@ -647,6 +658,7 @@ UBOOL UControlChannel::CheckEndianess(FInBunch& Bunch)
 	}
 
 	return bConnectionOk;
+#endif
 }
 #endif	//#if WITH_UE3_NETWORKING
 
@@ -657,6 +669,24 @@ UBOOL UControlChannel::CheckEndianess(FInBunch& Bunch)
 void UControlChannel::ReceivedBunch( FInBunch& Bunch )
 {
 	check(!Closing);
+#if UE3_RETAIL_TD
+	if (bNeedsEndianInspection && !CheckEndianess(Bunch))
+	{
+		Connection->Close();
+		return;
+	}
+
+	while (!Bunch.AtEnd() && !Bunch.IsError() && Connection != NULL && Connection->State != USOCK_Closed)
+	{
+		FString Text;
+		Bunch << Text;
+		if (!Bunch.IsError())
+		{
+			Connection->Driver->Notify->NotifyReceivedText(Connection, *Text);
+		}
+	}
+#else
+
 	// If this is a new client connection inspect the raw packet for endianess
 	if (bNeedsEndianInspection && !CheckEndianess(Bunch))
 	{
@@ -946,9 +976,51 @@ void UControlChannel::ReceivedBunch( FInBunch& Bunch )
 			break;
 		}
 	}
+#endif
 }
 #endif	//#if WITH_UE3_NETWORKING
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UControlChannel::Serialize(const TCHAR* Text, EName)
+{
+#if WITH_UE3_NETWORKING
+    if (QueuedMessages.Num() == 0)
+    {
+        FControlChannelOutBunch Bunch(this, FALSE);
+        if (!Bunch.IsError())
+        {
+            FString Message(Text);
+            Bunch.bReliable = TRUE;
+            Bunch << Message;
+            if (Bunch.IsError())
+            {
+                Connection->Close();
+            }
+            else
+            {
+                Super::SendBunch(&Bunch, TRUE);
+            }
+            return;
+        }
+    }
+
+    if (QueuedMessages.Num() >= MAX_QUEUED_CONTROL_MESSAGES)
+    {
+        Connection->Close();
+        return;
+    }
+
+    QueuedMessages.AddItem(FString(Text));
+#endif
+}
+
+#if WITH_UE3_NETWORKING
+void UControlChannel::SendControlText(const FString& Text)
+{
+    Serialize(*Text, NAME_None);
+}
+#endif
+#else
 /** adds the given string to the QueuedMessages list. Closes the connection if MAX_QUEUED_CONTROL_MESSAGES is exceeded */
 void UControlChannel::QueueMessage(const FOutBunch* Bunch)
 {
@@ -997,63 +1069,42 @@ INT UControlChannel::SendBunch(FOutBunch* Bunch, UBOOL Merge)
 }
 #endif	//#if WITH_UE3_NETWORKING
 
+#endif
+
 void UControlChannel::Tick()
 {
 	Super::Tick();
 
 #if WITH_UE3_NETWORKING
-	if( !OpenAcked )
+	// attempt to send queued messages
+	while (QueuedMessages.Num() > 0 && !Closing)
 	{
-		INT Count = 0;
-		for( FOutBunch* Out=OutRec; Out; Out=Out->Next )
-			if( !Out->ReceivedAck )
-				Count++;
-		if ( Count > 8 )
-			return;
-		// Resend any pending packets if we didn't get the appropriate acks.
-		for( FOutBunch* Out=OutRec; Out; Out=Out->Next )
+		FControlChannelOutBunch Bunch(this, 0);
+		if (Bunch.IsError())
 		{
-			if( !Out->ReceivedAck )
-			{
-				FLOAT Wait = Connection->Driver->Time-Out->Time;
-				checkSlow(Wait>=0.f);
-				if( Wait>1.f )
-				{
-					debugfSuppressed( NAME_DevNetTraffic, TEXT("Channel %i ack timeout; resending %i..."), ChIndex, Out->ChSequence );
-					check(Out->bReliable);
-					Connection->SendRawBunch( *Out, 0 );
-				}
-			}
+			break;
 		}
-	}
-	else
-	{
-		// attempt to send queued messages
-		while (QueuedMessages.Num() > 0 && !Closing)
+		else
 		{
-			FControlChannelOutBunch Bunch(this, 0);
-			if (Bunch.IsError())
+			Bunch.bReliable = 1;
+#if UE3_RETAIL_NATIVE_LOOKUP
+            Bunch << QueuedMessages(0);
+#else
+			Bunch.Serialize(QueuedMessages(0).GetData(), QueuedMessages(0).Num());
+#endif
+			if (!Bunch.IsError())
 			{
-				break;
+				Super::SendBunch(&Bunch, 1);
+				QueuedMessages.Remove(0, 1);
 			}
 			else
 			{
-				Bunch.bReliable = 1;
-				Bunch.Serialize(QueuedMessages(0).GetData(), QueuedMessages(0).Num());
-				if (!Bunch.IsError())
-				{
-					Super::SendBunch(&Bunch, 1);
-					QueuedMessages.Remove(0, 1);
-				}
-				else
-				{
-					// an error here most likely indicates an unfixable error, such as the text using more than the maximum packet size
-					// so there is no point in queueing it as it will just fail again
-					appErrorfDebug(TEXT("Control channel bunch overflowed"));
-					debugf(NAME_Error, TEXT("Control channel bunch overflowed"));
-					Connection->Close();
-					break;
-				}
+				// an error here most likely indicates an unfixable error, such as the text using more than the maximum packet size
+				// so there is no point in queueing it as it will just fail again
+				appErrorfDebug(TEXT("Control channel bunch overflowed"));
+				debugf(NAME_Error, TEXT("Control channel bunch overflowed"));
+				Connection->Close();
+				break;
 			}
 		}
 	}
@@ -1067,6 +1118,13 @@ FString UControlChannel::Describe()
 {
 	return FString(TEXT("Text ")) + UChannel::Describe();
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP && _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(FNetTextOutput) == 0x4);
+static_assert(sizeof(UControlChannel) == 0x7c);
+static_assert(offsetof(UControlChannel, bNeedsEndianInspection) == 0x6c);
+static_assert(offsetof(UControlChannel, QueuedMessages) == 0x70);
+#endif
 
 IMPLEMENT_CLASS(UControlChannel);
 
@@ -1087,6 +1145,7 @@ void UActorChannel::Init( UNetConnection* InConnection, INT InChannelIndex, UBOO
 	RelevantTime	= Connection->Driver->Time;
 	LastUpdateTime	= Connection->Driver->Time - Connection->Driver->SpawnPrioritySeconds;
 #endif	//#if WITH_UE3_NETWORKING
+	LastFullUpdateTime = -1.0;
 	ActorDirty = TRUE;
 	bActorMustStayDirty = FALSE;
 	bActorStillInitial = FALSE;
@@ -1124,13 +1183,12 @@ void UActorChannel::Close()
 				{
 					for (INT j = 0; j < Chan->ReplicatedActorProperties.Num(); j++)
 					{
-						AActor** ActorRef = (AActor**)((BYTE*)Chan->Recent.GetData() + Chan->ReplicatedActorProperties(j).Offset);
-						if (*ActorRef == Actor)
+						UObjectProperty* Property = Chan->ReplicatedActorProperties(j);
+						AActor** ActorRef = (AActor**)(Chan->Recent.GetData() + Property->Offset);
+						if( *ActorRef == Actor )
 						{
 							*ActorRef = NULL;
 							Chan->ActorDirty = TRUE;
-							debugfSuppressed( NAME_DevNetTraffic, TEXT("Clearing Recent ref to irrelevant Actor %s from channel %i (property %s, Actor %s)"), *Actor->GetName(), Chan->ChIndex,
-										*Chan->ReplicatedActorProperties(j).Property->GetPathName(), *Chan->Actor->GetName() );
 						}
 					}
 				}
@@ -1148,9 +1206,7 @@ void UActorChannel::StaticConstructor()
 	TheClass->EmitObjectReference(STRUCT_OFFSET(UActorChannel,Actor));
 	TheClass->EmitObjectReference(STRUCT_OFFSET(UActorChannel,ActorClass));
 
-	const DWORD SkipIndexIndex = TheClass->EmitStructArrayBegin(STRUCT_OFFSET(UActorChannel, ReplicatedActorProperties), sizeof(FReplicatedActorProperty));
-	TheClass->EmitObjectReference(STRUCT_OFFSET(FReplicatedActorProperty, Property));
-	TheClass->EmitStructArrayEnd(SkipIndexIndex);
+	TheClass->EmitObjectArrayReference(STRUCT_OFFSET(UActorChannel, ReplicatedActorProperties));
 #endif	//#if WITH_UE3_NETWORKING
 }
 
@@ -1184,17 +1240,16 @@ void UActorChannel::CleanUp()
 			}
 			else if (!Actor->bNetTemporary && GWorld != NULL && !GIsRequestingExit)
 			{
-				if (Actor->bNoDelete)
+				if (!Actor->bNoDelete)
 				{
-					// can't destroy bNoDelete actors, but send a separate notification to them so they can perform any cleanup
-					// since their replicated properties will be left in an arbitrary state
-					Actor->eventReplicationEnded();
+					GWorld->DestroyActor(Actor, TRUE);
 				}
+#if !UE3_RETAIL_TD
 				else
 				{
-					// if actor should be destroyed and isn't already, then destroy it
-					GWorld->DestroyActor(Actor, 1);
+					Actor->eventReplicationEnded();
 				}
+#endif
 			}
 		}
 	}
@@ -1223,37 +1278,6 @@ void UActorChannel::ReceivedNak( INT NakPacketId )
     ActorDirty = true; 
 }
 #endif	//#if WITH_UE3_NETWORKING
-
-/** internal helper function for adding Actor properties inside structs to the ReplicatedActorProperties array - @see SetChannelActor() */
-static void AddActorPropertiesFromStruct(const UStructProperty* StructProp, INT BaseOffset, TArray<FReplicatedActorProperty>& ReplicatedActorProperties)
-{
-	checkSlow(StructProp != NULL);
-	checkSlow(StructProp->Struct != NULL);
-
-	BaseOffset += StructProp->Offset;
-	for (INT i = 0; i < StructProp->ArrayDim; i++)
-	{
-		for (UProperty* Prop = StructProp->Struct->PropertyLink; Prop != NULL; Prop = Prop->PropertyLinkNext)
-		{
-			UObjectProperty* ObjectProp = Cast<UObjectProperty>(Prop, CLASS_IsAUObjectProperty);
-			if (ObjectProp != NULL)
-			{
-				if (ObjectProp->PropertyClass != NULL && ObjectProp->PropertyClass->IsChildOf(AActor::StaticClass()))
-				{
-					new(ReplicatedActorProperties) FReplicatedActorProperty(BaseOffset + i * StructProp->ElementSize + ObjectProp->Offset, ObjectProp);
-				}
-			}
-			else
-			{
-				UStructProperty* InnerStructProp = Cast<UStructProperty>(Prop, CLASS_IsAUStructProperty);
-				if (InnerStructProp != NULL)
-				{
-					AddActorPropertiesFromStruct(InnerStructProp, BaseOffset + i * StructProp->ElementSize, ReplicatedActorProperties);
-				}
-			}
-		}
-	}
-}
 
 //
 // Allocate replication tables for the actor channel.
@@ -1324,29 +1348,15 @@ void UActorChannel::SetChannelActor( AActor* InActor )
 	while( Retirement.Num()<ActorClass->ClassReps.Num() )
 		new(Retirement)FPropertyRetirement;
 
-	// figure out list of replicated actor properties
-	for (UProperty* Prop = ActorClass->PropertyLink; Prop != NULL; Prop = Prop->PropertyLinkNext)
+	for( UProperty* Property = ActorClass->PropertyLink; Property != NULL; Property = Property->PropertyLinkNext )
 	{
-		if (Prop->PropertyFlags & CPF_Net)
+		if( Property->HasAnyPropertyFlags(CPF_Net) )
 		{
-			UObjectProperty* ObjectProp = Cast<UObjectProperty>(Prop, CLASS_IsAUObjectProperty);
-			if (ObjectProp != NULL)
+			UObjectProperty* ActorProperty = Cast<UObjectProperty>(Property, CLASS_IsAUObjectProperty);
+			if( ActorProperty != NULL && ActorProperty->PropertyClass != NULL &&
+				ActorProperty->PropertyClass->IsChildOf(AActor::StaticClass()) )
 			{
-				if (ObjectProp->PropertyClass != NULL && ObjectProp->PropertyClass->IsChildOf(AActor::StaticClass()))
-				{
-					for (INT i = 0; i < ObjectProp->ArrayDim; i++)
-					{
-						new(ReplicatedActorProperties) FReplicatedActorProperty(ObjectProp->Offset + i * ObjectProp->ElementSize, ObjectProp);
-					}
-				}
-			}
-			else
-			{
-				UStructProperty* StructProp = Cast<UStructProperty>(Prop, CLASS_IsAUStructProperty);
-				if (StructProp != NULL)
-				{
-					AddActorPropertiesFromStruct(StructProp, 0, ReplicatedActorProperties);
-				}
+				ReplicatedActorProperties.AddItem(ActorProperty);
 			}
 		}
 	}
@@ -1376,9 +1386,26 @@ void UActorChannel::ReceivedBunch( FInBunch& Bunch )
 			return;
 		}
 
-		// Read class.
-		UObject* Object;
-		Bunch << Object;
+		// Read the spawn identity before the initial transform.
+		UObject* Object = NULL;
+#if UE3_RETAIL_TD
+		const auto* Demo = Cast<UDemoRecDriver>(Connection->Driver);
+		if (UClass* Class = Demo ? Demo->GetDemoPlaybackActorClass() : NULL)
+		{
+			INT Version = INDEX_NONE;
+			Bunch << Version;
+			if (Bunch.IsError() || !Demo->IsSupportedDemoVersion(Version))
+			{
+				Broken = TRUE;
+				return;
+			}
+			Object = Class->GetDefaultObject();
+		}
+		else
+#endif
+		{
+			Bunch << Object;
+		}
 		AActor* InActor = Cast<AActor>( Object );
 		if (InActor == NULL)
 		{
@@ -1786,7 +1813,18 @@ void UActorChannel::ReplicateActor()
 
 			// serialize it
 			UObject* Archetype = Actor->GetArchetype();
-			Bunch << Archetype;
+#if UE3_RETAIL_TD
+			const auto* Demo = Cast<UDemoRecDriver>(Connection->Driver);
+			if (Demo && Demo->GetDemoPlaybackActorClass())
+			{
+				INT Version = Demo->GetDemoVersion();
+				Bunch << Version;
+			}
+			else
+#endif
+			{
+				Bunch << Archetype;
+			}
 			SerializeCompressedInitial( Bunch, Actor->Location, Actor->Rotation, Actor->bNetInitialRotation, this );
 
 			// serialize PlayerIndex as part of the initial bunch for PlayerControllers so they can be matched to the correct clientside viewport
@@ -1810,7 +1848,6 @@ void UActorChannel::ReplicateActor()
 	bActorMustStayDirty = false;
 	bActorStillInitial = false;
 
-	debugfSuppressed(NAME_DevNetTrafficDetail, TEXT("Replicate %s, bNetDirty: %d, bNetInitial: %d, bNetOwner: %d"), *Actor->GetName(), Actor->bNetDirty, Actor->bNetInitial, Actor->bNetOwner );
 	NETWORK_PROFILER(GNetworkProfiler.TrackReplicateActor(Actor));
 
 	// Get memory for retirement list.
@@ -1839,9 +1876,13 @@ void UActorChannel::ReplicateActor()
 
 	INT     iCount     = ClassCache->RepProperties.Num();
 	LastRep            = Actor->GetOptimizedRepList( CompareBin, &Retirement(0), Reps, Connection->PackageMap,this );
-	if ( Actor->bNetDirty )
+	const UBOOL bNetDirty = Actor->bNetDirty;
+	if( bNetDirty && Actor->DelayScriptReplication(static_cast<FLOAT>(LastFullUpdateTime)) )
 	{
-		//if ( iCount > 0 ) debugf(TEXT("%s iCount %d"),Actor->GetName(), iCount);
+		bActorMustStayDirty = TRUE;
+	}
+	else if( bNetDirty )
+	{
 		for( INT iField=0; iField<iCount; iField++  )
 		{
 			FFieldNetCache* FieldCache = ClassCache->RepProperties(iField);
@@ -2065,7 +2106,11 @@ IMPLEMENT_CLASS(UActorChannel);
 UFileChannel::UFileChannel()
 	: Download(NULL)
 	, SendFileAr(NULL)
+#if UE3_RETAIL_NATIVE_LOOKUP
+    , PackageIndex(INDEX_NONE)
+#else
 	, PackageGUID(0,0,0,0)
+#endif
 	, SentData(0)
 {
 }
@@ -2109,6 +2154,9 @@ void UFileChannel::ReceivedBunch( FInBunch& Bunch )
 
 			if (!Bunch.IsError() && Cmd==TEXT("SKIP"))
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+                Connection->PackageMap->List.Remove(PackageIndex);
+#else
 				if (PackageGUID.IsValid())
 				{
 					INT PackageIndex = INDEX_NONE;
@@ -2133,6 +2181,7 @@ void UFileChannel::ReceivedBunch( FInBunch& Bunch )
 					// Reset PackageGUID now that the package is removed
 					PackageGUID.Invalidate();
 				}
+#endif
 
 				return;
 			}
@@ -2146,6 +2195,9 @@ void UFileChannel::ReceivedBunch( FInBunch& Bunch )
 			if( !Bunch.IsError() )
 			{
 				FPackageInfo* Info = NULL;
+#if UE3_RETAIL_NATIVE_LOOKUP
+                INT RequestPackageIndex = INDEX_NONE;
+#endif
 
 				for( INT i=0; i<Connection->PackageMap->List.Num(); i++ )
 				{
@@ -2154,6 +2206,9 @@ void UFileChannel::ReceivedBunch( FInBunch& Bunch )
 					if (CurInfo.Guid == Guid && CurInfo.PackageName != NAME_None)
 					{
 						Info = &CurInfo;
+#if UE3_RETAIL_NATIVE_LOOKUP
+                        RequestPackageIndex = i;
+#endif
 						break;
 					}
 				}
@@ -2177,7 +2232,11 @@ void UFileChannel::ReceivedBunch( FInBunch& Bunch )
 								{
 									// Accepted! Now initiate file sending.
 									debugf( NAME_DevNet, LocalizeSecure(LocalizeProgress(TEXT("NetSend"),TEXT("Engine")), SrcFilename) );
-									PackageGUID = Guid;
+	#if UE3_RETAIL_NATIVE_LOOKUP
+                                PackageIndex = RequestPackageIndex;
+#else
+								PackageGUID = Guid;
+#endif
 
 									return;
 								}
@@ -2289,6 +2348,12 @@ FString UFileChannel::Describe()
 		OpenedLocally ? (Download?Download->Transfered:0): SentData
 	) + UChannel::Describe();
 }
+#if UE3_RETAIL_NATIVE_LOOKUP && _WINDOWS && !PLATFORM_64BITS
+static_assert(sizeof(UFileChannel) == 0x278);
+static_assert(offsetof(UFileChannel, PackageIndex) == 0x270);
+static_assert(offsetof(UFileChannel, SentData) == 0x274);
+#endif
+
 IMPLEMENT_CLASS(UFileChannel)
 
 
@@ -2343,9 +2408,11 @@ void UVoiceChannel::ReceivedBunch(FInBunch& Bunch)
 			// Now add the packet to the list to process
 			GVoiceData.RemotePackets.AddItem(VoicePacket);
 			// Send this packet to other clients as needed if we are a server
-			if (Connection->Driver->ServerConnection == NULL && 
-				// Client peers send voice data on peer connection directly
-				!Connection->Driver->bIsPeer)
+#if UE3_RETAIL_TD
+            if (Connection->Driver->ServerConnection == NULL)
+#else
+			if (Connection->Driver->ServerConnection == NULL && !Connection->Driver->bIsPeer)
+#endif
 			{
 				Connection->Driver->ReplicateVoicePacket(VoicePacket,Connection);
 			}
@@ -2372,9 +2439,11 @@ void UVoiceChannel::ReceivedBunch(FInBunch& Bunch)
 void UVoiceChannel::Tick(void)
 {
 #if WITH_UE3_NETWORKING
+#if !UE3_RETAIL_TD
 	// If the handshaking hasn't completed throw away all voice data
 	if (Connection->Actor &&
 		Connection->Actor->bHasVoiceHandshakeCompleted)
+#endif
 	{
 		// Try to append each packet in turn
 		for (INT Index = 0; Index < VoicePackets.Num(); Index++)
