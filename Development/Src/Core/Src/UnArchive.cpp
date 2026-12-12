@@ -2131,7 +2131,7 @@ FString FArchiveSaveTagExports::GetArchiveName() const
 
 FArchive& FArchiveSaveTagExports::operator<<( UObject*& Obj )
 {
-	if( Obj && (Obj->IsIn(Outer) || Obj->HasAnyFlags(RF_ForceTagExp)) && !Obj->HasAnyFlags(RF_Transient|RF_TagExp) )
+	if( Obj && (Obj->IsIn(Outer) || (bAllowForcedExports && Obj->HasAnyFlags(RF_ForceTagExp))) && !Obj->HasAnyFlags(RF_Transient|RF_TagExp) )
 	{
 #if 0
 		// the following line should be used to track down the cause behind

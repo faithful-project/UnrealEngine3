@@ -73,7 +73,7 @@ void TagSaveRoots(UPackage& Package, UObject* Root)
 	{
 		It->ClearFlags(RF_TagExp);
 	}
-	FArchiveSaveTagExports Exports(&Package);
+	FArchiveSaveTagExports Exports(&Package, (Package.PackageFlags & PKG_Cooked) != 0);
 	for (FObjectIterator It; It; ++It)
 	{
 		if (It->IsIn(&Package) && It->HasAnyFlags(RF_Standalone))

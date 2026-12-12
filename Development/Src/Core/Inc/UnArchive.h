@@ -1269,9 +1269,11 @@ public:
 	 * Constructor
 	 * 
 	 * @param	InOuter		the package to save
+	 * @param	bInAllowForcedExports  whether imports may have seek-free export outers
 	 */
-	FArchiveSaveTagExports( UObject* InOuter )
+	FArchiveSaveTagExports( UObject* InOuter, UBOOL bInAllowForcedExports )
 	: Outer(InOuter)
+	, bAllowForcedExports(bInAllowForcedExports)
 	{
 		ArIsSaving				= TRUE;
 		ArIsPersistent			= TRUE;
@@ -1297,6 +1299,7 @@ public:
 
 private:
 
+	const UBOOL bAllowForcedExports;
 	TArray<UObject*> TaggedObjects;
 
 	void ProcessTaggedObjects();

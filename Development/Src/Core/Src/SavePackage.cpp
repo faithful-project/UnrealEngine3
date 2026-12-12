@@ -2074,13 +2074,14 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 	GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
 
+	const UBOOL bAllowForcedExports = (InOuter->PackageFlags & PKG_Cooked) != 0;
 	// Untag all objects and names.
 	for( FObjectIterator It; It; ++It )
 	{
 		// Clear flags from previous SavePackage calls.
 		QWORD ClearFlags = RF_TagImp | RF_TagExp | RF_Saved;
 		// Clear context flags for objects that are going to be saved into package.
-		if ( It->IsIn(InOuter) || It->HasAnyFlags( RF_ForceTagExp ) )
+		if ( It->IsIn(InOuter) || (bAllowForcedExports && It->HasAnyFlags(RF_ForceTagExp)) )
 		{
 			ClearFlags |= RF_LoadContextFlags;
 		}
@@ -2130,7 +2131,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 	}
 
 	// Export objects (tags them as RF_TagExp).
-	FArchiveSaveTagExports ExportTaggerArchive( InOuter );
+	FArchiveSaveTagExports ExportTaggerArchive( InOuter, bAllowForcedExports );
 	ExportTaggerArchive.SetPortFlags( ComparisonFlags );
 	ExportTaggerArchive.SetFilterEditorOnly(FilterEditorOnly);
 	
