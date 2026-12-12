@@ -83,7 +83,7 @@ defaultproperties
 
 	FOVAngle=90.0
 	bConstrainAspectRatio=TRUE
-	AspectRatio=AspectRatio16x9
+	AspectRatio=1.77778
 
 	Begin Object Class=StaticMeshComponent Name=CamMesh0
 		HiddenGame=TRUE
