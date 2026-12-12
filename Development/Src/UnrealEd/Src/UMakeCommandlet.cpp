@@ -3,12 +3,12 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "../Inc/Editor.h"
+#else
 #include "UnrealEd.h"
-#include "Factories.h"
-#if UE3_GENERIC_EDITOR
-#include "EngineAudioDeviceClasses.h"
-#include "EngineSoundClasses.h"
 #endif
+#include "UClassFactoryUC.h"
 
 // @todo: Put UnrealEd into the project settings
 
@@ -979,23 +979,27 @@ void FNativeClassHeaderGenerator::ExportClassHeaderRecursive( UClass* Class, TAr
 					ClassDeclarationModifier = TEXT("ABSTRACT_");
 				}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				// this can only happen if a class was marked with a cast flag manually first, since there is no script keyword for this
 				const UBOOL bCastedClass = Class->HasAnyCastFlag(CASTCLASS_AllFlags) && Class->GetSuperClass() && Class->ClassCastFlags != Class->GetSuperClass()->ClassCastFlags;
 				if ( bCastedClass )
 				{
 					ClassDeclarationModifier += TEXT("CASTED_");
 				}
+#endif
 
 				HeaderText.Logf( TEXT("%sDECLARE_%sCLASS(%s,"), appSpc(4), *ClassDeclarationModifier, ClassCPPName );
 				HeaderText.Logf( TEXT("%s,0"), SuperClassCPPName );
 
 				// append class flags to the definition
 				HeaderText.Logf(TEXT("%s,%s"), *GetClassFlagExportText(Class), *Class->GetOuter()->GetName());
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				if ( bCastedClass )
 				{
 					// append platform flags if any are set
 					HeaderText.Logf(TEXT(",CASTCLASS_%s"), ClassCPPName);
 				}
+#endif
 				HeaderText.Log(TEXT(")\r\n"));
 				if(Class->ClassWithin != Class->GetSuperClass()->ClassWithin)
 				{
@@ -1014,9 +1018,9 @@ void FNativeClassHeaderGenerator::ExportClassHeaderRecursive( UClass* Class, TAr
 			TArray<UClass*> UObjectExportedInterfaces;
 			TArray<UClass*> ExportedInterfaces;
 
-			for (TArray<FImplementedInterface>::TIterator It(Class->Interfaces); It; ++It)
+			for (FScriptInterfaceIterator It(*Class); It; ++It)
 			{
-				UClass* InterfaceClass = It->Class;
+				UClass* InterfaceClass = It.GetClass();
 				if ( InterfaceClass->HasAnyClassFlags(CLASS_Native) )
 				{
 					for ( UClass* IClass = InterfaceClass; IClass && IClass->HasAnyClassFlags(CLASS_Interface); IClass = IClass->GetSuperClass() )
@@ -1061,7 +1065,7 @@ void FNativeClassHeaderGenerator::ExportClassHeaderRecursive( UClass* Class, TAr
 				UProperty * Prop = Cast<UProperty>(Child);
 				if( Prop && Prop->IsEditorOnlyProperty() )
 				{
-					TCHAR *ClassType = Class->HasAllClassFlags(CLASS_Native|CLASS_Intrinsic) ? TEXT("Intrinsic") : TEXT("NoExport");
+					const TCHAR* ClassType = Class->HasAllClassFlags(CLASS_Native|CLASS_Intrinsic) ? TEXT("Intrinsic") : TEXT("NoExport");
 					warnf( NAME_Log, TEXT("--%s class %s references an editor-only property %s.  Please ensure the property has #if WITH_EDITORONLY_DATA around it."),
 						ClassType,
 						*Class->GetName(),
@@ -1216,7 +1220,7 @@ void FNativeClassHeaderGenerator::ExportStructs( const TArray<UScriptStruct*>& N
 
 		// Export struct.
 		HeaderText.Logf( TEXT("%sstruct %s"), appSpc(TextIndent), NameLookupCPP->GetNameCPP( Struct ) );
-		if (Struct->SuperStruct != NULL)
+		if (Struct->GetSuperStruct() != NULL)
 		{
 			HeaderText.Logf(TEXT(" : public %s"), NameLookupCPP->GetNameCPP(Struct->GetSuperStruct()));
 		}
@@ -1497,7 +1501,7 @@ FString FNativeClassHeaderGenerator::GetNullParameterValue( UProperty* Prop, UBO
 			return Type + ExtendedType + TEXT("(EC_EventParm)");
 		}
 	}
-	else if ( PropClass->HasAnyCastFlag(CASTCLASS_UObjectProperty) )
+	else if ( PropClass->IsChildOf(UObjectProperty::StaticClass()) )
 	{
 		return TEXT("NULL");
 	}
@@ -2037,7 +2041,7 @@ void FNativeClassHeaderGenerator::ExportCallbackFunctions( const TArray<UFunctio
 			continue;
 		}
 
-		const UBOOL ProbeOptimization = (Function->GetFName().GetIndex()>=NAME_PROBEMIN && Function->GetFName().GetIndex()<NAME_PROBEMAX);
+		const UBOOL ProbeOptimization = FStateFrame::ProbeBit(Function->GetFName()) != 0;
 
 		// cache the TCHAR* for a few strings we'll use a lot here
 		const FString FunctionName = Function->GetName();
@@ -2403,9 +2407,9 @@ UBOOL FNativeClassHeaderGenerator::FindDependencyChainRecursive( const UClass* C
 		return TRUE;
 	}
 
-	for (TArray<FImplementedInterface>::TConstIterator It(Class->Interfaces); It; ++It)
+	for (FScriptInterfaceIterator It(*Class); It; ++It)
 	{
-		UClass* InterfaceClass = It->Class;
+		UClass* InterfaceClass = It.GetClass();
 		if ( InterfaceClass->GetOuter() == Class->GetOuter() && FindDependencyChainRecursive( InterfaceClass, Header1, Header2, bChainStarted, DependencyChain ) )
 		{
 			return TRUE;
@@ -2457,9 +2461,10 @@ FNativeClassHeaderGenerator::FNativeClassHeaderGenerator( UPackage* InPackage, F
 	QWORD ClearMask = RF_TagExp|RF_TagImp;
 	for ( INT i=0; i<FName::GetMaxNames(); i++ )
 	{
-		if( FName::GetEntry(i) )
+		const FName Name(i, 0);
+		if( Name.IsValid() )
 		{
-			FName::GetEntry(i)->ClearFlags( ClearMask );
+			Name.ClearFlags( ClearMask );
 		}
 	}
 
@@ -2504,9 +2509,9 @@ FNativeClassHeaderGenerator::FNativeClassHeaderGenerator( UPackage* InPackage, F
 				}
 
 				// Add base interface headers as dependencies, if they're different.
-				for (TArray<FImplementedInterface>::TIterator It(Cls->Interfaces); It; ++It)
+				for (FScriptInterfaceIterator It(*Cls); It; ++It)
 				{
-					UClass* InterfaceClass = It->Class;
+					UClass* InterfaceClass = It.GetClass();
 					UBOOL bIsDependentExportClass = InterfaceClass->HasAnyClassFlags(CLASS_Native) && !InterfaceClass->HasAnyClassFlags(CLASS_NoExport|CLASS_Intrinsic);
 					if ( bIsDependentExportClass && InterfaceClass->GetOuter() == Cls->GetOuter() && InterfaceClass->ClassHeaderFilename != Cls->ClassHeaderFilename )
 					{
@@ -2955,7 +2960,7 @@ FNativeClassHeaderGenerator::FNativeClassHeaderGenerator( UPackage* InPackage, F
 			if ( OriginalHeader.Len() > 0 && !bAutoExport
 			&&	(GIsSilent || GIsUnattended) )
 			{
-				warnf(NAME_Error,TEXT("Cannot export %s while in silent/unattended mode."),*HeaderPath);
+			warnf(NAME_Error,TEXT("Cannot export %s while in silent/unattended mode."),*HeaderPath);
 			}
 			else 
 			{
@@ -3042,7 +3047,7 @@ void FNativeClassHeaderGenerator::ExportUpdatedHeaders( UBOOL bAutoExport, FStri
 			{
 				if( GFileManager->IsReadOnly( *Filename ) )
 				{
-				#if HAVE_SCC
+				#if HAVE_SCC && !UE3_RETAIL_TD
 					if( bAutoExport || GWarn->YesNof(LocalizeSecure(LocalizeQuery(TEXT("CheckoutPerforce"),TEXT("Core")), *Filename)) )
 					{
 						// source control object
@@ -3123,10 +3128,10 @@ void FNativeClassHeaderGenerator::ExportPackageNames()
 	TArray<FString> Names;
 	for( INT NameIndex=0; NameIndex<FName::GetMaxNames(); NameIndex++ )
 	{
-		FNameEntry* Entry = FName::GetEntry(NameIndex);
-		if ( Entry && Entry->HasAnyFlags(RF_TagExp) )
+		const FName Name(NameIndex, 0);
+		if ( Name.IsValid() && Name.HasAnyFlags(RF_TagExp) )
 		{
-			Names.AddItem(Entry->GetNameString());
+			Names.AddItem(Name.GetNameString());
 		}
 	}
 
@@ -3198,7 +3203,7 @@ void FNativeClassHeaderGenerator::ExportPackageNames()
 			{
 				if( GFileManager->IsReadOnly( *HeaderPath ) )
 				{
-#if HAVE_SCC
+#if HAVE_SCC && !UE3_RETAIL_TD
 					if( bAutoExport || GWarn->YesNof(LocalizeSecure(LocalizeQuery(TEXT("CheckoutPerforce"),TEXT("Core")), *HeaderPath)) )
 					{
 						// source control object
@@ -3240,7 +3245,10 @@ void FNativeClassHeaderGenerator::ExportPackageNames()
  */
 static DOUBLE GetScriptDirectoryAgeInSeconds( const FString& PackageScriptDirectoryPath )
 {
-	// No script will ever be older than 100 years
+#if UE3_RETAIL_TD
+	DOUBLE PackageDirectoryAgeInSeconds = GFileManager->GetFileAgeSeconds(*PackageScriptDirectoryPath);
+	const FString ClassesWildcard = PackageScriptDirectoryPath * TEXT("*.uc");
+#else
 	DOUBLE PackageDirectoryAgeInSeconds = 60.0 * 60.0 * 24.0 * 365.25 * 100.0;
 
 	// Modifying a file in a folder does not touch the timestamp of the parent folder
@@ -3252,6 +3260,7 @@ static DOUBLE GetScriptDirectoryAgeInSeconds( const FString& PackageScriptDirect
 	// This makes checking the folder's timestamp not work if you sync builds back and forth.
 	// However, if a script file is deleted, it will not be detected
 	const FString ClassesWildcard = PackageScriptDirectoryPath * TEXT("*.uc?");
+#endif
 
 	// grab the list of files matching the wildcard path
 	TArray<FString> ClassesFiles;
@@ -3281,20 +3290,37 @@ static DOUBLE GetScriptDirectoryAgeInSeconds( const FString& PackageScriptDirect
 	return PackageDirectoryAgeInSeconds;
 }
 
-static UBOOL IsScriptManifestOutOfDate(const FString& ManifestFile, DOUBLE ManifestAgeInSeconds)
+#if !UE3_RETAIL_TD
+static UBOOL IsScriptManifestOutOfDate_Worker(const FString& ScriptPackagePath)
 {
 	UBOOL bFoundOutOfDateManifest = FALSE;
+
+	const DOUBLE SourceAgeInSeconds	= GetScriptDirectoryAgeInSeconds(ScriptPackagePath);
+
+	const FString ManifestFile			= appScriptManifestFile();
+	const DOUBLE ManifestAgeInSeconds	= GFileManager->GetFileAgeSeconds(*ManifestFile);
 
 	//if a manifest never existed before
 	if( ManifestAgeInSeconds <= 0 )
 	{
 		// The compiled script package doesn't exist.
-		if(  !GIsUCCMake )
+		if( !GIsUCCMake )
 		{
 			warnf( NAME_Error, TEXT("Manifest doesn't exist: %s"), *ManifestFile );
 		}
 		bFoundOutOfDateManifest = TRUE;
 	}
+	//if the manifest is older than the script packages
+	else if ( SourceAgeInSeconds < ManifestAgeInSeconds )
+	{
+		// The source script file is newer than the compiled script package.
+		if( !GIsUCCMake )
+		{
+			warnf( NAME_Error, TEXT("Manifest is out of date!") );
+		}
+		bFoundOutOfDateManifest = TRUE;
+	}
+	
 	if (!bFoundOutOfDateManifest)
 	{
 		//file exists, so let's crack it open and make sure it has the proper version information
@@ -3318,7 +3344,7 @@ static UBOOL IsScriptManifestOutOfDate(const FString& ManifestFile, DOUBLE Manif
 static UBOOL AreScriptPackagesOutOfDate_Worker(const TArray<FString>& ScriptPackageNames,
 											   const FString& ScriptSourcePath,
 											   const FString& ScriptPackagePath,
-											   DOUBLE ManifestAgeInSeconds)
+											   UBOOL bIsShippingPackage)
 {
 	UBOOL bFoundOutOfDatePackage = FALSE;
 
@@ -3338,11 +3364,6 @@ static UBOOL AreScriptPackagesOutOfDate_Worker(const TArray<FString>& ScriptPack
 		if( GIsBuildMachine )
 		{
 			warnf( TEXT( "Checking script package: %s (age %.1fs)" ), *PackageFile, PackageAgeInSeconds );
-		}
-
-		if (ManifestAgeInSeconds >= 0.0 && PackageAgeInSeconds >= 0.0 && PackageAgeInSeconds < ManifestAgeInSeconds)
-		{
-			bFoundOutOfDatePackage = TRUE;
 		}
 
 		// The script source file.
@@ -3381,6 +3402,8 @@ static UBOOL AreScriptPackagesOutOfDate_Worker(const TArray<FString>& ScriptPack
 	return bFoundOutOfDatePackage;
 }
 
+#endif
+
 /** Check command line options to infer running in "user mode" */
 inline UBOOL IsRunningAsUser()
 {
@@ -3391,13 +3414,42 @@ inline UBOOL IsRunningAsUser()
 			|| ParseParam(appCmdLine(), TEXT("installed"));
 }
 
+#if UE3_RETAIL_TD
+UBOOL AreScriptPackagesOutOfDate()
+{
+	FString SourcePath, OutputPath;
+	GConfig->GetString(TEXT("ModPackages"), TEXT("ModPackagesInPath"), SourcePath, GEditorIni);
+	TArray<FString> Packages;
+	if (FConfigSection* Section = GConfig->GetSectionPrivate(TEXT("ModPackages"), FALSE, TRUE, GEditorIni))
+	{
+		Section->MultiFind(TEXT("ModPackages"), Packages);
+	}
+	GConfig->GetString(TEXT("ModPackages"), TEXT("ModOutputDir"), OutputPath, GEditorIni);
+
+	for (INT Index = 0; Index < Packages.Num(); ++Index)
+	{
+		const FString Output = OutputPath * Packages(Index) + TEXT(".u");
+		const DOUBLE OutputAge = GFileManager->GetFileAgeSeconds(*Output);
+		if (OutputAge > 0 && GFileManager->IsReadOnly(*Output))
+		{
+			continue;
+		}
+
+		const DOUBLE SourceAge = GetScriptDirectoryAgeInSeconds(SourcePath * Packages(Index) * TEXT("Classes"));
+		if (SourceAge > 0 && (OutputAge <= 0 || SourceAge <= OutputAge))
+		{
+			return TRUE;
+		}
+	}
+	return FALSE;
+}
+#else
 extern void StripUnusedPackagesFromList(TArray<FString>& PackageList, const FString& ScriptSourcePath);
 
 /** @return		TRUE if if scripts need to be recompiled. */
 UBOOL AreScriptPackagesOutOfDate()
 {
 	UBOOL bResult = FALSE;
-	DOUBLE ManifestAgeInSeconds = -1.0;
 
 #if !SHIPPING_PC_GAME || UDK
 	// If running in 'user mode', don't look to compile shipping script.
@@ -3406,11 +3458,11 @@ UBOOL AreScriptPackagesOutOfDate()
 	{
 		// Look for uncompiled shipping script.
 		FString ShippingScriptSourcePath;
-		verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("EditPackagesInPath"), ShippingScriptSourcePath, GEngineIni ));
+		verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("EditPackagesInPath"), ShippingScriptSourcePath, GEngineIni ));
 
 		// Get the list of script filenames from .ini
 		TArray<FString> ShippingScriptPackageNames;
-		FConfigSection* Sec = GConfig->GetSectionPrivate( TEXT("UnrealEd.EditorEngine"), 0, 1, GEngineIni );
+		FConfigSection* Sec = GConfig->GetSectionPrivate( appEditorEngineScriptConfigSection(), 0, 1, GEngineIni );
 		Sec->MultiFind( FName(TEXT("EditPackages")), ShippingScriptPackageNames );
 
 		// clean up the package list
@@ -3418,15 +3470,14 @@ UBOOL AreScriptPackagesOutOfDate()
 
 		// Don't need to check SeekFreePCPaths here because this code won't be run in user-mode.
 		const FString ScriptPackagePath = appScriptOutputDir();
-		const FString ManifestFile = appScriptManifestFile();
-		ManifestAgeInSeconds = GFileManager->GetFileAgeSeconds(*ManifestFile);
-		bResult |= AreScriptPackagesOutOfDate_Worker(ShippingScriptPackageNames, ShippingScriptSourcePath, ScriptPackagePath, ManifestAgeInSeconds);
+		bResult |= AreScriptPackagesOutOfDate_Worker( ShippingScriptPackageNames, ShippingScriptSourcePath, ScriptPackagePath, TRUE );
 
 		// get the list of extra mod packages from the .ini (for UDK)
 		TArray<FString> ModEditPackages;
-		GConfig->GetArray(TEXT("UnrealEd.EditorEngine"), TEXT("ModEditPackages"), ModEditPackages, GEngineIni);
-		bResult |= AreScriptPackagesOutOfDate_Worker(ModEditPackages, ShippingScriptSourcePath, ScriptPackagePath, ManifestAgeInSeconds);
-		bResult |= IsScriptManifestOutOfDate(ManifestFile, ManifestAgeInSeconds);
+		GConfig->GetArray(appEditorEngineScriptConfigSection(), TEXT("ModEditPackages"), ModEditPackages, GEngineIni);
+		bResult |= AreScriptPackagesOutOfDate_Worker( ModEditPackages, ShippingScriptSourcePath, ScriptPackagePath, TRUE );
+
+		bResult |= IsScriptManifestOutOfDate_Worker( ScriptPackagePath );
 	}
 #endif
 	// Look for uncompiled mod script.
@@ -3449,12 +3500,13 @@ UBOOL AreScriptPackagesOutOfDate()
 			FString ModOutputDir;
 			if( GConfig->GetString( TEXT("ModPackages"), TEXT("ModOutputDir"), ModOutputDir, GEditorIni ) )
 			{
-				bResult |= AreScriptPackagesOutOfDate_Worker(ModScriptPackageNames, ModScriptSourcePath, ModOutputDir, ManifestAgeInSeconds);
+				bResult |= AreScriptPackagesOutOfDate_Worker( ModScriptPackageNames, ModScriptSourcePath, ModOutputDir, FALSE );
 			}
 		}
 	}
 	return bResult;
 }
+#endif
 
 /*-----------------------------------------------------------------------------
 	UMakeCommandlet.
@@ -3496,180 +3548,6 @@ public:
 	UBOOL	bIsShippingPackage;
 };
 
-#if UE3_GENERIC_EDITOR
-namespace
-{
-const EObjectFlags DefaultAssetFlags = RF_Public | RF_Standalone;
-
-UTexture2D* MakeDefaultTexture(UPackage* Package, const TCHAR* Name, const FColor& Color, TextureGroup Group, UBOOL bNormal = FALSE, UBOOL bReflection = FALSE)
-{
-	const INT Size = bReflection ? 256 : 4;
-	UTexture2D* Texture = ConstructObject<UTexture2D>(UTexture2D::StaticClass(), Package, FName(Name), DefaultAssetFlags);
-	Texture->Init(Size, Size, PF_A8R8G8B8);
-	Texture->LODGroup = Group;
-	Texture->SRGB = !bNormal;
-	Texture->CompressionSettings = bNormal ? TC_Normalmap : TC_Default;
-
-	// Engine defaultproperties have not been applied during the native asset bootstrap.
-	Texture->Filter = TF_Linear;
-	Texture->AdjustBrightness = Texture->AdjustBrightnessCurve = 1.0f;
-	Texture->AdjustSaturation = Texture->AdjustRGBCurve = 1.0f;
-	for (INT Channel = 0; Channel < 4; ++Channel)
-	{
-		Texture->UnpackMin[Channel] = bNormal && Channel < 3 ? -1.0f : 0.0f;
-		Texture->UnpackMax[Channel] = 1.0f;
-	}
-
-	FTexture2DMipMap& Mip = Texture->Mips(0);
-	FColor* Pixels = static_cast<FColor*>(Mip.Data.Lock(LOCK_READ_WRITE));
-	for (INT Y = 0; Y < Size; ++Y)
-	{
-		for (INT X = 0; X < Size; ++X)
-		{
-			if (bReflection)
-			{
-				const FLOAT U = (2.0f * X + 1) / Size - 1.0f;
-				const FLOAT V = (2.0f * Y + 1) / Size - 1.0f;
-				const FLOAT Weight = Square(Max(0.0f, 1.0f - U * U - V * V));
-				Pixels[Y * Size + X] = FLinearColor(Weight, Weight, Weight, Weight).ToFColor(TRUE);
-			}
-			else
-			{
-				Pixels[Y * Size + X] = Color;
-			}
-		}
-	}
-	Texture->SetUncompressedSourceArt(Pixels, Size * Size * sizeof(FColor));
-	Mip.Data.Unlock();
-	Texture->PostEditChange();
-	return Texture;
-}
-
-UMaterialExpressionTextureSampleParameter2D* MakeMaterialTexture(UMaterial* Material, UTexture2D* Texture, const TCHAR* Name)
-{
-	UMaterialExpressionTextureSampleParameter2D* Sample = ConstructObject<UMaterialExpressionTextureSampleParameter2D>(
-		UMaterialExpressionTextureSampleParameter2D::StaticClass(), Material);
-	Sample->Material = Material;
-	Sample->Texture = Texture;
-	Sample->ParameterName = FName(Name);
-	Sample->ConditionallyGenerateGUID(TRUE);
-	Sample->MaterialExpressionEditorX = -340;
-	Sample->MaterialExpressionEditorY = Material->Expressions.Num() * 150;
-	Material->Expressions.AddItem(Sample);
-	return Sample;
-}
-
-DOUBLE StockPackageGeneratorAge()
-{
-	const FString Generator = FString(appBaseDir()) * FString::Printf(TEXT("%s.exe"), appExecutableName());
-	return GFileManager->GetFileAgeSeconds(*Generator);
-}
-
-UBOOL IsStockPackageCurrent(const FString& Path, DOUBLE GeneratorAge)
-{
-	const DOUBLE PackageAge = GFileManager->GetFileAgeSeconds(*Path);
-	return GeneratorAge >= 0.0 && PackageAge >= 0.0 && PackageAge <= GeneratorAge && GFileManager->FileSize(*Path) > 0;
-}
-
-UPackage* LoadCurrentStockPackage(const FString& Path, DOUBLE GeneratorAge)
-{
-	return IsStockPackageCurrent(Path, GeneratorAge) ?
-		UObject::LoadPackage(NULL, *Path, LOAD_Quiet | LOAD_NoWarn) : NULL;
-}
-
-UBOOL PrepareStockMaterialPackage(const FString& ContentDir, DOUBLE GeneratorAge)
-{
-	const FString Path = ContentDir * TEXT("Engine_MI_Shaders.upk");
-	UPackage* Package = LoadCurrentStockPackage(Path, GeneratorAge);
-	if (Package &&
-		FindObject<UMaterial>(Package, TEXT("M_ES_Phong_Opaque_Master_01")) &&
-		FindObject<UTexture2D>(Package, TEXT("Textures.DefaultReflectionTexture_IBR")) &&
-		FindObject<UTexture2D>(Package, TEXT("T_Normal")) &&
-		FindObject<UTexture2D>(Package, TEXT("T_Reflection")) &&
-		FindObject<UTexture2D>(Package, TEXT("T_Emissive")) &&
-		FindObject<UTexture2D>(Package, TEXT("T_Base_Tile_Reflection")))
-	{
-		return TRUE;
-	}
-
-	Package = UObject::CreatePackage(NULL, TEXT("Engine_MI_Shaders"));
-	UObject::ResetLoaders(Package);
-	UPackage* Textures = UObject::CreatePackage(Package, TEXT("Textures"));
-	MakeDefaultTexture(Textures, TEXT("DefaultReflectionTexture_IBR"), FColor(255, 255, 255), TEXTUREGROUP_ImageBasedReflection, FALSE, TRUE);
-	UTexture2D* Diffuse = MakeDefaultTexture(Package, TEXT("T_Diffuse"), FColor(160, 160, 160), TEXTUREGROUP_World);
-	UTexture2D* Emissive = MakeDefaultTexture(Package, TEXT("T_Emissive"), FColor(0, 0, 0), TEXTUREGROUP_World);
-	UTexture2D* Normal = MakeDefaultTexture(Package, TEXT("T_Normal"), FColor(128, 128, 255), TEXTUREGROUP_WorldNormalMap, TRUE);
-	UTexture2D* Reflection = MakeDefaultTexture(Package, TEXT("T_Reflection"), FColor(64, 64, 64), TEXTUREGROUP_WorldSpecular);
-	MakeDefaultTexture(Package, TEXT("T_Base_Tile_Reflection"), FColor(64, 64, 64), TEXTUREGROUP_WorldSpecular);
-
-	UMaterial* Material = ConstructObject<UMaterial>(UMaterial::StaticClass(), Package,
-		FName(TEXT("M_ES_Phong_Opaque_Master_01")), DefaultAssetFlags);
-	Material->BlendMode = BLEND_Opaque;
-	Material->LightingModel = MLM_Phong;
-	Material->bUsedWithStaticLighting = TRUE;
-	Material->DiffuseColor.Expression = MakeMaterialTexture(Material, Diffuse, TEXT("Diffuse"));
-	Material->Normal.Expression = MakeMaterialTexture(Material, Normal, TEXT("Normal"));
-	Material->SpecularColor.Expression = MakeMaterialTexture(Material, Reflection, TEXT("Reflection"));
-	Material->SpecularPower.UseConstant = TRUE;
-	Material->SpecularPower.Constant = 32.0f;
-	Material->EmissiveColor.Expression = MakeMaterialTexture(Material, Emissive, TEXT("Emissive"));
-	Material->PostEditChange();
-	return UObject::SavePackage(Package, NULL, RF_Standalone, *Path, GWarn);
-}
-
-UBOOL PrepareStockAudioPackage(const FString& ContentDir, DOUBLE GeneratorAge)
-{
-	const FString Path = ContentDir * TEXT("SoundClassesAndModes.upk");
-	UPackage* Package = LoadCurrentStockPackage(Path, GeneratorAge);
-	USoundClass* ExistingMaster = Package ? FindObject<USoundClass>(Package, TEXT("Master")) : NULL;
-	if (ExistingMaster && ExistingMaster->ChildClassNames.ContainsItem(NAME_Ambient) &&
-		ExistingMaster->ChildClassNames.ContainsItem(NAME_VoiceChat) &&
-		FindObject<USoundClass>(Package, TEXT("Ambient")) &&
-		FindObject<USoundClass>(Package, TEXT("VoiceChat")) && FindObject<USoundMode>(Package, TEXT("Default")))
-		return TRUE;
-
-	Package = UObject::CreatePackage(NULL, TEXT("SoundClassesAndModes"));
-	UObject::ResetLoaders(Package);
-	USoundClass* Master = ConstructObject<USoundClass>(USoundClass::StaticClass(), Package, NAME_Master, DefaultAssetFlags);
-	Master->Properties.Volume = 1.0f;
-	Master->Properties.Pitch = 1.0f;
-	Master->Properties.StereoBleed = 0.25f;
-	Master->Properties.LFEBleed = 0.5f;
-	Master->Properties.bReverb = TRUE;
-
-	USoundClass* Ambient = ConstructObject<USoundClass>(USoundClass::StaticClass(), Package, NAME_Ambient, DefaultAssetFlags);
-	Ambient->Properties = Master->Properties;
-	Ambient->Properties.bApplyAmbientVolumes = TRUE;
-	Ambient->bIsChild = TRUE;
-	Master->ChildClassNames.AddItem(NAME_Ambient);
-
-	USoundClass* VoiceChat = ConstructObject<USoundClass>(USoundClass::StaticClass(), Package, NAME_VoiceChat, DefaultAssetFlags);
-	VoiceChat->Properties = Master->Properties;
-	VoiceChat->Properties.bReverb = FALSE;
-	VoiceChat->bIsChild = TRUE;
-	Master->ChildClassNames.AddItem(NAME_VoiceChat);
-
-	USoundMode* Mode = ConstructObject<USoundMode>(USoundMode::StaticClass(), Package, FName(TEXT("Default")), DefaultAssetFlags);
-	Mode->Duration = -1.0f;
-	Mode->FadeInTime = Mode->FadeOutTime = 0.2f;
-	FSoundClassAdjuster& Adjustment = Mode->SoundClassEffects(Mode->SoundClassEffects.AddZeroed());
-	Adjustment.SoundClass = NAME_Master;
-	Adjustment.VolumeAdjuster = 1.0f;
-	Adjustment.PitchAdjuster = 1.0f;
-	Adjustment.VoiceCenterChannelVolumeAdjuster = 1.0f;
-	Adjustment.bApplyToChildren = TRUE;
-	return UObject::SavePackage(Package, NULL, RF_Standalone, *Path, GWarn);
-}
-}
-
-UBOOL PrepareStockEnginePackages()
-{
-	const FString ContentDir = appEngineDir() * TEXT("Content");
-	const DOUBLE GeneratorAge = StockPackageGeneratorAge();
-	return PrepareStockMaterialPackage(ContentDir, GeneratorAge) && PrepareStockAudioPackage(ContentDir, GeneratorAge);
-}
-#endif
-
 INT UMakeCommandlet::Main( const FString& Params )
 {
 #if !SUPPORT_NAME_FLAGS
@@ -3686,29 +3564,42 @@ INT UMakeCommandlet::Main( const FString& Params )
 #endif
 
 	UBOOL bHeaders = FALSE;
-	if( ParseParam( appCmdLine(), TEXT("HEADERS") ) )
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	if (ParseParam(appCmdLine(), TEXT("HEADERS")))
 	{
 		bHeaders = TRUE;
-	}	
+	}
+#endif	
 
 	// Can't rely on properties being serialized so we need to manually set them via the .ini config system.
-	verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("FRScriptOutputPath"), GEditor->FRScriptOutputPath, GEngineIni ));
-	verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("EditPackagesOutPath"), GEditor->EditPackagesOutPath, GEngineIni ));
-	verify(GConfig->GetString( TEXT("UnrealEd.EditorEngine"), TEXT("EditPackagesInPath"), GEditor->EditPackagesInPath, GEngineIni ));
-	verify(GConfig->GetArray( TEXT("UnrealEd.EditorEngine"), TEXT("EditPackages"), GEditor->EditPackages, GEngineIni ));
+	verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("FRScriptOutputPath"), GEditor->FRScriptOutputPath, GEngineIni ));
+	verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("EditPackagesOutPath"), GEditor->EditPackagesOutPath, GEngineIni ));
+	verify(GConfig->GetString( appEditorEngineScriptConfigSection(), TEXT("EditPackagesInPath"), GEditor->EditPackagesInPath, GEngineIni ));
+	verify(GConfig->GetArray( appEditorEngineScriptConfigSection(), TEXT("EditPackages"), GEditor->EditPackages, GEngineIni ));
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// clean up the package list
 	StripUnusedPackagesFromList(GEditor->EditPackages, GEditor->EditPackagesInPath);
 
 	// get the list of extra mod packages from the .ini (for UDK)
 	TArray<FString> ModEditPackages;
-	GConfig->GetArray(TEXT("UnrealEd.EditorEngine"), TEXT("ModEditPackages"), ModEditPackages, GEngineIni);
+	GConfig->GetArray(appEditorEngineScriptConfigSection(), TEXT("ModEditPackages"), ModEditPackages, GEngineIni);
 	GEditor->EditPackages.Append(ModEditPackages);
+#endif
 
 	// get a list of packages to skip warning about it the directory doesn't exist
 	TArray<FString> OptionalPackages;
-	GConfig->GetArray( TEXT("UnrealEd.EditorEngine"), TEXT("OptionalScriptPackages"), OptionalPackages, GEngineIni );
+	GConfig->GetArray( appEditorEngineScriptConfigSection(), TEXT("OptionalScriptPackages"), OptionalPackages, GEngineIni );
 
+#if defined(UE3_RETAIL_TD)
+	const TArray<FString>& ShippingPaths = USystem::StaticClass()->GetDefaultObject<USystem>()->SeekFreePCPaths;
+	if (!ShippingPaths.Num() || !ShippingPaths(0).Len())
+	{
+		warnf(NAME_Error, TEXT("Core.System.SeekFreePCPaths must name the retail script output directory."));
+		return 1;
+	}
+	const FString ShippingOutputDir = ShippingPaths(0);
+#else
 	FString ShippingOutputDir;
 	if ( bIsRunningAsUser )
 	{
@@ -3719,6 +3610,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 	{
 		ShippingOutputDir = appScriptOutputDir();
 	}
+#endif
 
 	// Look to the editor ini for mod script because the editor ini is not signed in cooked pc builds.
 	const TCHAR* ModIni = GEditorIni;
@@ -3768,16 +3660,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 		bDeletePackage = TRUE;
 	}
 
-#if UE3_GENERIC_EDITOR
-	const FString EngineContent = appEngineDir() * TEXT("Content");
-	const DOUBLE GeneratorAge = StockPackageGeneratorAge();
-	const UBOOL bRefreshStockPackages = !bHeaders && !bIsRunningAsUser &&
-		(!IsStockPackageCurrent(EngineContent * TEXT("Engine_MI_Shaders.upk"), GeneratorAge) ||
-		 !IsStockPackageCurrent(EngineContent * TEXT("SoundClassesAndModes.upk"), GeneratorAge));
-#else
-	const UBOOL bRefreshStockPackages = FALSE;
-#endif
-	if(!bDeletePackage && !bRefreshStockPackages && !AreScriptPackagesOutOfDate())
+	if(!bDeletePackage && !AreScriptPackagesOutOfDate())
 	{
 		warnf(TEXT("No scripts need recompiling."));
 		GIsRequestingExit = TRUE;
@@ -3812,7 +3695,6 @@ INT UMakeCommandlet::Main( const FString& Params )
 
 		// Check whether this package needs to be recompiled because a class is newer than the package.
 		//@warning: This won't detect changes to resources being compiled into packages.
-		const UBOOL bRefreshEngine = bRefreshStockPackages && appStricmp(Pkg, TEXT("Engine")) == 0;
 		UBOOL bFileExists = GFileManager->FileSize(*Filename) >= 0;
 		if( bFileExists )
 		{
@@ -3836,9 +3718,9 @@ INT UMakeCommandlet::Main( const FString& Params )
 					UPackage* TempPackage = CreatePackage(NULL, NULL);
 					ULinkerLoad* Linker = GetPackageLinker(TempPackage, *Filename, LOAD_NoVerify, NULL, NULL);
 					EndLoad();
-					if (!Linker)
+					if (Linker == NULL || Linker->LinkerRoot == NULL)
 					{
-						warnf(NAME_Error, TEXT("Could not read existing script package %s"), *Filename);
+						warnf(NAME_Error, TEXT("Could not open compiled script package '%s'."), *Filename);
 						Success = FALSE;
 						break;
 					}
@@ -3859,7 +3741,10 @@ INT UMakeCommandlet::Main( const FString& Params )
 						warnf(TEXT("Package %s has stripped source, recompiling"), Pkg);
 						bNeedsRecompile = TRUE;
 					}
-					ResetLoaders(TempPackage);
+					if (Linker != NULL)
+					{
+						ResetLoaders(TempPackage);
+					}
 				}
 
 				if (bNeedsRecompile)
@@ -3885,6 +3770,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 				if ( !bDeletePackage )
 				{
 					DeleteAffectedPackages(PackageIndex, PackagesAndPaths.Num());
+					bDeletePackage = TRUE;
 				}
 
 				bDeletePackage = TRUE;
@@ -3898,7 +3784,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 
 		// disable loading of objects outside of this package (or more exactly, objects which aren't UFields, CDO, or templates)
 		GUglyHackFlags |= HACK_VerifyObjectReferencesOnly;
-		UPackage* Package = (bRefreshEngine || (bDeletePackage && (!bIsRunningAsUser || !bIsShippingPackage)))
+		UPackage* Package = (bDeletePackage && (!bIsRunningAsUser || !bIsShippingPackage))
 			? NULL 
 			: Cast<UPackage>(LoadPackage( NULL, *Filename, LOAD_NoWarn|LOAD_NoVerify ));
 		GUglyHackFlags &= ~HACK_VerifyObjectReferencesOnly;
@@ -3907,7 +3793,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 
 		// if we couldn't load the package, but the .u file exists, then we have some other problem that is preventing
 		// the .u file from being loaded - in this case we don't want to attempt to recompile the package
-		if ( bNeedsCompile && bFileExists && !bRefreshEngine )
+		if ( bNeedsCompile && bFileExists )
 		{
 			warnf(NAME_Error, TEXT("Could not load existing package file '%s'.  Check the log file for more information."), *Filename);
 			Success = FALSE;
@@ -4017,7 +3903,11 @@ INT UMakeCommandlet::Main( const FString& Params )
 					GEditor->ParentContext = Package;
 
 					GUglyHackFlags |= HACK_VerifyObjectReferencesOnly;
-					Success = GEditor->MakeScripts( NULL, GWarn, 0, TRUE, TRUE, Package, !bNeedsCompile, bHeaders );
+#if UE3_RETAIL_NATIVE_LOOKUP
+					Success = GEditor->MakeScripts(NULL, GWarn, FALSE, TRUE, TRUE, Package, !bNeedsCompile);
+#else
+					Success = GEditor->MakeScripts(NULL, GWarn, FALSE, TRUE, TRUE, Package, !bNeedsCompile, bHeaders);
+#endif
 					GUglyHackFlags &= ~HACK_VerifyObjectReferencesOnly;
 					GEditor->ParentContext = NULL;
 					GEditor->Bootstrapping = 0;
@@ -4102,7 +3992,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 
 			if (!SavePackage(Package, NULL, RF_Standalone, *Filename, GWarn, Conform))
 			{
-				warnf(NAME_Error, TEXT("Could not save script package %s"), *DisplayFilename);
+				warnf(NAME_Error, TEXT("Could not save script package '%s'."), *Filename);
 				Success = FALSE;
 				break;
 			}
@@ -4128,15 +4018,20 @@ INT UMakeCommandlet::Main( const FString& Params )
 	}
 #endif
 
-	Success = Success && GWarn->Errors.Num() == 0;
-	if (Success && !bHeaders)
+	if (!bHeaders)
 	{
+#if !UE3_RETAIL_TD
 		// if we successfully compiled scripts, perform any post-compilation steps
-		Success = BuildManifest();
+		if (Success)
+		{
+			//build manifest might fail
+			Success = BuildManifest();
+		}
 		if (Success)
 		{
 			GEditor->PostScriptCompile();
 		}
+#endif
 		if (Success && ParseParam(appCmdLine(),TEXT("LISTUNREFERENCED")))
 		{
 			warnf( TEXT("Checking for unreferenced functions...") );
@@ -4209,6 +4104,7 @@ INT UMakeCommandlet::Main( const FString& Params )
 	return Success ? 0 : 1;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Helper class for building the manifest
  */
@@ -4376,6 +4272,8 @@ UBOOL UMakeCommandlet::BuildManifest(void)
 }
 
 
+#endif
+
 /**
  * Deletes all dependent .u files.  Given an index into the EditPackages array, deletes the .u files corresponding to
  * that index, as well as the .u files corresponding to subsequent members of the EditPackages array.
@@ -4417,3 +4315,15 @@ void UMakeCommandlet::DeleteEditPackages(const FString& ScriptOutputDir, const T
 }
 
 IMPLEMENT_CLASS(UMakeCommandlet)
+
+#if UE3_RETAIL_TD
+static_assert(sizeof(UMakeCommandlet) == 0x7c);
+
+namespace UE3::RetailEditor
+{
+UClass* StaticClassMakeCommandlet()
+{
+	return UMakeCommandlet::StaticClass();
+}
+}
+#endif
