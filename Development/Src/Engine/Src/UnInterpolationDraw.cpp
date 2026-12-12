@@ -5,24 +5,61 @@
 
 #include "EnginePrivate.h"
 #include "UnFaceFXSupport.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineAnimClasses.h"
 #include "UnInterpolationHitProxy.h"
 
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 using namespace OC3Ent;
 using namespace Face;
 #endif
 
-static const INT	KeyHalfTriSize = 6;
-static const FColor KeyNormalColor(0,0,0);
-static const FColor KeyCurveColor(100,0,0);
-static const FColor KeyLinearColor(0,100,0);
-static const FColor KeyConstantColor(0,0,100);
-static const FColor	KeySelectedColor(255,128,0);
+namespace MatineeTrackDrawing
+{
+extern const INT KeyHalfTriSize;
+extern const INT KeyVertOffset;
+extern const FColor KeyNormalColor;
+extern const FColor KeyCurveColor;
+extern const FColor KeyLinearColor;
+extern const FColor KeyConstantColor;
+extern const FColor KeySelectedColor;
+}
+using namespace MatineeTrackDrawing;
+
+#if WITH_EDITORONLY_DATA
+namespace
+{
+UBOOL IsSelectedTrack(const FInterpEdSelKey& Selection, UInterpTrack* Track, INT TrackIndex)
+{
+#if UE3_RETAIL_TD
+    return Selection.TrackIndex == TrackIndex;
+#else
+    return Selection.Track == Track;
+#endif
+}
+
+HInterpTrackKeypointProxy* NewTrackKeyProxy(UInterpGroup* Group, UInterpTrack* Track, INT TrackIndex, INT KeyIndex)
+{
+#if UE3_RETAIL_TD
+    return new HInterpTrackKeypointProxy(Group, TrackIndex, KeyIndex);
+#else
+    return new HInterpTrackKeypointProxy(Group, Track, KeyIndex);
+#endif
+}
+
+UBOOL IsCurveMode(BYTE Mode)
+{
+    return Mode == CIM_CurveAuto || Mode == CIM_CurveUser || Mode == CIM_CurveBreak
+#if !UE3_RETAIL_TD
+        || Mode == CIM_CurveAutoClamped
+#endif
+        ;
+}
+}
+#endif
+
 static const FColor KeyLabelColor(225,225,225);
-static const INT	KeyVertOffset = 3;
 
 static const FLOAT	DrawTrackTimeRes = 0.1f;
 static const FLOAT	CurveHandleScale = 0.5f;
@@ -41,68 +78,6 @@ enum EInterpTrackParticleReplayDragType
 };
 
 	
-/*-----------------------------------------------------------------------------
-  UInterpTrack
------------------------------------------------------------------------------*/
-
-void UInterpTrack::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const FInterpTrackDrawParams& Params )
-{
-#if WITH_EDITORONLY_DATA
-	INT NumKeys = GetNumKeyframes();
-
-	for(INT i=0; i<NumKeys; i++)
-	{
-		FLOAT KeyTime = GetKeyframeTime(i);
-
-		INT PixelPos = appTrunc((KeyTime - Params.StartTime) * Params.PixelsPerSec);
-
-		FIntPoint A(PixelPos - KeyHalfTriSize,	Params.TrackHeight - KeyVertOffset);
-		FIntPoint B(PixelPos + KeyHalfTriSize,	Params.TrackHeight - KeyVertOffset);
-		FIntPoint C(PixelPos,					Params.TrackHeight - KeyVertOffset - KeyHalfTriSize);
-
-		UBOOL bKeySelected = false;
-		for(INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
-		{
-			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
-				Params.SelectedKeys(j).KeyIndex == i )
-				bKeySelected = true;
-		}
-
-		FColor KeyColor = GetKeyframeColor(i);
-		
-		if(Canvas->IsHitTesting()) 
-		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i) );
-		}
-
-		if(bKeySelected)
-		{
-			DrawTriangle2D(Canvas, A+FIntPoint(-2,1), FVector2D(0,0), B+FIntPoint(2,1), FVector2D(0,0), C+FIntPoint(0,-2), FVector2D(0,0), KeySelectedColor );
-		}
-
-		DrawTriangle2D(Canvas, A, FVector2D(0,0), B, FVector2D(0,0), C, FVector2D(0,0), KeyColor );
-
-		if(Canvas->IsHitTesting()) 
-		{
-			Canvas->SetHitProxy( NULL );
-		}
-	}
-#endif // WITH_EDITORONLY_DATA
-}
-
-/** Return color to draw each keyframe in Matinee. */
-FColor UInterpTrack::GetKeyframeColor(INT KeyIndex) const
-{
-	return KeyNormalColor;
-}
-
-/** Get the icon to draw for this track in Matinee. */
-UMaterial* UInterpTrack::GetTrackIcon() const
-{
-	return (UMaterial*)StaticLoadObject( UMaterial::StaticClass(), NULL, TEXT("EditorMaterials.MatineeGroups.MAT_Groups_Float_Mat"), NULL, LOAD_None, NULL );
-}
-
 /*-----------------------------------------------------------------------------
   UInterpTrackMove
 -----------------------------------------------------------------------------*/
@@ -152,7 +127,7 @@ void UInterpTrackMove::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const FI
 		for(INT SelectedKeyIndex=0; SelectedKeyIndex<Params.SelectedKeys.Num() && !bKeySelected; SelectedKeyIndex++)
 		{
 			if( Params.SelectedKeys(SelectedKeyIndex).Group == Group && 
-				Params.SelectedKeys(SelectedKeyIndex).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(SelectedKeyIndex), this, Params.TrackIndex) && 
 				Params.SelectedKeys(SelectedKeyIndex).KeyIndex == KeyIndex )
 				bKeySelected = true;
 		}
@@ -161,7 +136,7 @@ void UInterpTrackMove::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const FI
 		
 		if( bHitTesting )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, KeyIndex) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, KeyIndex) );
 		}
 		if(bKeySelected)
 		{
@@ -184,7 +159,7 @@ void UInterpTrackMove::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const FI
 
 			if ( bAllowTextSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, KeyIndex ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, KeyIndex) );
 			}
 			DrawShadowedString(Canvas, PixelPos - XL / 2, Params.TrackHeight - YL - KeyVertOffset - KeyHalfTriSize - 2, *Str, GEngine->SmallFont, KeyLabelColor );
 			if ( bAllowTextSelection )
@@ -209,8 +184,12 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 									 TArray<class FInterpEdSelKey>& SelectedKeys)
 {
 #if WITH_EDITORONLY_DATA
+#if UE3_RETAIL_TD
+	if (PosTrack.Points.Num() == 0 || bHide3DTrack)
+#else
 	// Draw nothing if no points and no subtracks or if we are hiding the 3d track
 	if( (PosTrack.Points.Num() == 0 && SubTracks.Num() == 0) || bHide3DTrack )
+#endif
 	{
 		return;
 	}
@@ -218,6 +197,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 	const UBOOL bHitTesting = PDI->IsHitTesting();
 	UInterpGroup* Group = CastChecked<UInterpGroup>(GetOuter());
 
+#if !UE3_RETAIL_TD
 	// Create the 3d curve from data in the subtracks if this track has subtracks.
 	if( SubTracks.Num() > 0 )
 	{
@@ -344,7 +324,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 						BYTE NextMode = (KeyIndex < FloatTrack.Points.Num()-1)	? SubTrack->GetKeyInterpMode(KeyIndex)	: 255;
 
 						// If not first point, and previous mode was a curve type.
-						if(PrevMode == CIM_CurveAuto || PrevMode == CIM_CurveAutoClamped || PrevMode == CIM_CurveUser || PrevMode == CIM_CurveBreak)
+						if(IsCurveMode(PrevMode))
 						{
 						FVector ArriveTangentVec(0,0,0);
 						ArriveTangentVec[ SubTrack->MoveAxis ] = ArriveTangent;
@@ -362,7 +342,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 						}
 
 						// If next section is a curve, draw leaving handle.
-						if(NextMode == CIM_CurveAuto || NextMode == CIM_CurveAutoClamped || NextMode == CIM_CurveUser || NextMode == CIM_CurveBreak)
+						if(IsCurveMode(NextMode))
 						{
 						FVector LeaveTangentVec(0,0,0);
 						LeaveTangentVec[ SubTrack->MoveAxis ] = LeaveTangent;
@@ -386,6 +366,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 		}
 	}
 	else
+#endif
 	{
 
 		FVector OldKeyPos(0);
@@ -454,7 +435,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 			for(INT j=0; j<SelectedKeys.Num() && !bKeySelected; j++)
 			{
 				if( SelectedKeys(j).Group == Group && 
-					SelectedKeys(j).Track == this && 
+					IsSelectedTrack(SelectedKeys(j), this, TrackIndex) && 
 					SelectedKeys(j).KeyIndex == i )
 					bKeySelected = true;
 			}
@@ -471,7 +452,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 
 			FColor KeyColor = bKeySelected ? KeySelectedColor : TrackColor;
 
-			if(bHitTesting) PDI->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i) );
+			if(bHitTesting) PDI->SetHitProxy( NewTrackKeyProxy(Group, this, TrackIndex, i) );
 			PDI->DrawPoint(NewKeyPos, KeyColor, 6.f, SDPG_Foreground);
 
 			// If desired, draw directional arrow at each keyframe.
@@ -496,7 +477,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 				BYTE NextMode = (i < PosTrack.Points.Num()-1)	? GetKeyInterpMode(i)	: 255;
 
 				// If not first point, and previous mode was a curve type.
-				if(PrevMode == CIM_CurveAuto || PrevMode == CIM_CurveAutoClamped || PrevMode == CIM_CurveUser || PrevMode == CIM_CurveBreak)
+				if(IsCurveMode(PrevMode))
 				{
 					FVector HandlePos = NewKeyPos - RefTM.TransformNormal(ArriveTangent * CurveHandleScale);
 					PDI->DrawLine(NewKeyPos, HandlePos, FColor(128,255,0), SDPG_Foreground);
@@ -507,7 +488,7 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 				}
 
 				// If next section is a curve, draw leaving handle.
-				if(NextMode == CIM_CurveAuto || NextMode == CIM_CurveAutoClamped || NextMode == CIM_CurveUser || NextMode == CIM_CurveBreak)
+				if(IsCurveMode(NextMode))
 				{
 					FVector HandlePos = NewKeyPos + RefTM.TransformNormal(LeaveTangent * CurveHandleScale);
 					PDI->DrawLine(NewKeyPos, HandlePos, FColor(128,255,0), SDPG_Foreground);
@@ -526,32 +507,6 @@ void UInterpTrackMove::Render3DTrack(UInterpTrackInst* TrInst,
 UMaterial* UInterpTrackMove::GetTrackIcon() const
 {
 	return (UMaterial*)StaticLoadObject( UMaterial::StaticClass(), NULL, TEXT("EditorMaterials.MatineeGroups.MAT_Groups_Move_Mat"), NULL, LOAD_None, NULL );
-}
-
-/*-----------------------------------------------------------------------------
-	UInterpTrackFloatBase
------------------------------------------------------------------------------*/
-
-/** Return color to draw each keyframe in Matinee. */
-FColor UInterpTrackFloatBase::GetKeyframeColor(INT KeyIndex) const
-{
-	if( KeyIndex < 0 || KeyIndex >= FloatTrack.Points.Num() )
-	{
-		return KeyNormalColor;
-	}
-
-	if( FloatTrack.Points(KeyIndex).IsCurveKey() )
-	{
-		return KeyCurveColor;
-	}
-	else if( FloatTrack.Points(KeyIndex).InterpMode == CIM_Linear )
-	{
-		return KeyLinearColor;
-	}
-	else
-	{
-		return KeyConstantColor;
-	}
 }
 
 /*-----------------------------------------------------------------------------
@@ -606,7 +561,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		{
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, LastPixelPos, KeyVertOffset, PixelPos - LastPixelPos, Params.TrackHeight - (2 * KeyVertOffset), 
 				0.0f, 0.0f, 0.0f, 0.0f, FLinearColor(0.0f, 1.0f, 0.0f));
@@ -644,6 +599,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 			C_Offset = FIntPoint( 0, 1);
 		}
 		else
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if (Key.ToggleAction == ETTA_Trigger)
 		{
 			// Point the triangle up
@@ -657,7 +613,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, PixelPos - 4, KeyVertOffset, 7, Params.TrackHeight - (2 * KeyVertOffset), 
 				0.0f, 0.0f, 0.0f, 0.0f, FLinearColor(1.0f, 0.0f, 0.0f));
@@ -667,6 +623,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 			}
 		}
 		else
+#endif
 		{
 			// Point the triangle up
 			A = FIntPoint(PixelPos - KeyHalfTriSize,	Params.TrackHeight - KeyVertOffset);
@@ -682,7 +639,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		for (INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if (Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i)
 			{
 				bKeySelected = TRUE;
@@ -693,7 +650,7 @@ void UInterpTrackToggle::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		
 		if( bIsHitTesting )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		if (bKeySelected)
 		{
@@ -826,7 +783,7 @@ void UInterpTrackEvent::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const F
 
 		if ( bAllowTextSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawShadowedString(Canvas, PixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *Str, GEngine->SmallFont, KeyLabelColor );
 		if ( bAllowTextSelection )
@@ -843,6 +800,7 @@ UMaterial* UInterpTrackEvent::GetTrackIcon() const
 	return (UMaterial*)StaticLoadObject( UMaterial::StaticClass(), NULL, TEXT("EditorMaterials.MatineeGroups.MAT_Groups_Event_Mat"), NULL, LOAD_None, NULL );
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
 	UInterpTrackNotify
 -----------------------------------------------------------------------------*/
@@ -870,7 +828,7 @@ void UInterpTrackNotify::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 
 		if (bAllowTextSelection)
 		{
-			Canvas->SetHitProxy(new HInterpTrackKeypointProxy(Group, this, i));
+			Canvas->SetHitProxy(NewTrackKeyProxy(Group, this, Params.TrackIndex, i));
 		}
 
 		DrawShadowedString(Canvas, PixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *Str, GEngine->SmallFont, NotifyTrack(i).Notify->GetEditorColor());
@@ -888,6 +846,8 @@ UMaterial* UInterpTrackNotify::GetTrackIcon() const
 {
 	return (UMaterial*)StaticLoadObject( UMaterial::StaticClass(), NULL, TEXT("EditorMaterials.MatineeGroups.MAT_Groups_Event_Mat"), NULL, LOAD_None, NULL );
 }
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	UInterpTrackDirector
@@ -932,7 +892,7 @@ void UInterpTrackDirector::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, cons
 
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, StartPixelPos, KeyVertOffset, EndPixelPos - StartPixelPos, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset), 0.f, 0.f, 1.f, 1.f, Data->InterpGroups(CutGroupIndex)->GroupColor );
 			if ( bAllowBarSelection )
@@ -959,7 +919,7 @@ void UInterpTrackDirector::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, cons
 		StringSize( GEngine->SmallFont, XL, YL, *Str );
 		if ( bAllowTextSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 
 		DrawShadowedString(Canvas, PixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *Str, GEngine->SmallFont, KeyLabelColor );
@@ -1159,7 +1119,7 @@ void UInterpTrackAnimControl::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, c
 		for(INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i )
 				bKeySelected = TRUE;
 		}
@@ -1173,7 +1133,7 @@ void UInterpTrackAnimControl::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, c
 
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, StartPixelPos, KeyVertOffset, LoopEndPixelPos - StartPixelPos, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset), 0.f, 0.f, 1.f, 1.f, FColor(0,0,0) );
 			DrawTile(Canvas, StartPixelPos+1, KeyVertOffset+1, LoopEndPixelPos - StartPixelPos - 1, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset) - 2, 0.f, 0.f, 1.f, 1.f, FColor(0,75,150) );
@@ -1194,7 +1154,7 @@ void UInterpTrackAnimControl::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, c
 
 		if( bAllowBarSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		
 		// Draw background blocks
@@ -1270,7 +1230,7 @@ void UInterpTrackAnimControl::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, c
 		for(INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i )
 				bKeySelected = true;
 		}
@@ -1315,7 +1275,7 @@ void UInterpTrackAnimControl::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, c
 
 		if ( bAllowTextSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawShadowedString(Canvas, PixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *SeqString, GEngine->SmallFont, KeyLabelColor );
 		if ( bAllowTextSelection )
@@ -1407,30 +1367,11 @@ void UInterpTrackFaceFX::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		FLOAT FaceFXStartTime = FaceFXSeqs(i).StartTime;
 		FLOAT FaceFXEndTime = FaceFXStartTime;
 
-		FFaceFXTrackKey& Key = FaceFXSeqs(i);
-
-#if WITH_FACEFX
-		if(CachedActorFXAsset)
+		FLOAT Duration;
+		if (GetFaceFXClipDuration(FaceFXSeqs(i), Duration))
 		{
-			// Get the FxActor
-			FxActor* fActor = CachedActorFXAsset->GetFxActor();
-
-			// Find the Group by name
-			FxSize GroupIndex = fActor->FindAnimGroup(TCHAR_TO_ANSI(*(Key.FaceFXGroupName)));
-			if(FxInvalidIndex != GroupIndex)
-			{
-				FxAnimGroup& fGroup = fActor->GetAnimGroup(GroupIndex);
-
-				// Find the animation by name
-				FxSize SeqIndex = fGroup.FindAnim(TCHAR_TO_ANSI(*(Key.FaceFXSeqName)));
-				if(FxInvalidIndex != SeqIndex)
-				{
-					const FxAnim& fAnim = fGroup.GetAnim(SeqIndex);
-					FaceFXEndTime += fAnim.GetDuration();
-				}
-			}
+			FaceFXEndTime += Duration;
 		}
-#endif
 
 		// Truncate animation at next anim in the track.
 		if(i < FaceFXSeqs.Num()-1)
@@ -1447,7 +1388,7 @@ void UInterpTrackFaceFX::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		for(INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i )
 				bKeySelected = TRUE;
 		}
@@ -1457,7 +1398,7 @@ void UInterpTrackFaceFX::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 
 		if( bAllowBarSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawTile( Canvas, StartPixelPos, KeyVertOffset, EndPixelPos - StartPixelPos + 1, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset), 0.f, 0.f, 1.f, 1.f, BorderColor );
 		DrawTile( Canvas, StartPixelPos+1, KeyVertOffset+1, EndPixelPos - StartPixelPos - 1, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset) - 2, 0.f, 0.f, 1.f, 1.f, FColor(0,150,220) );
@@ -1477,7 +1418,7 @@ void UInterpTrackFaceFX::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		for(INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i )
 				bKeySelected = TRUE;
 		}
@@ -1492,7 +1433,7 @@ void UInterpTrackFaceFX::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const 
 		
 		if ( bAllowTextSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawShadowedString(Canvas, PixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *SeqString, GEngine->SmallFont, KeyLabelColor );
 		if ( bAllowTextSelection )
@@ -1567,7 +1508,7 @@ void UInterpTrackSound::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const F
 		for (INT j = 0; j < Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i )
 				bKeySelected = true;
 		}
@@ -1577,7 +1518,7 @@ void UInterpTrackSound::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const F
 
 		if( bAllowBarSelection ) 
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawTile(Canvas, StartPixelPos, KeyVertOffset, EndPixelPos - StartPixelPos + 1, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset), 0.f, 0.f, 1.f, 1.f, BorderColor );
 		DrawTile(Canvas, StartPixelPos+1, KeyVertOffset+1, EndPixelPos - StartPixelPos - 1, appTrunc(Params.TrackHeight - 2.f*KeyVertOffset) - 2, 0.f, 0.f, 1.f, 1.f, FColor(0,200,100) );
@@ -1617,7 +1558,7 @@ void UInterpTrackSound::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, const F
 
 		if ( bAllowTextSelection )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		DrawShadowedString(Canvas, bPlayOnReverse ? (PixelPos - 2 - XL) : (PixelPos + 2), Params.TrackHeight - YL - KeyVertOffset, *SoundString, GEngine->SmallFont, KeyLabelColor );
 		if ( bAllowTextSelection )
@@ -1678,6 +1619,7 @@ UMaterial* UInterpTrackAudioMaster::GetTrackIcon() const
 
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	UInterpTrackVisibility
 -----------------------------------------------------------------------------*/
@@ -1707,7 +1649,7 @@ void UInterpTrackVisibility::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, co
 		{
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, LastPixelPos, KeyVertOffset, PixelPos - LastPixelPos, Params.TrackHeight - (2 * KeyVertOffset), 
 				0.0f, 0.0f, 0.0f, 0.0f, FLinearColor(0.0f, 1.0f, 0.0f));
@@ -1757,7 +1699,7 @@ void UInterpTrackVisibility::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, co
 
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, PixelPos - 4, KeyVertOffset, 7, Params.TrackHeight - (2 * KeyVertOffset), 
 				0.0f, 0.0f, 0.0f, 0.0f, FLinearColor(1.0f, 0.0f, 0.0f));
@@ -1782,7 +1724,7 @@ void UInterpTrackVisibility::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, co
 		for (INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if (Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i)
 			{
 				bKeySelected = true;
@@ -1793,7 +1735,7 @@ void UInterpTrackVisibility::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, co
 		
 		if ( bHitTesting )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		if (bKeySelected)
 		{
@@ -1809,7 +1751,7 @@ void UInterpTrackVisibility::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, co
 	}
 #endif // WITH_EDITORONLY_DATA
 }
-
+#endif
 
 /*-----------------------------------------------------------------------------
 	UInterpTrackHeadTracking
@@ -1840,7 +1782,7 @@ void UInterpTrackHeadTracking::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, 
 		{
 			if ( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, i ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 			}
 			DrawTile(Canvas, LastPixelPos, KeyVertOffset, PixelPos - LastPixelPos, Params.TrackHeight - (2 * KeyVertOffset), 
 				0.0f, 0.0f, 0.0f, 0.0f, FLinearColor(0.7f, 0.7f, 0.0f));
@@ -1893,7 +1835,7 @@ void UInterpTrackHeadTracking::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, 
 		for (INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if (Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == i)
 			{
 				bKeySelected = true;
@@ -1904,7 +1846,7 @@ void UInterpTrackHeadTracking::DrawTrack( FCanvas* Canvas, UInterpGroup* Group, 
 		
 		if ( bHitTesting )
 		{
-			Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, i) );
+			Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, i) );
 		}
 		if (bKeySelected)
 		{
@@ -2070,7 +2012,7 @@ void UInterpTrackParticleReplay::DrawTrack( FCanvas* Canvas, UInterpGroup* Group
 		for (INT j=0; j<Params.SelectedKeys.Num() && !bKeySelected; j++)
 		{
 			if( Params.SelectedKeys(j).Group == Group && 
-				Params.SelectedKeys(j).Track == this && 
+				IsSelectedTrack(Params.SelectedKeys(j), this, Params.TrackIndex) && 
 				Params.SelectedKeys(j).KeyIndex == CurKeyIndex )
 			{
 				bKeySelected = TRUE;
@@ -2089,7 +2031,7 @@ void UInterpTrackParticleReplay::DrawTrack( FCanvas* Canvas, UInterpGroup* Group
 			
 			if( bAllowBarSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, CurKeyIndex ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, CurKeyIndex) );
 			}
 
 			DrawTile(
@@ -2133,7 +2075,7 @@ void UInterpTrackParticleReplay::DrawTrack( FCanvas* Canvas, UInterpGroup* Group
 
 			if ( bAllowTextSelection )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy( Group, this, CurKeyIndex ) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, CurKeyIndex) );
 			}
 			DrawShadowedString(Canvas, StartPixelPos + 2, Params.TrackHeight - YL - KeyVertOffset, *InfoText, GEngine->SmallFont, KeyLabelColor );
 			if ( bAllowTextSelection )
@@ -2161,7 +2103,7 @@ void UInterpTrackParticleReplay::DrawTrack( FCanvas* Canvas, UInterpGroup* Group
 			
 			if( bHitTesting )
 			{
-				Canvas->SetHitProxy( new HInterpTrackKeypointProxy(Group, this, CurKeyIndex) );
+				Canvas->SetHitProxy( NewTrackKeyProxy(Group, this, Params.TrackIndex, CurKeyIndex) );
 			}
 			if (bKeySelected)
 			{

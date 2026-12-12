@@ -13,41 +13,98 @@
 #include "UnFracturedStaticMesh.h"
 #include "EngineMeshClasses.h"
 #include "EngineFoliageClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineSoundClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "LensFlare.h"
 #include "EngineFogVolumeClasses.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "SystemSettings.h"
+#endif
 
 IMPLEMENT_CLASS(UActorFactory);
-IMPLEMENT_CLASS(UActorFactoryActor);
-IMPLEMENT_CLASS(UActorFactoryStaticMesh);
-IMPLEMENT_CLASS(UActorFactoryFracturedStaticMesh);
-IMPLEMENT_CLASS(UActorFactoryLight);
-IMPLEMENT_CLASS(UActorFactoryDominantDirectionalLight);
-IMPLEMENT_CLASS(UActorFactoryDominantDirectionalLightMovable);
+IMPLEMENT_CLASS(UActorFactoryAI);
 IMPLEMENT_CLASS(UActorFactoryTrigger);
+IMPLEMENT_CLASS(UActorFactoryCoverLink);
 IMPLEMENT_CLASS(UActorFactoryPathNode);
-IMPLEMENT_CLASS(UActorFactoryPylon);
+IMPLEMENT_CLASS(UActorFactoryLight);
+IMPLEMENT_CLASS(UActorFactoryPlayerStart);
+IMPLEMENT_CLASS(UActorFactoryAmbientSound);
+IMPLEMENT_CLASS(UActorFactoryAmbientSoundSimple);
+IMPLEMENT_CLASS(UActorFactoryArchetype);
+IMPLEMENT_CLASS(UActorFactoryDecal);
+IMPLEMENT_CLASS(UActorFactoryDynamicSM);
+IMPLEMENT_CLASS(UActorFactoryEmitter);
+IMPLEMENT_CLASS(UActorFactoryFracturedStaticMesh);
+IMPLEMENT_CLASS(UActorFactoryMover);
 IMPLEMENT_CLASS(UActorFactoryPhysicsAsset);
 IMPLEMENT_CLASS(UActorFactoryRigidBody);
-IMPLEMENT_CLASS(UActorFactoryMover);
-IMPLEMENT_CLASS(UActorFactoryEmitter);
-IMPLEMENT_CLASS(UActorFactoryAI);
+IMPLEMENT_CLASS(UActorFactoryStaticMesh);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+IMPLEMENT_CLASS(UActorFactoryVehicle);
+static_assert(sizeof(UActorFactory) == 0x64);
+static_assert(sizeof(UActorFactoryAI) == 0x8c);
+static_assert(offsetof(UActorFactoryAI, ControllerClass) == 0x64);
+static_assert(offsetof(UActorFactoryAI, PawnClass) == 0x68);
+static_assert(offsetof(UActorFactoryAI, PawnName) == 0x6c);
+static_assert(offsetof(UActorFactoryAI, InventoryList) == 0x7c);
+static_assert(offsetof(UActorFactoryAI, TeamIndex) == 0x88);
+static_assert(offsetof(AController, PlayerReplicationInfo) == 0x1c4);
+static_assert(offsetof(AWorldInfo, Game) == 0xcc4);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassActorFactoryAI()
+{
+	return UActorFactoryAI::StaticClass();
+}
+
+UClass* StaticClassActorFactoryAmbientSound() { return UActorFactoryAmbientSound::StaticClass(); }
+UClass* StaticClassActorFactoryAmbientSoundSimple() { return UActorFactoryAmbientSoundSimple::StaticClass(); }
+UClass* StaticClassActorFactoryArchetype() { return UActorFactoryArchetype::StaticClass(); }
+UClass* StaticClassActorFactoryDecal() { return UActorFactoryDecal::StaticClass(); }
+UClass* StaticClassActorFactoryDynamicSM() { return UActorFactoryDynamicSM::StaticClass(); }
+UClass* StaticClassActorFactoryEmitter() { return UActorFactoryEmitter::StaticClass(); }
+UClass* StaticClassActorFactoryFracturedStaticMesh() { return UActorFactoryFracturedStaticMesh::StaticClass(); }
+UClass* StaticClassActorFactoryMover() { return UActorFactoryMover::StaticClass(); }
+UClass* StaticClassActorFactoryPhysicsAsset() { return UActorFactoryPhysicsAsset::StaticClass(); }
+UClass* StaticClassActorFactoryRigidBody() { return UActorFactoryRigidBody::StaticClass(); }
+UClass* StaticClassActorFactoryStaticMesh() { return UActorFactoryStaticMesh::StaticClass(); }
+}
+static_assert(sizeof(UActorFactoryVehicle) == 0x68);
+static_assert(sizeof(UActorFactoryPlayerStart) == 0x64);
+static_assert(sizeof(UActorFactoryAmbientSound) == 0x68);
+static_assert(sizeof(UActorFactoryAmbientSoundSimple) == 0x68);
+static_assert(sizeof(UActorFactoryArchetype) == 0x68);
+static_assert(sizeof(UActorFactoryDecal) == 0x68);
+static_assert(sizeof(UActorFactoryDynamicSM) == 0x7c);
+static_assert(sizeof(UActorFactoryEmitter) == 0x6c);
+static_assert(sizeof(UActorFactoryFracturedStaticMesh) == 0x74);
+static_assert(offsetof(UActorFactoryFracturedStaticMesh, FracturedStaticMesh) == 0x64);
+static_assert(offsetof(UActorFactoryFracturedStaticMesh, DrawScale3D) == 0x68);
+static_assert(sizeof(UActorFactoryMover) == 0x7c);
+static_assert(sizeof(UActorFactoryPhysicsAsset) == 0x88);
+static_assert(sizeof(UActorFactoryRigidBody) == 0x98);
+static_assert(sizeof(UActorFactoryStaticMesh) == 0x74);
+static_assert(offsetof(UActorFactoryDynamicSM, CollisionType) == 0x78);
+static_assert(offsetof(UActorFactoryRigidBody, RBChannel) == 0x94);
+static_assert(offsetof(UActorFactoryEmitter, ParticleSystemPhysX) == 0x68);
+static_assert(offsetof(UActorFactoryPhysicsAsset, InitialVelocity) == 0x70);
+#endif
+
+#if !UE3_RETAIL_NATIVE_LOOKUP
+IMPLEMENT_CLASS(UActorFactoryActor);
+IMPLEMENT_CLASS(UActorFactoryDominantDirectionalLight);
+IMPLEMENT_CLASS(UActorFactoryDominantDirectionalLightMovable);
+IMPLEMENT_CLASS(UActorFactoryPylon);
 IMPLEMENT_CLASS(UActorFactoryVehicle);
 IMPLEMENT_CLASS(UActorFactorySkeletalMesh);
-IMPLEMENT_CLASS(UActorFactoryPlayerStart);
-IMPLEMENT_CLASS(UActorFactoryDynamicSM);
-IMPLEMENT_CLASS(UActorFactoryAmbientSound);
 IMPLEMENT_CLASS(UActorFactoryAmbientSoundMovable);
-IMPLEMENT_CLASS(UActorFactoryAmbientSoundSimple);
 IMPLEMENT_CLASS(UActorFactoryAmbientSoundNonLoop);
 IMPLEMENT_CLASS(UActorFactoryAmbientSoundNonLoopingToggleable);
 IMPLEMENT_CLASS(UActorFactoryAmbientSoundSimpleToggleable);
-IMPLEMENT_CLASS(UActorFactoryDecal);
 IMPLEMENT_CLASS(UActorFactoryDecalMovable);
-IMPLEMENT_CLASS(UActorFactoryCoverLink);
-IMPLEMENT_CLASS(UActorFactoryArchetype);
 IMPLEMENT_CLASS(UActorFactoryLensFlare);
 IMPLEMENT_CLASS(UActorFactoryFogVolumeConstantDensityInfo);
 IMPLEMENT_CLASS(UActorFactoryFogVolumeLinearHalfspaceDensityInfo);
@@ -55,11 +112,19 @@ IMPLEMENT_CLASS(UActorFactoryFogVolumeSphericalDensityInfo);
 IMPLEMENT_CLASS(UActorFactoryInteractiveFoliage);
 IMPLEMENT_CLASS(UActorFactoryApexDestructible);
 IMPLEMENT_CLASS(UActorFactoryApexClothing);
+#endif
 
 /*-----------------------------------------------------------------------------
 	UActorFactory
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactory::CanCreateActor(FString&)
+{
+	return TRUE;
+}
+
+#else
 /**
  * If the ActorFactory thinks it could create an Actor with the current settings.
  * Can Used to determine if we should add to context menu or if the factory can be used for drag and drop.
@@ -81,8 +146,11 @@ UBOOL UActorFactory::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly 
 	return bCanCreate;
 }
 
+#endif
+
 AActor* UActorFactory::GetDefaultActor()
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if ( NewActorClassName != TEXT("") )
 	{
 		debugf(TEXT("Loading ActorFactory Class %s"), *NewActorClassName);
@@ -94,17 +162,27 @@ AActor* UActorFactory::GetDefaultActor()
 		}
 	}	
 	check( NewActorClass );
+#endif
 
 	// if the default class is requested during gameplay, but it's bNoDelete, replace it with GameplayActorClass
 	if (GWorld->HasBegunPlay() && NewActorClass == GetClass()->GetDefaultObject<UActorFactory>()->NewActorClass && NewActorClass->GetDefaultActor()->bNoDelete)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (GameplayActorClass != NULL)
+		{
+			GameplayActorClass->GetDefaultActor();
+		}
+#else
 		if ( GameplayActorClass == NULL || GameplayActorClass->GetDefaultActor()->bNoDelete )
 		{
 			appErrorf(TEXT("Actor factories of type %s cannot be used in-game"), *GetClass()->GetName() );
 		}
+#endif
 		NewActorClass = GameplayActorClass;
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	check( !(NewActorClass->ClassFlags & CLASS_Abstract) );
+#endif
 
 	return NewActorClass->GetDefaultActor();
 }
@@ -113,23 +191,44 @@ AActor* UActorFactory::CreateActor( const FVector* const Location, const FRotato
 {
 	GetDefaultActor();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	check(Location);
+#endif
 
 	// Don't try and spawn bStatic things once we have started playing level.
 	const UBOOL bBegunPlay = GWorld->HasBegunPlay();
 	if( bBegunPlay && (GetDefaultActor()->IsStatic() || GetDefaultActor()->bNoDelete) )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		debugf( TEXT("Cannot spawn class '%s' because it is bStatic/bNoDelete and HasBegunPlay is true."), *NewActorClass->GetName() );
+#endif
 		return NULL;
 	}
 
 	FRotator const NewRotation = Rotation ? *Rotation : GetDefaultActor()->Rotation;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UWorld* SpawnWorld = GWorld;
+	if (bSpawnInSameLevel)
+	{
+		SpawnWorld = NULL;
+		for (UObject* Outer = ActorFactoryData->GetOuter(); Outer != NULL; Outer = Outer->GetOuter())
+		{
+			SpawnWorld = Cast<UWorld>(Outer);
+			if (SpawnWorld != NULL)
+			{
+				break;
+			}
+		}
+	}
+	return SpawnWorld->SpawnActor(NewActorClass, NAME_None, *Location, NewRotation);
+#else
 	AActor* NewActor = GWorld->SpawnActor(NewActorClass, NAME_None, *Location, NewRotation);
 
 	// Let script modify if it wants
 	eventPostCreateActor(NewActor, ActorFactoryData);
 
 	return NewActor;
+#endif
 }
 
 /**
@@ -171,6 +270,7 @@ UBOOL UActorFactory::IsEnoughRoomToSpawnPawn( const FVector* const Location, con
 	return bHitPawn;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Clears references to resources [usually set by the call to AutoFillFields] when the factory has done its work.  The default behavior
  * (which is to call AutoFillFields() with an empty selection set) should be sufficient for most factories, but this method is provided
@@ -181,6 +281,8 @@ void UActorFactory::ClearFields()
 	AutoFillFields(USelection::StaticClass()->GetDefaultObject<USelection>());
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UActorFactoryStaticMesh
 -----------------------------------------------------------------------------*/
@@ -188,7 +290,7 @@ void UActorFactory::ClearFields()
 AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, const FRotator* const Rotation, const USeqAct_ActorFactory* const ActorFactoryData )
 {
 	AActor* NewActor = NULL;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 	NewActor = Super::CreateActor( Location, Rotation, ActorFactoryData );
 	if( !NewActor )
 	{
@@ -197,7 +299,9 @@ AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, con
 
 	if( StaticMesh )
 	{
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		debugf(TEXT("Actor Factory created %s"), *StaticMesh->GetName());
+#endif
 		// Term Component
 		NewActor->TermRBPhys(NULL);
 		NewActor->ClearComponents();
@@ -211,7 +315,9 @@ AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, con
 
 		check(StaticMeshComponent);
 		StaticMeshComponent->StaticMesh = StaticMesh;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		StaticMeshComponent->VertexPositionVersionNumber = StaticMesh->VertexPositionVersionNumber;
+#endif
 		NewActor->DrawScale3D = DrawScale3D;
 
 		// Init Component
@@ -221,6 +327,7 @@ AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, con
 		// propagate the actor
 		GObjectPropagator->PropagateActor(NewActor);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if ( StaticMesh->bCanBecomeDynamic )
 		{
 			// if static to dynamic mesh, only self shadow
@@ -232,6 +339,7 @@ AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, con
 			// don't block paths if can be pushed around
 			NewActor->bPathColliding = FALSE;
 		}
+#endif
 	}
 #endif // WITH_EDITORONLY_DATA
 
@@ -246,11 +354,18 @@ AActor* UActorFactoryStaticMesh::CreateActor( const FVector* const Location, con
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryStaticMesh::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryStaticMesh::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryStaticMesh::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	UBOOL bResult = FALSE;
 	if ( StaticMesh )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		bResult = TRUE;
+#else
 		if ( Cast<UFracturedStaticMesh>(StaticMesh) == NULL )
 		{
 			bResult = TRUE;
@@ -259,6 +374,7 @@ UBOOL UActorFactoryStaticMesh::CanCreateActor( FString& OutErrorMsg, UBOOL bFrom
 		{
 			OutErrorMsg = TEXT("Error_CouldNotCreateActor_FractureStaticMesh");
 		}
+#endif
 	}
 	else
 	{
@@ -270,12 +386,16 @@ UBOOL UActorFactoryStaticMesh::CanCreateActor( FString& OutErrorMsg, UBOOL bFrom
 
 void UActorFactoryStaticMesh::AutoFillFields(USelection* Selection)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	StaticMesh = Selection->GetTop<UStaticMesh>();
+#else
 	UStaticMesh* SelectedStaticMesh = Selection->GetTop<UStaticMesh>();
 	if ( Cast<UFracturedStaticMesh>(SelectedStaticMesh) == NULL )
 	{
 		// fractured static mesh actors should not be handled by the standard SMA factory 
 		StaticMesh = SelectedStaticMesh;
 	}
+#endif
 }
 
 FString UActorFactoryStaticMesh::GetMenuName()
@@ -298,7 +418,7 @@ FString UActorFactoryStaticMesh::GetMenuName()
 AActor* UActorFactoryFracturedStaticMesh::CreateActor( const FVector* const Location, const FRotator* const Rotation, const USeqAct_ActorFactory* const ActorFactoryData )
 {
 	AActor* NewActor = NULL;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 	NewActor = Super::CreateActor( Location, Rotation, ActorFactoryData );
 	if( !NewActor )
 	{
@@ -320,7 +440,9 @@ AActor* UActorFactoryFracturedStaticMesh::CreateActor( const FVector* const Loca
 
 		check(FracturedStaticMeshComponent);
 		FracturedStaticMeshComponent->SetStaticMesh(FracturedStaticMesh);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		FracturedStaticMeshComponent->VertexPositionVersionNumber = FracturedStaticMesh->VertexPositionVersionNumber;
+#endif
 		NewActor->DrawScale3D = DrawScale3D;
 
 		// Init Component
@@ -343,7 +465,11 @@ AActor* UActorFactoryFracturedStaticMesh::CreateActor( const FVector* const Loca
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryFracturedStaticMesh::CanCreateActor(FString& OutErrorMsg)
+#else
 UBOOL UActorFactoryFracturedStaticMesh::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	if ( FracturedStaticMesh != NULL && FracturedStaticMesh->BodySetup )
 	{
@@ -373,6 +499,7 @@ FString UActorFactoryFracturedStaticMesh::GetMenuName()
 	}
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * If the ActorFactory thinks it could create an Actor with the current settings.
  * Can Used to determine if we should add to context menu or if the factory can be used for drag and drop.
@@ -453,6 +580,8 @@ UBOOL UActorFactoryDominantDirectionalLightMovable::CanCreateActor( FString& Out
 	return bCanCreate;
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UActorFactoryDynamicSM
 -----------------------------------------------------------------------------*/
@@ -475,10 +604,14 @@ AActor* UActorFactoryDynamicSM::CreateActor( const FVector* const Location, cons
 
 		// Change properties
 		NewSMActor->StaticMeshComponent->StaticMesh = StaticMesh;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		NewSMActor->ReplicatedMesh = StaticMesh;
+#else
 		if (GIsGame)
 		{
 			NewSMActor->ReplicatedMesh = StaticMesh;
 		}
+#endif
 		NewSMActor->StaticMeshComponent->bNotifyRigidBodyCollision = bNotifyRigidBodyCollision;
 		NewSMActor->DrawScale3D = DrawScale3D;
 		NewSMActor->CollisionType = CollisionType;
@@ -506,7 +639,11 @@ AActor* UActorFactoryDynamicSM::CreateActor( const FVector* const Location, cons
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryDynamicSM::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryDynamicSM::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryDynamicSM::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	if(StaticMesh)
 	{
@@ -586,8 +723,6 @@ AActor* UActorFactoryRigidBody::CreateActor( const FVector* const Location, cons
 		}
 
 
-		FVector InitVel = VelFrameTM.TransformNormal(InitialVelocity);
-	
 		// Apply initial linear/angular velocity
 		NewRB->StaticMeshComponent->SetRBLinearVelocity( VelFrameTM.TransformNormal(TotalInitLinVel) );
 		NewRB->StaticMeshComponent->SetRBAngularVelocity( VelFrameTM.TransformNormal(TotalInitAngVel) );
@@ -599,14 +734,22 @@ AActor* UActorFactoryRigidBody::CreateActor( const FVector* const Location, cons
 		}
 
 		NewRB->StaticMeshComponent->SetRBChannel((ERBCollisionChannel)RBChannel);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		NewRB->StaticMeshComponent->SetBlockRigidBody(bBlockRigidBody);
+#endif
 
 		NewRB->bDamageAppliesImpulse = bDamageAppliesImpulse;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		NewRB->DrawScaleX = NewRB->DrawScale3D.X;
+		NewRB->DrawScaleY = NewRB->DrawScale3D.Y;
+		NewRB->DrawScaleZ = NewRB->DrawScale3D.Z;
+#else
 		NewRB->ReplicatedDrawScale3D = NewRB->DrawScale3D * 1000.0f; // avoid effects of vector rounding (@warning: must match script: see PostBeginPlay() and ReplicatedEvent())
 
 		NewRB->bEnableStayUprightSpring = bEnableStayUprightSpring;
 		NewRB->StayUprightTorqueFactor = StayUprightTorqueFactor;
 		NewRB->StayUprightMaxTorque = StayUprightMaxTorque;
+#endif
 	}
 
 	return NewActor;
@@ -620,7 +763,11 @@ AActor* UActorFactoryRigidBody::CreateActor( const FVector* const Location, cons
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryRigidBody::CanCreateActor(FString& OutErrorMsg)
+#else
 UBOOL UActorFactoryRigidBody::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 {
 	if(StaticMesh && StaticMesh->BodySetup)
 	{
@@ -655,13 +802,27 @@ AActor* UActorFactoryEmitter::CreateActor( const FVector* const Location, const 
 
 	AEmitter* NewEmitter = CastChecked<AEmitter>(NewActor);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (ParticleSystemPhysX && GSystemSettings.bPhysXEnhanced)
+	{
+		NewEmitter->ClearComponents();
+		NewEmitter->ParticleSystemComponent->Template = ParticleSystemPhysX->Template;
+		NewEmitter->ConditionalUpdateComponents();
+		return NewEmitter;
+	}
+#endif
+
 	if( ParticleSystem )
 	{
 		// Term Component
 		NewEmitter->ClearComponents();
 
 		// Change properties
+#if UE3_RETAIL_NATIVE_LOOKUP
+		NewEmitter->ParticleSystemComponent->Template = ParticleSystem;
+#else
 		NewEmitter->SetTemplate(ParticleSystem);
+#endif
 
 		// if we're created by Kismet on the server during gameplay, we need to replicate the emitter
 		if (GWorld->HasBegunPlay() && GWorld->GetNetMode() != NM_Client && ActorFactoryData != NULL)
@@ -688,7 +849,11 @@ AActor* UActorFactoryEmitter::CreateActor( const FVector* const Location, const 
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryEmitter::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryEmitter::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryEmitter::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	if(ParticleSystem)
 	{
@@ -720,9 +885,10 @@ FString UActorFactoryEmitter::GetMenuName()
 
 void UActorFactoryPhysicsAsset::PreSave()
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::PreSave();
-#if WITH_EDITORONLY_DATA
-	// Because PhysicsAsset->DefaultSkelMesh is editor only, we need to keep a reference to the SkeletalMesh we want to spawn here.
+#endif
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 	if(!IsTemplate() && SkeletalMesh == NULL && PhysicsAsset && PhysicsAsset->DefaultSkelMesh)
 	{
 		SkeletalMesh = PhysicsAsset->DefaultSkelMesh;
@@ -739,7 +905,7 @@ AActor* UActorFactoryPhysicsAsset::CreateActor( const FVector* const Location, c
 
 	// If a specific mesh is supplied, use it. Otherwise, use default from PhysicsAsset.
 	USkeletalMesh* UseSkelMesh = SkeletalMesh;
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA || UE3_RETAIL_NATIVE_LOOKUP
 	if(!UseSkelMesh)
 	{
 		UseSkelMesh = PhysicsAsset->DefaultSkelMesh;
@@ -764,11 +930,16 @@ AActor* UActorFactoryPhysicsAsset::CreateActor( const FVector* const Location, c
 
 	// Change properties
 	NewAsset->SkeletalMeshComponent->SkeletalMesh = UseSkelMesh;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	NewAsset->ReplicatedMesh = UseSkelMesh;
+	NewAsset->ReplicatedPhysAsset = PhysicsAsset;
+#else
 	if (GIsGame)
 	{
 		NewAsset->ReplicatedMesh = UseSkelMesh;
 		NewAsset->ReplicatedPhysAsset = PhysicsAsset;
 	}
+#endif
 	NewAsset->SkeletalMeshComponent->PhysicsAsset = PhysicsAsset;
 	NewAsset->SkeletalMeshComponent->bNotifyRigidBodyCollision = bNotifyRigidBodyCollision;
 	NewAsset->SkeletalMeshComponent->bUseCompartment = bUseCompartment;
@@ -800,7 +971,11 @@ AActor* UActorFactoryPhysicsAsset::CreateActor( const FVector* const Location, c
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryPhysicsAsset::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryPhysicsAsset::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryPhysicsAsset::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	if(PhysicsAsset)
 	{
@@ -826,6 +1001,7 @@ FString UActorFactoryPhysicsAsset::GetMenuName()
 		return MenuName;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	UActorFactoryAI
 -----------------------------------------------------------------------------*/
@@ -842,58 +1018,6 @@ AActor* UActorFactoryAI::GetDefaultActor()
 	return NewActorClass->GetDefaultActor();
 }
 
-AActor* UActorFactoryAI::CreateActor( const FVector* const Location, const FRotator* const Rotation, const USeqAct_ActorFactory* const ActorFactoryData )
-{
-	// first create the pawn
-	APawn* newPawn = NULL;
-	if (PawnClass != NULL)
-	{
-		// check that the area around the location is clear of other characters
-		UBOOL bHitPawn = IsEnoughRoomToSpawnPawn( Location, ActorFactoryData );
-
-		if (!bHitPawn)
-		{
-			newPawn = (APawn*)Super::CreateActor( Location, Rotation, ActorFactoryData );
-			if (newPawn != NULL)
-			{
-				// create the controller
-				if (ControllerClass != NULL)
-				{
-					// If no pointer for rotation supplied, use default rotation.
-					FRotator NewRotation;
-					if(Rotation)
-						NewRotation = *Rotation;
-					else
-						NewRotation = ControllerClass->GetDefaultActor()->Rotation;
-
-					check(Location);
-					AAIController* newController = (AAIController*)GWorld->SpawnActor(ControllerClass, NAME_None, *Location, NewRotation);
-					if (newController != NULL)
-					{
-						// handle the team assignment
-						newController->eventSetTeam(TeamIndex);
-						// force the controller to possess, etc
-						newController->eventPossess(newPawn, false);
-
-
-						if (newController && newController->PlayerReplicationInfo && PawnName != TEXT("") )
-							newController->PlayerReplicationInfo->eventSetPlayerName(PawnName);
-					}
-				}
-				if (bGiveDefaultInventory && newPawn->WorldInfo->Game != NULL)
-				{
-					newPawn->WorldInfo->Game->eventAddDefaultInventory(newPawn);
-				}
-				// create any inventory
-				for (INT idx = 0; idx < InventoryList.Num(); idx++)
-				{
-					newPawn->eventCreateInventory( InventoryList(idx), false  );
-				}
-			}
-		}
-	}
-	return newPawn;
-}
 
 /**
  * If the ActorFactory thinks it could create an Actor with the current settings.
@@ -972,6 +1096,57 @@ UBOOL UActorFactoryActor::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAsset
 }
 
 
+#endif
+
+/*-----------------------------------------------------------------------------
+	UActorFactoryAI
+-----------------------------------------------------------------------------*/
+AActor* UActorFactoryAI::CreateActor(const FVector* const Location, const FRotator* const Rotation, const USeqAct_ActorFactory* const ActorFactoryData)
+{
+	if (PawnClass == NULL || IsEnoughRoomToSpawnPawn(Location, ActorFactoryData))
+	{
+		return NULL;
+	}
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	NewActorClass = PawnClass;
+#endif
+	APawn* NewPawn = static_cast<APawn*>(Super::CreateActor(Location, Rotation, ActorFactoryData));
+	if (NewPawn == NULL)
+	{
+		return NULL;
+	}
+
+	if (ControllerClass != NULL)
+	{
+		const FRotator NewRotation = Rotation ? *Rotation : ControllerClass->GetDefaultActor()->Rotation;
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		check(Location);
+#endif
+		AAIController* NewController = static_cast<AAIController*>(GWorld->SpawnActor(ControllerClass, NAME_None, *Location, NewRotation));
+		if (NewController != NULL)
+		{
+			NewController->eventSetTeam(TeamIndex);
+			NewController->eventPossess(NewPawn, FALSE);
+
+			if (NewController->PlayerReplicationInfo != NULL && PawnName != TEXT(""))
+			{
+				NewController->PlayerReplicationInfo->eventSetPlayerName(PawnName);
+			}
+		}
+	}
+
+	if (bGiveDefaultInventory && NewPawn->WorldInfo->Game != NULL)
+	{
+		NewPawn->WorldInfo->Game->eventAddDefaultInventory(NewPawn);
+	}
+	for (INT Index = 0; Index < InventoryList.Num(); ++Index)
+	{
+		NewPawn->eventCreateInventory(InventoryList(Index), FALSE);
+	}
+	return NewPawn;
+}
+
 /*-----------------------------------------------------------------------------
 	UActorFactoryVehicle
 -----------------------------------------------------------------------------*/
@@ -982,8 +1157,10 @@ AActor* UActorFactoryVehicle::GetDefaultActor()
 		NewActorClass = VehicleClass;
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	check( NewActorClass );
 	check( !(NewActorClass->ClassFlags & CLASS_Abstract) );
+#endif
 
 	return NewActorClass->GetDefaultActor();
 }
@@ -1006,6 +1183,7 @@ AActor* UActorFactoryVehicle::CreateActor( const FVector* const Location, const 
 	return NewVehicle;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * If the ActorFactory thinks it could create an Actor with the current settings.
  * Can Used to determine if we should add to context menu or if the factory can be used for drag and drop.
@@ -1113,6 +1291,8 @@ FString UActorFactorySkeletalMesh::GetMenuName()
 	}
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UActorFactoryAmbientSound
 -----------------------------------------------------------------------------*/
@@ -1162,8 +1342,20 @@ void UActorFactoryAmbientSound::AutoFillFields( USelection* Selection )
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryAmbientSound::CanCreateActor(FString& OutErrorMsg)
+#else
 UBOOL UActorFactoryAmbientSound::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (AmbientSoundCue)
+	{
+		return TRUE;
+	}
+	OutErrorMsg = TEXT("Error_CouldNotCreateActor_NoSoundCue");
+	return FALSE;
+#else
 	UBOOL bCanCreate = TRUE;
 	if( bFromAssetOnly && !AmbientSoundCue )
 	{
@@ -1171,6 +1363,7 @@ UBOOL UActorFactoryAmbientSound::CanCreateActor( FString& OutErrorMsg, UBOOL bFr
 		OutErrorMsg = TEXT("Error_CouldNotCreateActor_NoAssetAssigned");
 	}
 	return bCanCreate;
+#endif
 }
 
 FString UActorFactoryAmbientSound::GetMenuName( void )
@@ -1183,6 +1376,7 @@ FString UActorFactoryAmbientSound::GetMenuName( void )
 	return MenuName;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	UActorFactoryAmbientSoundMovable
 -----------------------------------------------------------------------------*/
@@ -1201,6 +1395,8 @@ AActor* UActorFactoryAmbientSoundMovable::CreateActor( const FVector* const Loca
 	return NewSound;
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UActorFactoryAmbientSoundSimple
 -----------------------------------------------------------------------------*/
@@ -1213,10 +1409,14 @@ void UActorFactoryAmbientSoundSimple::SetSoundSlot( AAmbientSoundSimple* NewSoun
 		NewSound->ClearComponents();
 
 		// Change properties
+#if UE3_RETAIL_TD
+		NewSound->AmbientProperties->Wave = SoundNodeWave;
+#else
 		FAmbientSoundSlot SoundSlot;
 		SoundSlot.Wave = SoundNodeWave;
 
 		NewSound->AmbientProperties->SoundSlots.AddItem( SoundSlot );
+#endif
 
 		// Init Component
 		NewSound->ConditionalUpdateComponents();
@@ -1253,8 +1453,20 @@ void UActorFactoryAmbientSoundSimple::AutoFillFields( USelection* Selection )
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryAmbientSoundSimple::CanCreateActor(FString& OutErrorMsg)
+#else
 UBOOL UActorFactoryAmbientSoundSimple::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (SoundNodeWave)
+	{
+		return TRUE;
+	}
+	OutErrorMsg = TEXT("Error_CouldNotCreateActor_NoSoundWave");
+	return FALSE;
+#else
 	UBOOL bCanCreateActor = TRUE;
 	if( bFromAssetOnly && !SoundNodeWave )
 	{
@@ -1262,6 +1474,7 @@ UBOOL UActorFactoryAmbientSoundSimple::CanCreateActor( FString& OutErrorMsg, UBO
 		OutErrorMsg = TEXT("Error_CouldNotCreateActor_NoAssetAssigned");
 	}
 	return bCanCreateActor;
+#endif
 }
 
 FString UActorFactoryAmbientSoundSimple::GetMenuName( void )
@@ -1274,6 +1487,7 @@ FString UActorFactoryAmbientSoundSimple::GetMenuName( void )
 	return MenuName;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	UActorFactoryAmbientSoundNonLoop
 -----------------------------------------------------------------------------*/
@@ -1292,6 +1506,7 @@ AActor* UActorFactoryAmbientSoundNonLoop::CreateActor( const FVector* const Loca
 	return NewSound;
 }
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	UActorFactoryAmbientSoundNonLoopingToggleable
 -----------------------------------------------------------------------------*/
@@ -1327,6 +1542,9 @@ AActor* UActorFactoryAmbientSoundSimpleToggleable::CreateActor( const FVector* c
 
 	return NewSound;
 }
+#endif
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	UActorFactoryDecal
@@ -1337,6 +1555,25 @@ AActor* UActorFactoryAmbientSoundSimpleToggleable::CreateActor( const FVector* c
  */
 static inline UBOOL IsValidDecalMaterial(UMaterialInterface* MaterialInterface)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	while (MaterialInterface)
+	{
+		if (MaterialInterface->IsA(UDecalMaterial::StaticClass()))
+		{
+			return TRUE;
+		}
+
+		if (MaterialInterface->IsA(UMaterialInstanceConstant::StaticClass()) ||
+			MaterialInterface->IsA(UMaterialInstanceTimeVarying::StaticClass()))
+		{
+			MaterialInterface = static_cast<UMaterialInstance*>(MaterialInterface)->Parent;
+		}
+		else
+		{
+			break;
+		}
+	}
+#else
 	if (MaterialInterface)
 	{
 		// Require that the selected material has a decal usage
@@ -1347,6 +1584,7 @@ static inline UBOOL IsValidDecalMaterial(UMaterialInterface* MaterialInterface)
 		}
 	}
 
+#endif
 	return FALSE;
 }
 
@@ -1390,7 +1628,11 @@ AActor* UActorFactoryDecal::CreateActor( const FVector* const Location, const FR
 		return NULL;
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	ADecalActor* NewDecalActor = static_cast<ADecalActor*>(NewActor);
+#else
 	ADecalActorBase* NewDecalActor = CastChecked<ADecalActorBase>( NewActor );
+#endif
 
 	if( NewDecalActor && 
 		IsValidDecalMaterial( DecalMaterial ) )
@@ -1399,10 +1641,11 @@ AActor* UActorFactoryDecal::CreateActor( const FVector* const Location, const FR
 		NewDecalActor->ClearComponents();
 
 		// Change properties
+#if UE3_RETAIL_NATIVE_LOOKUP
+		NewDecalActor->Decal->DecalMaterial = DecalMaterial;
+#else
 		NewDecalActor->Decal->SetDecalMaterial(DecalMaterial);
-
-		// Call PostEditMove to force the decal actor's position/orientation on the decal component.
-		//NewDecalActor->PostEditMove( TRUE );
+#endif
 
 		// Init Component
 		NewDecalActor->ConditionalUpdateComponents();
@@ -1422,7 +1665,11 @@ AActor* UActorFactoryDecal::CreateActor( const FVector* const Location, const FR
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryDecal::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryDecal::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryDecal::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 {
 	UBOOL bResult = IsValidDecalMaterial( DecalMaterial );
 
@@ -1442,6 +1689,17 @@ UBOOL UActorFactoryDecal::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAsset
  */
 void UActorFactoryDecal::AutoFillFields(USelection* Selection)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	DecalMaterial = Selection->GetTop<UDecalMaterial>();
+	if (!DecalMaterial)
+	{
+		DecalMaterial = Selection->GetTop<UMaterialInstanceConstant>();
+	}
+	if (!DecalMaterial)
+	{
+		DecalMaterial = Selection->GetTop<UMaterialInstanceTimeVarying>();
+	}
+#else
 	// use selected decal material
 	if( Selection )
 	{
@@ -1455,8 +1713,10 @@ void UActorFactoryDecal::AutoFillFields(USelection* Selection)
 			}
 		}
 	}
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Clears references to resources [usually set by the call to AutoFillFields] when the factory has done its work.  The default behavior
  * (which is to call AutoFillFields() with an empty selection set) should be sufficient for most factories, but this method is provided
@@ -1466,6 +1726,7 @@ void UActorFactoryDecal::ClearFields()
 {
 	DecalMaterial = NULL;
 }
+#endif
 
 /**
  * Returns the name this factory should show up as in a context-sensitive menu
@@ -1524,7 +1785,11 @@ AActor* UActorFactoryArchetype::CreateActor( const FVector* const Location, cons
  * @param	bFromAssetOnly	If true, the actor factory will check that a valid asset has been assigned from selection.  If the factory always requires an asset to be selected, this param does not matter
  * @return	True if the actor can be created with this factory
  */
-UBOOL UActorFactoryArchetype::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly ) 
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UActorFactoryArchetype::CanCreateActor(FString& OutErrorMsg)
+#else
+UBOOL UActorFactoryArchetype::CanCreateActor( FString& OutErrorMsg, UBOOL bFromAssetOnly )
+#endif
 { 
 	if(ArchetypeActor && ArchetypeActor->HasAnyFlags(RF_ArchetypeObject))
 	{
@@ -1556,7 +1821,11 @@ FString UActorFactoryArchetype::GetMenuName()
 {
 	if(ArchetypeActor)
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		return FString::Printf(TEXT("%s: %s"), *MenuName, *ArchetypeActor->GetPathName());
+#else
 		return FString::Printf( TEXT("%s: %s"), *MenuName, *ArchetypeActor->GetFullName() );
+#endif
 	}
 	else
 	{
@@ -1564,6 +1833,7 @@ FString UActorFactoryArchetype::GetMenuName()
 	}
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  *	UActorFactoryLensFlare
  */
@@ -1651,7 +1921,11 @@ static inline UBOOL IsValidFogMaterial(UMaterialInterface* MaterialInterface)
 	{
 		// Require that the selected material has a fog usage
 		UMaterial* BaseSelectedMaterial = MaterialInterface->GetMaterial();
+#if UE3_RETAIL_TD
+		if (BaseSelectedMaterial->bUsedWithFogVolumes)
+#else
 		if (BaseSelectedMaterial->GetUsageByFlag(MATUSAGE_FogVolumes))
+#endif
 		{
 			return TRUE;
 		}
@@ -1962,4 +2236,4 @@ void AFogVolumeDensityInfo::SetupDefaultFogVolume()
 		SetupFogVolumeActor(this, NULL);
 	}
 }
-
+#endif

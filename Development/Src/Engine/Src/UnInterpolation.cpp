@@ -4,22 +4,63 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
-#include "EngineClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineClassesProfile.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineAnimClasses.h"
 #include "EngineParticleClasses.h"
 #include "EngineMaterialClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "EngineMeshClasses.h"
 #include "EngineSoundClasses.h"
 #include "UnLinkedObjDrawUtils.h"
 #include "UnInterpolationHitProxy.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnInterpPropertyNames.inl"
+#include "UnInterpPropertyRefs.inl"
+#endif
 #include "EngineAIClasses.h"
 #include "EngineDecalClasses.h"
 #include "AVIWriter.h"
+#if UE3_RETAIL_OPEN_FACEFX
+#include "UnRetailFaceFX.h"
+#endif
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+#include "UnLOI.h"
+#endif
 
-#if WITH_FACEFX
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(USeqAct_Interp) == 0x15c);
+static_assert(sizeof(UInterpData) == 0xc8);
+static_assert(sizeof(UInterpGroup) == 0x68);
+static_assert(sizeof(UInterpGroupDirector) == 0x68);
+static_assert(sizeof(UInterpGroupInst) == 0x50);
+static_assert(sizeof(UInterpGroupInstDirector) == 0x50);
+static_assert(offsetof(UInterpGroupInst, Group) == 0x3c);
+static_assert(offsetof(UInterpGroupInst, TrackInst) == 0x44);
+static_assert(sizeof(UInterpTrackInstDirector) == 0x40);
+static_assert(sizeof(FFaceFXTrackKey) == 0x1c);
+static_assert(sizeof(UInterpTrackFaceFX) == 0x74);
+static_assert(offsetof(UInterpTrackFaceFX, FaceFXAnimSets) == 0x58);
+static_assert(offsetof(UInterpTrackFaceFX, FaceFXSeqs) == 0x64);
+static_assert(offsetof(UInterpTrackFaceFX, CachedActorFXAsset) == 0x70);
+static_assert(sizeof(UInterpTrackInstFaceFX) == 0x44);
+static_assert(offsetof(UInterpTrackInstFaceFX, LastUpdatePosition) == 0x40);
+static_assert(sizeof(UInterpTrackMorphWeight) == 0x74);
+static_assert(offsetof(UInterpTrackMorphWeight, MorphNodeName) == 0x6c);
+static_assert(sizeof(UInterpTrackInstMorphWeight) == 0x3c);
+static_assert(sizeof(FAnimControlTrackKey) == 0x1c);
+static_assert(sizeof(UInterpTrackAnimControl) == 0x8c);
+static_assert(offsetof(UInterpTrackAnimControl, AnimSets) == 0x6c);
+static_assert(offsetof(UInterpTrackAnimControl, SlotName) == 0x78);
+static_assert(offsetof(UInterpTrackAnimControl, AnimSeqs) == 0x80);
+static_assert(sizeof(UInterpTrackInstAnimControl) == 0x40);
+static_assert(offsetof(UInterpTrackInstAnimControl, LastUpdatePosition) == 0x3c);
+#endif
+
+#if WITH_FACEFX_SDK
+#include "UnFaceFXSupport.h"
 using namespace OC3Ent;
 using namespace Face;
 #endif
@@ -29,10 +70,75 @@ using namespace Face;
 
 IMPLEMENT_CLASS(AInterpActor);
 IMPLEMENT_CLASS(AMatineeActor);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(AInterpActor) == 0x244);
+static_assert(offsetof(AInterpActor, MaxZVelocity) == 0x200);
+static_assert(offsetof(AInterpActor, TdLOIAddOn) == 0x240);
+static_assert(sizeof(AMatineeActor) == 0x1d0);
+static_assert(offsetof(AMatineeActor, InterpAction) == 0x1c0);
+static_assert(offsetof(AMatineeActor, PlayRate) == 0x1c8);
+static_assert(offsetof(AMatineeActor, Position) == 0x1cc);
+static_assert(sizeof(Actor_eventInterpolationStarted_Parms) == 0x4);
+
+namespace UE3::RetailEngine
+{
+UClass* StaticClassInterpActor()
+{
+	return AInterpActor::StaticClass();
+}
+
+UClass* StaticClassMatineeActor()
+{
+	return AMatineeActor::StaticClass();
+}
+}
+#endif
 
 IMPLEMENT_CLASS(USeqAct_Interp);
 
 IMPLEMENT_CLASS(UInterpData);
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace UE3::RetailEngine
+{
+UClass* StaticClassInterpData()
+{
+	return UInterpData::StaticClass();
+}
+}
+
+namespace
+{
+const Native* FindSeqActInterpNative(const TCHAR* NativeName)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Function;
+	} Functions[] =
+	{
+		{ TEXT("intUSeqAct_InterpexecAddPlayerToDirectorTracks"), static_cast<Native>(&USeqAct_Interp::execAddPlayerToDirectorTracks) },
+		{ TEXT("intUSeqAct_InterpexecStop"), static_cast<Native>(&USeqAct_Interp::execStop) },
+		{ TEXT("intUSeqAct_InterpexecSetPosition"), static_cast<Native>(&USeqAct_Interp::execSetPosition) }
+	};
+
+	for (const auto& Entry : Functions)
+	{
+		if (appStrcmp(Entry.Name, NativeName) == 0)
+		{
+			return &Entry.Function;
+		}
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailSeqAct_InterpRegistrant(INT& Lookup)
+{
+	USeqAct_Interp::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindSeqActInterpNative);
+}
+#endif
 
 IMPLEMENT_CLASS(UInterpGroup);
 IMPLEMENT_CLASS(UInterpGroupInst);
@@ -40,13 +146,14 @@ IMPLEMENT_CLASS(UInterpGroupInst);
 IMPLEMENT_CLASS(UInterpGroupDirector);
 IMPLEMENT_CLASS(UInterpGroupInstDirector);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 IMPLEMENT_CLASS(UInterpGroupAI);
 IMPLEMENT_CLASS(UInterpGroupInstAI);
+#endif
 
 IMPLEMENT_CLASS(UInterpGroupCamera);
 IMPLEMENT_CLASS(UInterpGroupInstCamera);
 
-IMPLEMENT_CLASS(UInterpTrack);
 IMPLEMENT_CLASS(UInterpTrackInst);
 
 IMPLEMENT_CLASS(UInterpTrackInstProperty);
@@ -54,12 +161,14 @@ IMPLEMENT_CLASS(UInterpTrackInstProperty);
 IMPLEMENT_CLASS(UInterpTrackMove);
 IMPLEMENT_CLASS(UInterpTrackInstMove);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackMoveAxis);
+#endif
+
 
 IMPLEMENT_CLASS(UInterpTrackToggle);
 IMPLEMENT_CLASS(UInterpTrackInstToggle);
 
-IMPLEMENT_CLASS(UInterpTrackFloatBase);
 IMPLEMENT_CLASS(UInterpTrackVectorBase);
 IMPLEMENT_CLASS(UInterpTrackLinearColorBase);
 
@@ -81,8 +190,10 @@ IMPLEMENT_CLASS(UInterpTrackInstLinearColorProp);
 IMPLEMENT_CLASS(UInterpTrackEvent);
 IMPLEMENT_CLASS(UInterpTrackInstEvent);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackNotify);
 IMPLEMENT_CLASS(UInterpTrackInstNotify);
+#endif
 
 IMPLEMENT_CLASS(UInterpTrackDirector);
 IMPLEMENT_CLASS(UInterpTrackInstDirector);
@@ -117,23 +228,73 @@ IMPLEMENT_CLASS(UInterpTrackInstFaceFX);
 IMPLEMENT_CLASS(UInterpTrackMorphWeight);
 IMPLEMENT_CLASS(UInterpTrackInstMorphWeight);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UInterpTrackInstEvent) == 0x40);
+static_assert(sizeof(UInterpTrackInstFade) == 0x3c);
+static_assert(sizeof(UInterpTrackInstSlomo) == 0x40);
+static_assert(sizeof(UInterpTrackInstSound) == 0x44);
+static_assert(sizeof(UInterpTrackInstColorScale) == 0x3c);
+static_assert(sizeof(UInterpTrackEvent) == 0x68);
+static_assert(sizeof(UInterpTrackDirector) == 0x64);
+static_assert(sizeof(UInterpTrackFade) == 0x70);
+static_assert(sizeof(UInterpTrackSlomo) == 0x6c);
+static_assert(sizeof(UInterpTrackSound) == 0x7c);
+static_assert(sizeof(UInterpTrackColorScale) == 0x6c);
+namespace UE3::RetailEngine
+{
+UClass* StaticClassInterpGroup() { return UInterpGroup::StaticClass(); }
+UClass* StaticClassInterpGroupDirector() { return UInterpGroupDirector::StaticClass(); }
+UClass* StaticClassInterpGroupInst() { return UInterpGroupInst::StaticClass(); }
+UClass* StaticClassInterpGroupInstDirector() { return UInterpGroupInstDirector::StaticClass(); }
+UClass* StaticClassInterpTrackInstDirector() { return UInterpTrackInstDirector::StaticClass(); }
+UClass* StaticClassInterpTrackInstEvent() { return UInterpTrackInstEvent::StaticClass(); }
+UClass* StaticClassInterpTrackInstFade() { return UInterpTrackInstFade::StaticClass(); }
+UClass* StaticClassInterpTrackInstSlomo() { return UInterpTrackInstSlomo::StaticClass(); }
+UClass* StaticClassInterpTrackInstSound() { return UInterpTrackInstSound::StaticClass(); }
+UClass* StaticClassInterpTrackInstColorScale() { return UInterpTrackInstColorScale::StaticClass(); }
+UClass* StaticClassInterpTrackEvent() { return UInterpTrackEvent::StaticClass(); }
+UClass* StaticClassInterpTrackDirector() { return UInterpTrackDirector::StaticClass(); }
+UClass* StaticClassInterpTrackFade() { return UInterpTrackFade::StaticClass(); }
+UClass* StaticClassInterpTrackSlomo() { return UInterpTrackSlomo::StaticClass(); }
+UClass* StaticClassInterpTrackSound() { return UInterpTrackSound::StaticClass(); }
+UClass* StaticClassInterpTrackColorScale() { return UInterpTrackColorScale::StaticClass(); }
+UClass* StaticClassInterpTrackInst() { return UInterpTrackInst::StaticClass(); }
+UClass* StaticClassInterpTrackAnimControl() { return UInterpTrackAnimControl::StaticClass(); }
+UClass* StaticClassInterpTrackInstAnimControl() { return UInterpTrackInstAnimControl::StaticClass(); }
+UClass* StaticClassInterpTrackFaceFX() { return UInterpTrackFaceFX::StaticClass(); }
+UClass* StaticClassInterpTrackInstFaceFX() { return UInterpTrackInstFaceFX::StaticClass(); }
+UClass* StaticClassInterpTrackMorphWeight() { return UInterpTrackMorphWeight::StaticClass(); }
+UClass* StaticClassInterpTrackInstMorphWeight() { return UInterpTrackInstMorphWeight::StaticClass(); }
+}
+#endif
+
 IMPLEMENT_CLASS(UInterpTrackSkelControlScale);
 IMPLEMENT_CLASS(UInterpTrackInstSkelControlScale);
 
 IMPLEMENT_CLASS(UInterpTrackAudioMaster);
 IMPLEMENT_CLASS(UInterpTrackInstAudioMaster);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 IMPLEMENT_CLASS(UInterpTrackVisibility);
 IMPLEMENT_CLASS(UInterpTrackInstVisibility);
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackHeadTracking);
 IMPLEMENT_CLASS(UInterpTrackInstHeadTracking);
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackParticleReplay);
 IMPLEMENT_CLASS(UInterpTrackInstParticleReplay);
+#endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackSkelControlStrength);
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UInterpTrackInstSkelControlStrength);
+#endif
 /*-----------------------------------------------------------------------------
 	Macros for making arrays-of-structs type tracks easier
 -----------------------------------------------------------------------------*/
@@ -261,6 +422,7 @@ UBOOL TrackClass::GetClosestSnapPosition(FLOAT InPosition, TArray<INT> &IgnoreKe
 	InterpTools
 -----------------------------------------------------------------------------*/
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 namespace InterpTools
 {
 	/**
@@ -318,7 +480,7 @@ namespace InterpTools
 		}
 	}
 }
-
+#endif
 /*-----------------------------------------------------------------------------
 	AActor
 -----------------------------------------------------------------------------*/
@@ -360,6 +522,117 @@ UBOOL AActor::FindInterpMoveTrack(UInterpTrackMove** OutMoveTrack, UInterpTrackI
 	return false;
 }
 
+/** Internal. */
+FVector CalcAngularVelocity(FRotator const& OldRot, FRotator const& NewRot, FLOAT DeltaTime)
+{
+	FVector RetAngVel(0.f);
+
+	if (OldRot != NewRot)
+	{
+		FLOAT const InvDeltaTime = 1.f / DeltaTime;
+		FQuat const DeltaQRot = (NewRot - OldRot).Quaternion();
+		
+		FVector Axis; 
+		FLOAT Angle;
+		DeltaQRot.ToAxisAndAngle(Axis, Angle);
+
+		RetAngVel = Axis * Angle * InvDeltaTime;
+		check(!RetAngVel.ContainsNaN());
+	}
+
+	return RetAngVel;
+}
+
+#if UE3_RETAIL_TD
+UBOOL AActor::MoveWithInterpMoveTrack(UInterpTrackMove* MoveTrack, UInterpTrackInstMove* MoveInst, FLOAT CurInterpTime, FLOAT DeltaTime)
+{
+    FVector NewLocation = Location;
+    FRotator NewRotation = Rotation;
+    MoveTrack->GetLocationAtTime(MoveInst, MoveTrack->IsDisabled() ? 0.f : CurInterpTime, NewLocation, NewRotation);
+
+    const FVector OldLocation = Location;
+    const FRotator OldRotation = Rotation;
+    constexpr DOUBLE MovementEpsilon = 0.0001;
+    constexpr FLOAT MaxRootMotionTrackStep = 200.f;
+
+    APawn* Pawn = GetAPawn();
+    USkeletalMeshComponent* Mesh = Pawn ? Pawn->Mesh : NULL;
+    if (Mesh && Mesh->RootMotionMode == RMM_Velocity && Mesh->PreviousRMM != RMM_Ignore)
+    {
+        const FVector TrackDelta = NewLocation - Location;
+        const FLOAT TrackDistance = TrackDelta.Size();
+        if (TrackDistance > MovementEpsilon && TrackDistance < MaxRootMotionTrackStep)
+        {
+            const FLOAT RootMotionDistance = Mesh->RootMotionDelta.GetTranslation().Size();
+            NewLocation = Location + TrackDelta.SafeNormal() * Min(TrackDistance, RootMotionDistance);
+            Mesh->RootMotionDelta.SetTranslation(FVector(0.f));
+        }
+    }
+
+    if (DeltaTime > MovementEpsilon)
+    {
+        Velocity = (NewLocation - Location) / DeltaTime;
+        AngularVelocity = CalcAngularVelocity(OldRotation, NewRotation, DeltaTime);
+    }
+    else
+    {
+        Velocity = FVector(0.f);
+        AngularVelocity = FVector(0.f);
+    }
+
+    FCheckResult Hit(1.f);
+    GWorld->MoveActor(this, NewLocation - Location, NewRotation, 0, Hit);
+    Velocity = (Location - OldLocation) / DeltaTime;
+    const UBOOL bMoved = OldRotation != Rotation || OldLocation != Location;
+
+    if (Base)
+    {
+        const INT BoneIndex = BaseSkelComponent ? BaseSkelComponent->MatchRefBone(BaseBoneName) : INDEX_NONE;
+        const FMatrix BaseTransform = BoneIndex != INDEX_NONE
+            ? BaseSkelComponent->GetBoneMatrix(BoneIndex)
+            : FRotationTranslationMatrix(Base->Rotation, Base->Location);
+        const FMatrix RelativeTransform = FRotationTranslationMatrix(Rotation, Location) * BaseTransform.InverseSafe();
+        RelativeLocation = RelativeTransform.GetOrigin();
+        RelativeRotation = RelativeTransform.Rotator();
+    }
+    return bMoved;
+}
+#endif
+
+void AActor::physInterpolating(FLOAT DeltaTime)
+{
+	UInterpTrackMove* MoveTrack;
+	UInterpTrackInstMove* MoveInst;
+	USeqAct_Interp* Sequence;
+
+	UBOOL bMovingNow = FALSE;
+	if (FindInterpMoveTrack(&MoveTrack, &MoveInst, &Sequence))
+	{
+		bMovingNow = MoveWithInterpMoveTrack(MoveTrack, MoveInst, Sequence->Position, DeltaTime);
+	}
+	else
+	{
+		Velocity = FVector(0.0f);
+	}
+
+	if (bIsMoving && !bMovingNow)
+	{
+		ForceUpdateComponents(FALSE);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+		for (INT Index = 0; Index < Attached.Num(); ++Index)
+		{
+			AActor* AttachedActor = Attached(Index);
+			if (AttachedActor && (AttachedActor->Physics == PHYS_Interpolating || AttachedActor->Physics == PHYS_None))
+			{
+				AttachedActor->ForceUpdateComponents(FALSE);
+			}
+		}
+#endif
+	}
+	bIsMoving = bMovingNow;
+}
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 INT AMatineeActor::GetGroupActor(FName GroupName)
 {
 	if ( GroupName!=NAME_None )
@@ -477,6 +750,8 @@ void AMatineeActor::AddAIGroupActor(UInterpGroupInstAI * AIGroupInst)
 	}
 }
 
+#endif
+
 void AMatineeActor::TickSpecial(FLOAT DeltaTime)
 {
 	Super::TickSpecial(DeltaTime);
@@ -490,6 +765,12 @@ void AMatineeActor::TickSpecial(FLOAT DeltaTime)
 void AInterpActor::TickSpecial(FLOAT DeltaSeconds)
 {
 	Super::TickSpecial(DeltaSeconds);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (bLOIObject && TdLOIAddOn)
+	{
+		TdLOIAddOn->CachedLocation = Location;
+	}
+#endif
 
 	// handle AI notifications
 	if (bMonitorMover)
@@ -530,6 +811,7 @@ void AInterpActor::TickSpecial(FLOAT DeltaSeconds)
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Consider Controller if this gets called **/
 UBOOL APawn::FindInterpMoveTrack(UInterpTrackMove** OutMoveTrack, UInterpTrackInstMove** OutMoveTrackInst, USeqAct_Interp** OutSeq)
 {
@@ -573,7 +855,7 @@ UBOOL APawn::FindInterpMoveTrack(UInterpTrackMove** OutMoveTrack, UInterpTrackIn
 	*OutSeq = NULL;
 	return false;
 }
-
+#endif
 void USeqAct_Interp::Initialize()
 {
 	Super::Initialize();
@@ -683,6 +965,7 @@ void USeqAct_Interp::InitSeqObjectForGroup(class UInterpGroup* InGroup, USequenc
 /*-----------------------------------------------------------------------------
   UInterpData
 -----------------------------------------------------------------------------*/
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * This function is being called after all objects referenced by this object have been serialized.
  */
@@ -712,7 +995,7 @@ void UInterpData::PostLoad(void)
 		}
 	}
 }
-
+#endif
 FString UInterpData::GetValueStr()
 {
 	return FString::Printf( TEXT("Matinee Data (%3.1fs)"), InterpLength );
@@ -766,9 +1049,14 @@ UInterpGroupDirector* UInterpData::FindDirectorGroup()
 {
 	UInterpGroupDirector* DirGroup = NULL;
 
-	// If not in game, recheck all the interp groups to ensure there's either zero or one
-	// director group and that it hasn't changed
-	if ( !GIsGame )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	// In a stock game, the director cannot change after load.
+	if (GIsGame)
+	{
+		return CachedDirectorGroup;
+	}
+#endif
+
 	{
 		for(INT i=0; i<InterpGroups.Num(); i++)
 		{
@@ -779,12 +1067,6 @@ UInterpGroupDirector* UInterpData::FindDirectorGroup()
 				DirGroup = TestDirGroup;
 			}
 		}
-	}
-
-	// If in game, just use the cached director group, as it cannot have changed
-	else
-	{
-		DirGroup = CachedDirectorGroup;
 	}
 
 	return DirGroup;
@@ -807,7 +1089,7 @@ void UInterpData::GetAllEventNames(TArray<FName>& OutEventNames)
 	}
 }
 
-#if WITH_EDITOR
+#if WITH_EDITOR && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void UInterpData::UpdateBakeAndPruneStatus()
 {
 	if (!GIsEditor)
@@ -1321,7 +1603,11 @@ void USeqAct_Interp::Activated()
 						{
 							Actor->performPhysics(1.f);
 						}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						Actor->eventInterpolationStarted(this);
+#else
 						Actor->eventInterpolationStarted(this, GrInst);
+#endif
 					}
 					else
 					{
@@ -1411,6 +1697,7 @@ UBOOL USeqAct_Interp::UpdateOp(FLOAT deltaTime)
 	}
 	else if( !bIsPlaying )
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// if we started a movie capture for a matinee, finish the capture
 		if (GEngine->bStartWithMatineeCapture && 
 			GetName() == GEngine->MatineeCaptureName) 
@@ -1436,6 +1723,7 @@ UBOOL USeqAct_Interp::UpdateOp(FLOAT deltaTime)
 			}
 		}
 		
+#endif
 		// If we have stopped playing - return 'true' to indicate so.
 		return true;
 	}
@@ -1501,6 +1789,7 @@ void USeqAct_Interp::DeActivated()
 	TermInterp();
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Disables the radio filter effect if "Disable Radio Filter" is checked. */
 void USeqAct_Interp::DisableRadioFilterIfNeeded()
 {
@@ -1520,9 +1809,15 @@ void USeqAct_Interp::EnableRadioFilter()
 		AudioDevice->EnableRadioEffect( TRUE );
 	}
 }
+#endif
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USeqAct_Interp::Play()
+#else
 void USeqAct_Interp::Play(UBOOL OnlyAIGroup)
+#endif
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( !bIsPlaying || bPaused )
 	{
 		// Disable the radio filter if we are just beginning to play
@@ -1542,10 +1837,15 @@ void USeqAct_Interp::Play(UBOOL OnlyAIGroup)
 		}
 	}
 
+#endif
 	// Jump to specific location if desired.
 	if(bForceStartPos && !bIsPlaying)
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		UpdateInterp(ForceStartPosition, FALSE, TRUE);
+#else
 		UpdateInterp(ForceStartPosition, FALSE, TRUE, OnlyAIGroup);
+#endif
 	}
 	// See if we should rewind to beginning...
 	else if(bRewindOnPlay && (!bIsPlaying || bRewindIfAlreadyPlaying))
@@ -1556,7 +1856,11 @@ void USeqAct_Interp::Play(UBOOL OnlyAIGroup)
 		}
 
 		// 'Jump' interpolation to the start (ie. will not fire events between current position and start).
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		UpdateInterp(0.f, FALSE, TRUE);
+#else
 		UpdateInterp(0.f, FALSE, TRUE, OnlyAIGroup);
+#endif
 	}
 
 	bReversePlayback = false;
@@ -1566,6 +1870,7 @@ void USeqAct_Interp::Play(UBOOL OnlyAIGroup)
 
 void USeqAct_Interp::Stop()
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Re-enable the radio filter
 	EnableRadioFilter();
 
@@ -1582,6 +1887,7 @@ void USeqAct_Interp::Stop()
 		}
 	}
 
+#endif
 	bIsPlaying = false;
 	bPaused = false;
 }
@@ -1598,8 +1904,10 @@ void USeqAct_Interp::Pause()
 	// If we are playing - toggle the paused state.
 	if(bIsPlaying)
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// During pause, enable the radio filter.
 		EnableRadioFilter();
+#endif
 		bPaused = !bPaused;
 	}
 }
@@ -1722,7 +2030,9 @@ void USeqAct_Interp::StepInterp(FLOAT DeltaSeconds, UBOOL bPreview)
 			Stop();
 		}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		UpdateStreamingForCameraCuts(NewPosition, bPreview);
+#endif
 
 		
 		if (ReplicatedActor != NULL)
@@ -1743,6 +2053,7 @@ void USeqAct_Interp::StepInterp(FLOAT DeltaSeconds, UBOOL bPreview)
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Number of seconds to look ahead for camera cuts (for notifying the streaming system). */
 FLOAT GCameraCutLookAhead = 10.0f;
 
@@ -1806,6 +2117,7 @@ UBOOL USeqAct_Interp::IsMatineeCompatibleWithPlayer( APlayerController* InPC ) c
 }
 
 
+#endif
 /** Finds and returns the Director group, or NULL if not found. */
 UInterpGroupDirector* USeqAct_Interp::FindDirectorGroup()
 {
@@ -1906,6 +2218,7 @@ void USeqAct_Interp::InitInterp()
 	// Only continue if we successfully found some data.
 	if(InterpData)
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// Cache whether or not we want to enable extreme content within this sequence
 		bShouldShowGore = TRUE;
 		if( GWorld != NULL && GWorld->GetWorldInfo() != NULL )
@@ -1917,14 +2230,17 @@ void USeqAct_Interp::InitInterp()
 			}
 		}
 
+#endif
 		for(INT i=0; i<InterpData->InterpGroups.Num(); i++)
 		{
 			UInterpGroup* Group = InterpData->InterpGroups(i);
 
 			// If this is a DirectorGroup, we find a player controller and pass it in instead of looking to a variable.
 			UInterpGroupDirector* DirGroup = Cast<UInterpGroupDirector>(Group);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			UInterpGroupAI* AIGroup = Cast<UInterpGroupAI>(Group);
 			UInterpGroupCamera* CameraGroup = Cast<UInterpGroupCamera>(Group);
+#endif
 			if(DirGroup)
 			{
 				// Need to do a game specific check here because there are no player controllers in the editor and matinee expects a group instance to be initialized.
@@ -1938,7 +2254,11 @@ void USeqAct_Interp::InitInterp()
 						APlayerController *PC = Cast<APlayerController>(Controller);
 						
 						// If it's a player and this sequence is compatible with the player...
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						if (PC != NULL)
+#else
 						if (PC != NULL && IsMatineeCompatibleWithPlayer( PC ) )
+#endif
 						{
 							// create a new instance with this player
 							UInterpGroupInstDirector* NewGroupInstDir = ConstructObject<UInterpGroupInstDirector>(UInterpGroupInstDirector::StaticClass(), this, NAME_None, RF_Transactional);
@@ -1982,6 +2302,7 @@ void USeqAct_Interp::InitInterp()
 					{
 						// clean up
 						AActor * Actor = FindGroupLinkedVariable(j, ObjectVars);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 						if (AIGroup)
 						{
 							UInterpGroupInstAI * GroupInstAI = ConstructObject<UInterpGroupInstAI>( UInterpGroupInstAI::StaticClass(), this, NAME_None, RF_Transactional );
@@ -1996,6 +2317,7 @@ void USeqAct_Interp::InitInterp()
 							GroupInst.AddItem(GroupInstCamera);
 						}
 						else
+#endif
 						{
 							UInterpGroupInst* NewGroupInst = ConstructObject<UInterpGroupInst>(UInterpGroupInst::StaticClass(), this, NAME_None, RF_Transactional);
 							GroupInst.AddItem(NewGroupInst);
@@ -2008,10 +2330,13 @@ void USeqAct_Interp::InitInterp()
 		}
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/// Scan the matinee for camera cuts and sets up the CameraCut array.
 	SetupCameraCuts();
+#endif
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Scans the matinee for camera cuts and sets up the CameraCut array. */
 void USeqAct_Interp::SetupCameraCuts()
 {
@@ -2062,6 +2387,7 @@ void USeqAct_Interp::SetupCameraCuts()
 	}
 }
 
+#endif
 void USeqAct_Interp::TermInterp()
 {
 	// Destroy each group instance.
@@ -2074,11 +2400,14 @@ void USeqAct_Interp::TermInterp()
 	// Drop reference to interpolation data.
 	InterpData = NULL;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// remember last time this happened in game
 	if (GIsGame && GWorld != NULL)
 	{
 		TerminationTime = GWorld->GetWorldInfo()->TimeSeconds;
 	}
+#endif
+
 }
 
 /** adds the passed in PlayerController to all running Director tracks so that its camera is controlled
@@ -2108,7 +2437,9 @@ void USeqAct_Interp::AddPlayerToDirectorTracks(APlayerController* PC)
 				if (!bAlreadyHasGroup)
 				{
 					// Make sure this sequence is compatible with the player
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if( IsMatineeCompatibleWithPlayer( PC ) )
+#endif
 					{
 						// create a new instance with this player
 						UInterpGroupInstDirector* NewGroupInstDir = ConstructObject<UInterpGroupInstDirector>(UInterpGroupInstDirector::StaticClass(), this, NAME_None, RF_Transactional);
@@ -2124,10 +2455,14 @@ void USeqAct_Interp::AddPlayerToDirectorTracks(APlayerController* PC)
 }
 
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void USeqAct_Interp::UpdateInterp(FLOAT NewPosition, UBOOL bPreview, UBOOL bJump)
+#else
 /** Defines the maximum depth of a group actor in relation to its Base chain. */
 static INT MaxDepthBuckets = 10;
 
 void USeqAct_Interp::UpdateInterp(FLOAT NewPosition, UBOOL bPreview, UBOOL bJump, UBOOL OnlyAIGroup)
+#endif
 {
 	if(!InterpData)
 	{
@@ -2136,6 +2471,13 @@ void USeqAct_Interp::UpdateInterp(FLOAT NewPosition, UBOOL bPreview, UBOOL bJump
 
 	NewPosition = Clamp(NewPosition, 0.f, InterpData->InterpLength);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	for (INT Index = 0; Index < GroupInst.Num(); ++Index)
+	{
+		UInterpGroupInst* Instance = GroupInst(Index);
+		Instance->Group->UpdateGroup(NewPosition, Instance, bPreview, bJump);
+	}
+#else
 	// Initialize the "buckets" to sort group insts by Base depth. 
 	TArray< TArray<UInterpGroupInst*> > SortedGroupInsts;
 	SortedGroupInsts.AddZeroed(MaxDepthBuckets);
@@ -2199,6 +2541,7 @@ void USeqAct_Interp::UpdateInterp(FLOAT NewPosition, UBOOL bPreview, UBOOL bJump
 		}
 	}
 
+#endif
 	// check for any attached cover links that should be updated
 	if (bInterpForPathBuilding &&
 		Position <= InterpData->PathBuildTime &&
@@ -2222,7 +2565,7 @@ void USeqAct_Interp::UpdateInterp(FLOAT NewPosition, UBOOL bPreview, UBOOL bJump
 
 	// after updating groups, if in editor, and if it has to clear the editor dirty property variables, 
 	// do it here
-#if WITH_EDITOR
+#if WITH_EDITOR && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if ( GIsEditor )
 	{
 		// this is only to update preview meshes/stage mark groups for AI group
@@ -2410,7 +2753,11 @@ void USeqAct_Interp::SetPosition(FLOAT NewPosition, UBOOL bJump)
 			{
 				// temporarily add ourselves to the Actor's LatentActions list so it can find us
 				const INT Index = Actor->LatentActions.AddItem(this);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				Actor->physInterpolating(0.0f);
+#else
 				Actor->physInterpolating(Actor->WorldInfo->DeltaSeconds);
+#endif
 				Actor->LatentActions.Remove(Index);
 			}
 		}
@@ -2437,7 +2784,9 @@ void USeqAct_Interp::ConditionallySaveActorState( UInterpGroupInst* GroupInst, A
 #if WITH_EDITORONLY_DATA
 	UBOOL bShouldCaptureTransforms = FALSE;
 	UBOOL bShouldCaptureChildTransforms = FALSE;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL bShouldCaptureVisibility = FALSE;
+#endif
 
 	// Iterate over all of this group's tracks
 	for( INT TrackIdx = 0; TrackIdx < GroupInst->Group->InterpTracks.Num(); ++TrackIdx )
@@ -2466,11 +2815,14 @@ void USeqAct_Interp::ConditionallySaveActorState( UInterpGroupInst* GroupInst, A
 			bShouldCaptureChildTransforms = TRUE;
 		}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// Is this a 'visibility' track?  If so, we'll save the actor's original bHidden state
 		if( CurTrack->IsA( UInterpTrackVisibility::StaticClass() ) )
 		{
 			bShouldCaptureVisibility = TRUE;
 		}
+#endif
+
 	}
 
 	if( bShouldCaptureTransforms || bShouldCaptureChildTransforms )
@@ -2480,11 +2832,13 @@ void USeqAct_Interp::ConditionallySaveActorState( UInterpGroupInst* GroupInst, A
 		SaveActorTransforms( Actor, bOnlyCaptureChildren );
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( bShouldCaptureVisibility )
 	{
 		// Save visibility state
 		SaveActorVisibility( Actor );
 	}
+#endif
 #endif // WITH_EDITORONLY_DATA
 }
 
@@ -2560,6 +2914,7 @@ void USeqAct_Interp::RestoreActorTransforms()
 #endif // WITH_EDITORONLY_DATA
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Saves whether or not this actor is hidden so we can restore it later */
 void USeqAct_Interp::SaveActorVisibility( AActor* Actor )
 {
@@ -2606,6 +2961,7 @@ void USeqAct_Interp::RestoreActorVisibilities()
 }
 
 
+#endif
 /**
  * Stores the current scrub position, restores all saved actor transforms,
  * then saves off the transforms for actors referenced (directly or indirectly)
@@ -2626,7 +2982,9 @@ void USeqAct_Interp::RecaptureActorState()
 
 	const FLOAT SavedScrubPosition = Position;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	RestoreActorVisibilities();
+#endif
 	RestoreActorTransforms();
 	for(INT i=0; i<GroupInst.Num(); i++)
 	{
@@ -2653,10 +3011,12 @@ void USeqAct_Interp::Serialize(FArchive& Ar)
 	// @fixme: Why are we serializing these our to disk?
 	Ar << SavedActorTransforms;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( Ar.IsObjectReferenceCollector() )
 	{
 		Ar << SavedActorVisibilities;
 	}
+#endif
 }
 
 /**
@@ -2684,6 +3044,16 @@ void USeqAct_Interp::NotifyEventTriggered(class UInterpTrackEvent const* EventTr
 #if WITH_EDITOR
 void USeqAct_Interp::OnVariableConnect(USequenceVariable *Var, INT LinkIdx)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	UInterpGroupInst* GroupInstance = FindFirstGroupInstByName(VariableLinks(LinkIdx).LinkDesc);
+	if (GroupInstance)
+	{
+		if (UObject** Object = Var->GetObjectRef(0))
+		{
+			GroupInstance->GroupActor = Cast<AActor>(*Object);
+		}
+	}
+#else
 	UInterpGroupInst * LocalGroupInst = Cast<UInterpGroupInst>(FindFirstGroupInstByName(VariableLinks(LinkIdx).LinkDesc));
 	UInterpGroupInstAI * AIGroupInst = Cast<UInterpGroupInstAI>(FindFirstGroupInstByName(VariableLinks(LinkIdx).LinkDesc));
 
@@ -2722,6 +3092,7 @@ void USeqAct_Interp::OnVariableConnect(USequenceVariable *Var, INT LinkIdx)
 			}
 		}
 	}
+#endif
 
 	Super::OnVariableConnect(Var, LinkIdx);
 }
@@ -2770,7 +3141,7 @@ void UInterpGroup::PostLoad()
 void UInterpGroup::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
-#if WITH_EDITOR
+#if WITH_EDITOR && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (PropertyChangedEvent.Property->GetName() == TEXT("GroupAnimSets"))
 	{
 		// Update the interp data bake and prune list
@@ -2786,6 +3157,7 @@ void UInterpGroup::PostEditChangeProperty(FPropertyChangedEvent& PropertyChanged
 /** Iterate over all InterpTracks in this InterpGroup, doing any actions to bring the state to the specified time. */
 void UInterpGroup::UpdateGroup(FLOAT NewPosition, UInterpGroupInst* GrInst, UBOOL bPreview, UBOOL bJump)
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	check( InterpTracks.Num() == GrInst->TrackInst.Num() );
 
 	// Update animation state of Actor.
@@ -2795,6 +3167,7 @@ void UInterpGroup::UpdateGroup(FLOAT NewPosition, UInterpGroupInst* GrInst, UBOO
 	{
 		UpdateAnimWeights(NewPosition, GrInst, bPreview, bJump);
 	}
+#endif
 #endif
 	// We'll make sure to always update FaceFX tracks last, if we have any, since those will modify the skeletal
 	// pose of the actor which can easily be blown away by VectorProperty tracks (DrawScale3D, etc) which force
@@ -2807,11 +3180,12 @@ void UInterpGroup::UpdateGroup(FLOAT NewPosition, UInterpGroupInst* GrInst, UBOO
 			UInterpTrack* Track = InterpTracks(i);
 			UInterpTrackInst* TrInst = GrInst->TrackInst(i);
 
-			//Tracks that are disabled or are presently recording should NOT be updated
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if ( Track->IsDisabled() || Track->bIsRecording)
 			{
 				continue;
 			}
+#endif
 
 			// Check to see if this is a FaceFX track; we'll always process those later.
 			UInterpTrackFaceFX* FaceFXTrack = Cast< UInterpTrackFaceFX >( Track );
@@ -2902,14 +3276,17 @@ UBOOL UInterpGroup::HasMoveTrack() const
 	return bHasMoveTrack;
 }
 
-/**
- * We keep this around here as otherwise we are constantly allocating/deallocating the FAnimSlotInfos that Matinee is using
- * NOTE:  We probably need to clear this out every N calls
- **/
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(FAnimSlotInfo) == 0x14);
+static_assert(sizeof(Actor_eventBeginAnimControl_Parms) == 0x0c);
+static_assert(sizeof(Actor_eventSetAnimPosition_Parms) == 0x20);
+#else
 namespace
 {
+	// Later UE3 reuses the per-frame storage.
 	TArray<FAnimSlotInfo> UpdateAnimWeightsSlotInfos;
 }
+#endif
 
 /** Iterate over AnimControl tracks in this Group, build the anim blend info structures, and pass to the Actor via (Preview)SetAnimWeights. */
 void UInterpGroup::UpdateAnimWeights(FLOAT NewPosition, class UInterpGroupInst* GrInst, UBOOL bPreview, UBOOL bJump)
@@ -2921,6 +3298,24 @@ void UInterpGroup::UpdateAnimWeights(FLOAT NewPosition, class UInterpGroupInst* 
 		return;
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	TArray<FAnimSlotInfo> SlotInfos;
+	for (INT TrackIndex = 0; TrackIndex < InterpTracks.Num(); ++TrackIndex)
+	{
+		if (UInterpTrackAnimControl* AnimTrack = Cast<UInterpTrackAnimControl>(InterpTracks(TrackIndex)))
+		{
+			AddSlotInfo(SlotInfos, AnimTrack->SlotName, AnimTrack->GetWeightForTime(NewPosition));
+		}
+	}
+	if (bPreview)
+	{
+		Actor->PreviewSetAnimWeights(SlotInfos);
+	}
+	else
+	{
+		Actor->eventSetAnimWeights(SlotInfos);
+	}
+#else
 	FLOAT TotalSlotNodeAnimWeight = 0.f;
 	UBOOL UsingSlotNode = FALSE;
 	FName SlotNodeNameUsed;
@@ -2968,6 +3363,7 @@ void UInterpGroup::UpdateAnimWeights(FLOAT NewPosition, class UInterpGroupInst* 
 	}
 
 	UpdateAnimWeightsSlotInfos.Reset();
+#endif
 }
 
 /** Ensure this group name is unique within this InterpData (its Outer). */
@@ -3042,6 +3438,38 @@ INT UInterpGroup::GetAnimTracksUsingSlot(FName InSlotName)
 	UInterpFilter
 -----------------------------------------------------------------------------*/
 IMPLEMENT_CLASS(UInterpFilter);
+IMPLEMENT_CLASS(UInterpFilter_Classes);
+IMPLEMENT_CLASS(UInterpFilter_Custom);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UInterpFilter::FilterData(USeqAct_Interp* InData, TArray<UInterpGroup*>& OutGroups)
+{
+	OutGroups = InData->InterpData->InterpGroups;
+}
+
+void UInterpFilter_Classes::FilterData(USeqAct_Interp* InData, TArray<UInterpGroup*>& OutGroups)
+{
+	OutGroups.Empty();
+	for (INT GroupIndex = 0; GroupIndex < InData->InterpData->InterpGroups.Num(); ++GroupIndex)
+	{
+		UInterpGroup* Group = InData->InterpData->InterpGroups(GroupIndex);
+		UInterpGroupInst* Instance = Group ? InData->FindFirstGroupInst(Group) : NULL;
+		if (Instance)
+		{
+			AActor* Actor = Instance->GetGroupActor();
+			if (Actor ? Actor->IsA(ClassToFilterBy) : Group->IsA(UInterpGroupDirector::StaticClass()))
+			{
+				OutGroups.AddItem(Group);
+			}
+		}
+	}
+}
+
+void UInterpFilter_Custom::FilterData(USeqAct_Interp* InData, TArray<UInterpGroup*>& OutGroups)
+{
+	OutGroups = GroupsToInclude;
+}
+#else
 
 /** 
  * Given a interpdata object, updates visibility of groups and tracks based on the filter settings
@@ -3056,18 +3484,19 @@ void UInterpFilter::FilterData(class USeqAct_Interp* InData)
 		UInterpGroup* CurGroup = InData->InterpData->InterpGroups( GroupIdx );
 		CurGroup->bVisible = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		for( INT CurTrackIndex = 0; CurTrackIndex < CurGroup->InterpTracks.Num(); ++CurTrackIndex )
 		{
 			UInterpTrack* CurTrack = CurGroup->InterpTracks( CurTrackIndex );
 			CurTrack->bVisible = TRUE;
 		}
+#endif
 	}
 }
 
 /*-----------------------------------------------------------------------------
 	UInterpFilter_Classes
 -----------------------------------------------------------------------------*/
-IMPLEMENT_CLASS(UInterpFilter_Classes);
 
 /** 
  * Given a interpdata object, updates visibility of groups and tracks based on the filter settings
@@ -3151,6 +3580,7 @@ void UInterpFilter_Classes::FilterData(USeqAct_Interp* InData)
 			// Mark the group as visible!
 			Group->bVisible = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			for( INT CurTrackIndex = 0; CurTrackIndex < Group->InterpTracks.Num(); ++CurTrackIndex )
 			{
 				UInterpTrack* CurTrack = Group->InterpTracks( CurTrackIndex );
@@ -3176,6 +3606,7 @@ void UInterpFilter_Classes::FilterData(USeqAct_Interp* InData)
 					}
 				}
 			}
+#endif
 		}
 	}
 #endif // WITH_EDITORONLY_DATA
@@ -3184,7 +3615,6 @@ void UInterpFilter_Classes::FilterData(USeqAct_Interp* InData)
 /*-----------------------------------------------------------------------------
 	UInterpFilter_Custom
 -----------------------------------------------------------------------------*/
-IMPLEMENT_CLASS(UInterpFilter_Custom);
 
 /** 
  * Given a interpdata object, updates visibility of groups and tracks based on the filter settings
@@ -3200,15 +3630,19 @@ void UInterpFilter_Custom::FilterData(USeqAct_Interp* InData)
 		UInterpGroup* CurGroup = GroupsToInclude( GroupIdx );
 		CurGroup->bVisible = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		for( INT CurTrackIndex = 0; CurTrackIndex < CurGroup->InterpTracks.Num(); ++CurTrackIndex )
 		{
 			UInterpTrack* CurTrack = CurGroup->InterpTracks( CurTrackIndex );
 			CurTrack->bVisible = TRUE;
 		}
+#endif
 	}
 #endif // WITH_EDITORONLY_DATA
 }
 
+
+#endif
 
 /*-----------------------------------------------------------------------------
  UInterpGroupInst
@@ -3258,16 +3692,20 @@ void UInterpGroupInst::InitGroupInst(UInterpGroup* InGroup, AActor* InGroupActor
 {
 	check(InGroup);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// If this group has already been initialized, terminate it before reinitializing it
 	// This can happen in networked games with placed pawns referenced by an InterpGroupAI
 	if( TrackInst.Num() )
 	{
 		TermGroupInst(TRUE);
 	}
+#endif
 
 	Group = InGroup;
 	GroupActor = InGroupActor;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	CachedCamOverridePostProcess = NULL;
+#endif
 
 	for(INT i=0; i<InGroup->InterpTracks.Num(); i++)
 	{
@@ -3279,7 +3717,20 @@ void UInterpGroupInst::InitGroupInst(UInterpGroup* InGroup, AActor* InGroupActor
 		TrInst->InitTrackInst( Track );
 	}
 
-	// If we have an anim control track, do startup for that.
+	// Retail sends the group's authored AnimSets to the script event, not the group object.
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (GroupActor != NULL && Group->HasAnimControlTrack())
+	{
+		if (GIsEditor && !GWorld->HasBegunPlay())
+		{
+			GroupActor->PreviewBeginAnimControl(Group);
+		}
+		else
+		{
+			GroupActor->eventBeginAnimControl(Group->GroupAnimSets);
+		}
+	}
+#else
 	UBOOL bHasAnimTrack = Group->HasAnimControlTrack();
 	if (GroupActor != NULL && !GroupActor->IsPendingKill())
 	{
@@ -3295,6 +3746,7 @@ void UInterpGroupInst::InitGroupInst(UInterpGroup* InGroup, AActor* InGroupActor
 			GroupActor->eventBeginAnimControl( Group );
 		}
 	}
+#endif
 }
 
 /** 
@@ -3303,6 +3755,7 @@ void UInterpGroupInst::InitGroupInst(UInterpGroup* InGroup, AActor* InGroupActor
  */
 void UInterpGroupInst::TermGroupInst(UBOOL bDeleteTrackInst)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// If we have an anim control track, do startup for that.
 	UBOOL bHasAnimTrack = Group->HasAnimControlTrack();
 	if (GroupActor != NULL && !GroupActor->IsPendingKill())
@@ -3325,6 +3778,7 @@ void UInterpGroupInst::TermGroupInst(UBOOL bDeleteTrackInst)
 			GroupActor->eventFinishAnimControl(Group);
 		}
 	}
+#endif
 
 	for(INT i=0; i<TrackInst.Num(); i++)
 	{
@@ -3334,8 +3788,23 @@ void UInterpGroupInst::TermGroupInst(UBOOL bDeleteTrackInst)
 	}
 	TrackInst.Empty();
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	// Retire track instances before the actor's FinishAnimControl callback.
+	if (GroupActor != NULL && !GroupActor->IsPendingKill())
+	{
+		if (GIsEditor && !GWorld->HasBegunPlay())
+		{
+			GroupActor->PreviewFinishAnimControl(Group);
+		}
+		else if (Group->HasAnimControlTrack())
+		{
+			GroupActor->eventFinishAnimControl();
+		}
+	}
+#else
 	// Revert the cache any of the TrackInst's may have allocated
 	FreePPS();
+#endif
 }
 
 /** Force any actors attached to this group's actor to update their position using their relative location/rotation. */
@@ -3358,6 +3827,7 @@ void UInterpGroupInst::UpdateAttachedActors()
 	GrActor->EditorUpdateAttachedActors(AffectedActors);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * This function checks to see if it has the PPS allocated
  */
@@ -3436,7 +3906,7 @@ void UInterpGroupInst::FreePPS( void )
 		}
 	}
 }
-
+#endif
 /*-----------------------------------------------------------------------------
  UInterpGroupDirector
 -----------------------------------------------------------------------------*/
@@ -3522,6 +3992,7 @@ UInterpTrackAudioMaster* UInterpGroupDirector::GetAudioMasterTrack()
 	return NULL;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
  FInterpEdSelKey
 -----------------------------------------------------------------------------*/
@@ -3618,81 +4089,6 @@ FString FInterpEdSelKey::GetOwningTrackSubGroupName( INT* piSubTrack )
 	return FString();
 }
 
-/*-----------------------------------------------------------------------------
- UInterpTrack
------------------------------------------------------------------------------*/
-
-
-/** 
- *	Conditionally calls PreviewUpdateTrack depending on whether or not the track is enabled.
- */
-void UInterpTrack::ConditionalPreviewUpdateTrack(FLOAT NewPosition, class UInterpTrackInst* TrInst)
-{
-	// Is the track enabled?
-	UBOOL bIsTrackEnabled = !bDisableTrack;
-	UInterpGroupInst* GrInst = Cast<UInterpGroupInst>( TrInst->GetOuter() );
-	if( GrInst != NULL )
-	{
-		USeqAct_Interp* Seq = Cast<USeqAct_Interp>( GrInst->GetOuter() );
-		if( Seq != NULL )
-		{
-			if( ActiveCondition == ETAC_GoreEnabled && !Seq->bShouldShowGore ||
-				ActiveCondition == ETAC_GoreDisabled && Seq->bShouldShowGore )
-			{
-				bIsTrackEnabled = FALSE;
-			}
-		}
-	}
-
-	if(bIsTrackEnabled)
-	{
-		PreviewUpdateTrack( NewPosition, TrInst );
-	}
-	else
-	{
-		TrInst->RestoreActorState(this);
-	}
-}
-
-/** 
- *	Conditionally calls UpdateTrack depending on whether or not the track is enabled.
- */
-void UInterpTrack::ConditionalUpdateTrack(FLOAT NewPosition, class UInterpTrackInst* TrInst, UBOOL bJump)
-{
-	// Is the track enabled?
-	UBOOL bIsTrackEnabled = !bDisableTrack;
-	UInterpGroupInst* GrInst = Cast<UInterpGroupInst>( TrInst->GetOuter() );
-	if( GrInst != NULL )
-	{
-		USeqAct_Interp* Seq = Cast<USeqAct_Interp>( GrInst->GetOuter() );
-		if( Seq != NULL )
-		{
-			if( ActiveCondition == ETAC_GoreEnabled && !Seq->bShouldShowGore ||
-				ActiveCondition == ETAC_GoreDisabled && Seq->bShouldShowGore )
-			{
-				bIsTrackEnabled = FALSE;
-			}
-		}
-	}
-
-	if( bIsTrackEnabled )
-	{
-		UpdateTrack(NewPosition, TrInst, bJump);
-	}
-	else
-	{
-		TrInst->RestoreActorState(this);
-	}
-}
-
-
-/** Get the name of the class used to help out when adding tracks, keys, etc. in UnrealEd.
-* @return	String name of the helper class.*/
-const FString	UInterpTrack::GetEdHelperClassName() const
-{
-	return FString( TEXT("UnrealEd.InterpTrackHelper") );
-}
-
 /** 
  * Returns the outer group of this track.  If this track is a subtrack, the group of its parent track is returned
  */
@@ -3722,6 +4118,8 @@ void UInterpTrack::EnableTrack( UBOOL bInEnable, UBOOL bPropagateToSubTracks )
 	}
 }
 
+#endif
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * Toggle the override flags for a camera actor's post process setting if 
  * the given track is a property track that references a post process 
@@ -3742,7 +4140,7 @@ void UInterpTrack::DisableCameraPostProcessFlags( AActor* GroupActor )
 		}
 	}
 }
-
+#endif
 /*-----------------------------------------------------------------------------
  UInterpTrackInst
 -----------------------------------------------------------------------------*/
@@ -3760,6 +4158,7 @@ AActor* UInterpTrackInst::GetGroupActor()
 /** Initialise this Track instance. Called in-game before doing any interpolation. */
 void UInterpTrackInst::InitTrackInst(UInterpTrack* Track)
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Check to see if this track is overriding a post process settings, and if so, backup the group actors
 	// so it doesn't modify it's defaults which may be used elsewhere
 	// Note: Each inst needs to perform this check when it's created, but the group is responsible for it's destruction
@@ -3778,6 +4177,7 @@ void UInterpTrackInst::InitTrackInst(UInterpTrack* Track)
 			}
 		}
 	}
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -3917,6 +4317,7 @@ void UInterpTrackInstProperty::TermTrackInst(UInterpTrack* Track)
 	Super::TermTrackInst( Track );
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
  UInterpTrackMoveAxis
 -----------------------------------------------------------------------------*/
@@ -4256,6 +4657,7 @@ void UInterpTrackMoveAxis::ReduceKeys( FLOAT IntervalStart, FLOAT IntervalEnd, F
 		LookupTrack.AddPoint(FloatTrack.Points(Index).InVal, DefaultName );
 	}
 }
+#endif
 /*----------------------------------------------------------------------------
  UInterpTrackMove
 -----------------------------------------------------------------------------*/
@@ -4279,7 +4681,9 @@ INT UInterpTrackMove::GetNumKeyframes() const
 void UInterpTrackMove::GetTimeRange(FLOAT& StartTime, FLOAT& EndTime) const
 {
 	// If there are no subtracks, this is an unsplit movemnt track.  Get timerange information directly from this track.
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		check( (PosTrack.Points.Num() == EulerTrack.Points.Num()) && (PosTrack.Points.Num() == LookupTrack.Points.Num()) );
 
@@ -4298,6 +4702,7 @@ void UInterpTrackMove::GetTimeRange(FLOAT& StartTime, FLOAT& EndTime) const
 			EndTime = PosTrack.Points( PosTrack.Points.Num()-1 ).InVal;
 		}
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// There are subtracks in this track. Find the min and max time by looking at all our subtracks.
@@ -4310,6 +4715,7 @@ void UInterpTrackMove::GetTimeRange(FLOAT& StartTime, FLOAT& EndTime) const
 			EndTime = Max( SubEndTime, EndTime );
 		}
 	}
+#endif
 }
 
 /**
@@ -4343,7 +4749,9 @@ FLOAT UInterpTrackMove::GetKeyframeTime(INT KeyIndex) const
 INT UInterpTrackMove::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode)
 {
 	// If there are no subtracks, this track is not split, add a keyframe directly to this track.
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		check( (PosTrack.Points.Num() == EulerTrack.Points.Num()) && (PosTrack.Points.Num() == LookupTrack.Points.Num()) );
 
@@ -4364,8 +4772,12 @@ INT UInterpTrackMove::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpC
 
 		check((NewKeyIndex == NewRotKeyIndex) && (NewKeyIndex == NewLookupKeyIndex));
 
-		// First key of a 'relative to initial' track must always be zero (unless we are using the raw actor location initially)
-		if(MoveFrame == IMF_World || NewKeyIndex != 0 || bUseRawActorTMforRelativeToInitial)
+		// The first relative key is zero unless the stock raw-transform mode is enabled.
+		if (MoveFrame == IMF_World || NewKeyIndex != 0
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			|| bUseRawActorTMforRelativeToInitial
+#endif
+		)
 		{
 			UpdateKeyframe(NewKeyIndex, TrInst);
 		}
@@ -4375,6 +4787,7 @@ INT UInterpTrackMove::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpC
 
 		return NewKeyIndex;
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// This track has subtracks, add keyframe to each child.  
@@ -4398,6 +4811,7 @@ INT UInterpTrackMove::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpC
 
 		return NewKeyIndex;
 	}
+#endif
 }
 
 FVector WindNumToEuler(const FVector& WindNum)
@@ -4646,6 +5060,7 @@ void UInterpTrackMove::UpdateKeyframe(INT KeyIndex, UInterpTrackInst* TrInst)
  * @param TrackInst			The track instance of the parent track(this track)
  * @param InitInterpMode	The initial interp mode for the keyframe?	 
  */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 INT UInterpTrackMove::AddChildKeyframe( UInterpTrack* ChildTrack, FLOAT Time, UInterpTrackInst* ChildTrackInst, EInterpCurveMode InitInterpMode )
 {
 	INT NewKeyIndex = INDEX_NONE;
@@ -4883,6 +5298,7 @@ void UInterpTrackMove::UpdateChildKeyframe( UInterpTrack* ChildTrack, INT KeyInd
 }
 
 /** Change the time position of an existing keyframe. This can change the index of the keyframe - the new index is returned. */
+#endif
 INT UInterpTrackMove::SetKeyframeTime(INT KeyIndex, FLOAT NewKeyTime, UBOOL bUpdateOrder)
 {
 	check( (PosTrack.Points.Num() == EulerTrack.Points.Num()) && (PosTrack.Points.Num() == LookupTrack.Points.Num()) );
@@ -4994,6 +5410,7 @@ void UInterpTrackMove::ConditionalPreviewUpdateTrack(FLOAT NewPosition, class UI
 {
 	// Is the track enabled?
 	UBOOL bIsTrackEnabled = !IsDisabled();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	UInterpGroupInst* GrInst = Cast<UInterpGroupInst>( TrInst->GetOuter() );
 	if( GrInst != NULL )
 	{
@@ -5007,6 +5424,7 @@ void UInterpTrackMove::ConditionalPreviewUpdateTrack(FLOAT NewPosition, class UI
 			}
 		}
 	}
+#endif
 
 	FLOAT CurTime = NewPosition;
 
@@ -5219,6 +5637,7 @@ void UInterpTrackMove::GetKeyframePosition(UInterpTrackInst* TrInst, INT KeyInde
 					GetKeyframePosition(TrInst, KeyIndex-1, PrevTime, PrevPos, NULL, NULL);
 					GetKeyframePosition(TrInst, KeyIndex+1, NextTime, NextPos, NULL, NULL);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if( PosTrack.InterpMethod == IMT_UseFixedTangentEvalAndNewAutoTangents )
 					{
 						// @todo: Should this setting be exposed in some way to the Lookup track?
@@ -5233,6 +5652,7 @@ void UInterpTrackMove::GetKeyframePosition(UInterpTrackInst* TrInst, INT KeyInde
 							AutoTangent );					// Out
 					}
 					else
+#endif
 					{
 						LegacyAutoCalcTangent( PrevPos, OutPos, NextPos, LinCurveTension, AutoTangent );
 					}
@@ -5340,6 +5760,7 @@ void UInterpTrackMove::GetKeyframeRotation(UInterpTrackInst* TrInst, INT KeyInde
 					GetKeyframeRotation(TrInst, KeyIndex-1, PrevTime, PrevRot, NULL, NULL);
 					GetKeyframeRotation(TrInst, KeyIndex+1, NextTime, NextRot, NULL, NULL);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if( EulerTrack.InterpMethod == IMT_UseFixedTangentEvalAndNewAutoTangents )
 					{
 						// @todo: Should this setting be exposed in some way to the Lookup track?
@@ -5354,6 +5775,7 @@ void UInterpTrackMove::GetKeyframeRotation(UInterpTrackInst* TrInst, INT KeyInde
 							AutoTangent );					// Out
 					}
 					else
+#endif
 					{
 						LegacyAutoCalcTangent( PrevRot, OutRot, NextRot, LinCurveTension, AutoTangent );
 					}
@@ -5403,7 +5825,9 @@ void UInterpTrackMove::GetKeyframeRotation(UInterpTrackInst* TrInst, INT KeyInde
 FVector UInterpTrackMove::EvalPositionAtTime(UInterpTrackInst* TrInst, FLOAT Time)
 {
 	// If there are no subtracks, get the position directly from this track.
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		FVector OutPos;
 		FLOAT KeyTime;	// Not used here
@@ -5480,6 +5904,7 @@ FVector UInterpTrackMove::EvalPositionAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 		GetKeyframePosition(TrInst, NumPoints-1, KeyTime, OutPos, NULL, NULL);
 		return OutPos;
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// This track has subtracks, get position information from subtracks
@@ -5495,6 +5920,7 @@ FVector UInterpTrackMove::EvalPositionAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 
 		return OutPos;
 	}
+#endif
 }
 
 
@@ -5508,7 +5934,9 @@ FVector UInterpTrackMove::EvalPositionAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 FVector UInterpTrackMove::EvalRotationAtTime(UInterpTrackInst* TrInst, FLOAT Time)
 {
 	// IF the track has no subtracks, get rotation information directly from this track
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		FVector OutRot;
 		FLOAT KeyTime;	// Not used here
@@ -5585,6 +6013,7 @@ FVector UInterpTrackMove::EvalRotationAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 		GetKeyframeRotation(TrInst, NumPoints-1, KeyTime, OutRot, NULL, NULL);
 		return OutRot;
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// Track subtracks, find the rotation tracks and get the new rotation from them.
@@ -5600,13 +6029,16 @@ FVector UInterpTrackMove::EvalRotationAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 
 		return OutRot;
 	}
+#endif
 }
 
 
 void UInterpTrackMove::GetKeyTransformAtTime(UInterpTrackInst* TrInst, FLOAT Time, FVector& OutPos, FRotator& OutRot)
 {
 	// If the tracks has no subtracks, get new transform directly from this track
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		FQuat KeyQuat;
 		FLOAT KeyTime;	// Not used here
@@ -5668,6 +6100,7 @@ void UInterpTrackMove::GetKeyTransformAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 		// Evaluate position
 		OutPos = EvalPositionAtTime(TrInst, Time);
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// Evaluate rotation from subtracks
@@ -5676,6 +6109,7 @@ void UInterpTrackMove::GetKeyTransformAtTime(UInterpTrackInst* TrInst, FLOAT Tim
 		// Evaluate position from subtracks
 		OutPos = EvalPositionAtTime(TrInst, Time);
 	}
+#endif
 }
 
 FLOAT GetDistanceFromAxis(EAxis WeightAxis, const FVector & Eval, const FVector & Base)
@@ -5866,10 +6300,15 @@ UBOOL UInterpTrackMove::GetLocationAtTime(UInterpTrackInst* TrInst, FLOAT Time, 
 {
 	UInterpTrackInstMove* MoveTrackInst = CastChecked<UInterpTrackInstMove>(TrInst);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	check(EulerTrack.Points.Num() == PosTrack.Points.Num() && EulerTrack.Points.Num() == LookupTrack.Points.Num());
+	if (EulerTrack.Points.Num() == 0)
+#else
 	check( SubTracks.Num() > 0 || (EulerTrack.Points.Num() == PosTrack.Points.Num()) && (EulerTrack.Points.Num() == LookupTrack.Points.Num()));
 
 	// Do nothing if no data on this track.
 	if( SubTracks.Num() == 0 && EulerTrack.Points.Num() == 0)
+#endif
 	{
 		// would be nice to return error code, so that
 		// if no point exists, 
@@ -5966,14 +6405,20 @@ void UInterpTrackInstMove::CalcInitialTransform(UInterpTrack* Track, UBOOL bZero
 	UInterpGroupInst* GrInst = CastChecked<UInterpGroupInst>( GetOuter() );
 	USeqAct_Interp* Seq = Cast<USeqAct_Interp>( GrInst->GetOuter() );			// ok if this is NULL
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	AActor* Actor = GrInst->GroupActor;
+	if (!Actor || Actor->bDeleteMe)
+#else
 	AActor* Actor = GetGroupActor();
-	if(!Actor)
+	if (!Actor)
+#endif
 	{
 		return;
 	}
 
 	FMatrix ActorTM;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UInterpGroupInstAI* AIGrInst = Cast<UInterpGroupInstAI>( GrInst );
 	if (AIGrInst)
 	{
@@ -6016,6 +6461,7 @@ void UInterpTrackInstMove::CalcInitialTransform(UInterpTrack* Track, UBOOL bZero
 		}
 	}
 	else
+#endif
 	{
 		// The following is only used in the case of IMF_RelativeToInitial
 		ActorTM = FRotationTranslationMatrix( Actor->Rotation, Actor->Location );
@@ -6030,12 +6476,13 @@ void UInterpTrackInstMove::CalcInitialTransform(UInterpTrack* Track, UBOOL bZero
 		}
 	}
 
-	// Determine the InitialTM for this track. Either use the raw location of the Actor, or offset it by the first key frame.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if(MoveTrack->bUseRawActorTMforRelativeToInitial)
 	{
 		InitialTM = ActorTM;
 	}
 	else
+#endif
 	{
 		FVector RelPos;
 		FRotator RelRot;
@@ -6073,6 +6520,7 @@ void UInterpTrackInstMove::InitTrackInst(UInterpTrack* Track)
 	CalcInitialTransform(Track, FALSE);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void UInterpTrackMove::CreateSubTracks( UBOOL bCopy )
 {
 #if WITH_EDITORONLY_DATA
@@ -6213,6 +6661,7 @@ void UInterpTrackMove::SplitTranslationAndRotation()
 #endif // WITH_EDITORONLY_DATA
 }
 
+#endif
 /** 
  * Reduce Keys within Tolerance
  *
@@ -6222,7 +6671,9 @@ void UInterpTrackMove::SplitTranslationAndRotation()
  */
 void UInterpTrackMove::ReduceKeys( FLOAT IntervalStart, FLOAT IntervalEnd, FLOAT Tolerance )
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if( SubTracks.Num() == 0 )
+#endif
 	{
 		// Create all the control points. They are six-dimensional, since
 		// the Euler rotation key and the position key times must match.
@@ -6255,6 +6706,7 @@ void UInterpTrackMove::ReduceKeys( FLOAT IntervalStart, FLOAT IntervalEnd, FLOAT
 			LookupTrack.AddPoint(PosTrack.Points(Index).InVal, Nothing);
 		}
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		// Reduce keys for all subtracks.
@@ -6264,130 +6716,8 @@ void UInterpTrackMove::ReduceKeys( FLOAT IntervalStart, FLOAT IntervalEnd, FLOAT
 			SubTracks( SubTrackIndex )->ReduceKeys(IntervalStart, IntervalEnd, Tolerance);
 		}
 	}
+#endif
 }
-/*-----------------------------------------------------------------------------
-  UInterpTrackFloatBase
------------------------------------------------------------------------------*/
-
-/** Total number of keyframes in this track. */
-INT UInterpTrackFloatBase::GetNumKeyframes() const
-{
-	return FloatTrack.Points.Num();
-}
-
-/** Get first and last time of keyframes in this track. */
-void UInterpTrackFloatBase::GetTimeRange(FLOAT& StartTime, FLOAT& EndTime) const
-{
-	if(FloatTrack.Points.Num() == 0)
-	{
-		StartTime = 0.f;
-		EndTime = 0.f;
-	}
-	else
-	{
-		StartTime = FloatTrack.Points(0).InVal;
-		EndTime = FloatTrack.Points( FloatTrack.Points.Num()-1 ).InVal;
-	}
-}
-
-/** Get the time of the keyframe with the given index. */
-FLOAT UInterpTrackFloatBase::GetKeyframeTime(INT KeyIndex) const
-{
-	if( KeyIndex < 0 || KeyIndex >= FloatTrack.Points.Num() )
-		return 0.f;
-
-	return FloatTrack.Points(KeyIndex).InVal;
-}
-
-/** Change the time position of an existing keyframe. This can change the index of the keyframe - the new index is returned. */
-INT UInterpTrackFloatBase::SetKeyframeTime(INT KeyIndex, FLOAT NewKeyTime, UBOOL bUpdateOrder)
-{
-	if( KeyIndex < 0 || KeyIndex >= FloatTrack.Points.Num() )
-		return KeyIndex;
-
-	INT NewKeyIndex = KeyIndex;
-	if(bUpdateOrder)
-	{
-		NewKeyIndex = FloatTrack.MovePoint(KeyIndex, NewKeyTime);
-	}
-	else
-	{
-		FloatTrack.Points(KeyIndex).InVal = NewKeyTime;
-	}
-
-	FloatTrack.AutoSetTangents(CurveTension);
-
-	return NewKeyIndex;
-}
-
-/** Remove the keyframe with the given index. */
-void UInterpTrackFloatBase::RemoveKeyframe(INT KeyIndex)
-{
-	if( KeyIndex < 0 || KeyIndex >= FloatTrack.Points.Num() )
-		return;
-
-	FloatTrack.Points.Remove(KeyIndex);
-
-	FloatTrack.AutoSetTangents(CurveTension);
-}
-
-
-/** 
- *	Duplicate the keyframe with the given index to the specified time. 
- *	Returns the index of the newly created key.
- */
-INT UInterpTrackFloatBase::DuplicateKeyframe(INT KeyIndex, FLOAT NewKeyTime)
-{
-	if( KeyIndex < 0 || KeyIndex >= FloatTrack.Points.Num() )
-	{
-		return INDEX_NONE;
-	}
-
-	FInterpCurvePoint<FLOAT> FloatPoint = FloatTrack.Points(KeyIndex);
-	INT NewKeyIndex = FloatTrack.AddPoint(NewKeyTime, 0.f);
-	FloatTrack.Points(NewKeyIndex) = FloatPoint; // Copy properties from source key.
-	FloatTrack.Points(NewKeyIndex).InVal = NewKeyTime;
-
-	FloatTrack.AutoSetTangents(CurveTension);
-
-	return NewKeyIndex;
-}
-
-/** Return the closest time to the time passed in that we might want to snap to. */
-UBOOL UInterpTrackFloatBase::GetClosestSnapPosition(FLOAT InPosition, TArray<INT> &IgnoreKeys, FLOAT& OutPosition)
-{
-	if(FloatTrack.Points.Num() == 0)
-	{
-		return false;
-	}
-
-	UBOOL bFoundSnap = false;
-	FLOAT ClosestSnap = 0.f;
-	FLOAT ClosestDist = BIG_NUMBER;
-	for(INT i=0; i<FloatTrack.Points.Num(); i++)
-	{
-		if(!IgnoreKeys.ContainsItem(i))
-		{
-			FLOAT Dist = Abs( FloatTrack.Points(i).InVal - InPosition );
-			if(Dist < ClosestDist)
-			{
-				ClosestSnap = FloatTrack.Points(i).InVal;
-				ClosestDist = Dist;
-				bFoundSnap = true;
-			}
-		}
-	}
-
-	OutPosition = ClosestSnap;
-	return bFoundSnap;
-}
-
-void UInterpTrackFloatBase::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
-{
-	FloatTrack.AutoSetTangents(CurveTension);
-	Super::PostEditChangeProperty(PropertyChangedEvent);
-}
-
 /*-----------------------------------------------------------------------------
 	UInterpTrackToggle
 -----------------------------------------------------------------------------*/
@@ -6417,6 +6747,60 @@ INT UInterpTrackToggle::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInter
 
 void UInterpTrackToggle::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst, UBOOL bJump)
 {
+#if UE3_RETAIL_TD
+	AActor* Actor = TrInst->GetGroupActor();
+	if (Actor == NULL || Actor->bDeleteMe)
+	{
+		return;
+	}
+
+	UInterpTrackInstToggle* ToggleInst = CastChecked<UInterpTrackInstToggle>(TrInst);
+	if (NewPosition > ToggleInst->LastUpdatePosition && !bJump)
+	{
+		AEmitter* Emitter = Cast<AEmitter>(Actor);
+		ALensFlareSource* Flare = Cast<ALensFlareSource>(Actor);
+		ALight* Light = Cast<ALight>(Actor);
+		if (Emitter || (Flare && Flare->LensFlareComp) || (Light && Light->IsToggleable()))
+		{
+			for (INT Index = ToggleTrack.Num() - 1; Index >= 0; --Index)
+			{
+				const FToggleTrackKey& Key = ToggleTrack(Index);
+				if (!(NewPosition > Key.Time))
+				{
+					continue;
+				}
+
+				const UBOOL bActive = Key.ToggleAction == ETTA_On;
+				if (Emitter)
+				{
+					UParticleSystemComponent* Particles = Emitter->ParticleSystemComponent;
+					if (!bActivateSystemEachUpdate)
+					{
+						Particles->SetActive(bActive, FALSE);
+					}
+					else if (bActive)
+					{
+						Particles->ActivateSystem(FALSE);
+					}
+					else
+					{
+						Particles->DeactivateSystem();
+					}
+				}
+				else if (Flare && Flare->LensFlareComp)
+				{
+					Flare->LensFlareComp->SetIsActive(bActive);
+				}
+				else
+				{
+					Light->LightComponent->SetEnabled(bActive);
+				}
+				break;
+			}
+		}
+	}
+	ToggleInst->LastUpdatePosition = NewPosition;
+#else
 	AActor* Actor = TrInst->GetGroupActor();
 	if (Actor == NULL)
 	{
@@ -6700,6 +7084,7 @@ void UInterpTrackToggle::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst
 	}
 
 	ToggleInst->LastUpdatePosition = NewPosition;
+#endif
 }
 
 /** 
@@ -7154,18 +7539,23 @@ void UInterpTrackInstFloatProp::InitTrackInst(UInterpTrack* Track)
 	Track->GetPropertyName( PropertyName );
 	FPointer RawFloatDistribution = NULL;
 	FloatProp = Actor->GetInterpFloatPropertyRef(PropertyName, RawFloatDistribution);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	DistributionProp = RawFloatDistribution;
 
 	if(DistributionProp)
 	{
 		((FMatineeRawDistributionFloat*)DistributionProp)->bInMatinee = TRUE;
 	}
+#endif
 
 	SetupPropertyUpdateCallback(Actor, PropertyName);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	InterpTools::EnableCameraPostProcessFlag(Actor, PropertyName);
+#endif
 }
 
 /** Terminate this Track instance. Called in-game after interpolation. */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void UInterpTrackInstFloatProp::TermTrackInst(UInterpTrack* Track)
 {
 	if(DistributionProp)
@@ -7175,6 +7565,8 @@ void UInterpTrackInstFloatProp::TermTrackInst(UInterpTrack* Track)
 
 	Super::TermTrackInst( Track );
 }
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	UInterpTrackVectorProp
@@ -7314,7 +7706,9 @@ void UInterpTrackInstVectorProp::InitTrackInst(UInterpTrack* Track)
 	VectorProp = Actor->GetInterpVectorPropertyRef(PropertyName);
 
 	SetupPropertyUpdateCallback(Actor, PropertyName);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	InterpTools::EnableCameraPostProcessFlag(Actor, PropertyName);
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -7499,7 +7893,9 @@ void UInterpTrackInstBoolProp::InitTrackInst( UInterpTrack* Track )
 	BoolProp = Actor->GetInterpBoolPropertyRef(PropertyName, (BITFIELD&)BitMask);
 
 	SetupPropertyUpdateCallback(Actor, PropertyName);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
  	InterpTools::EnableCameraPostProcessFlag(Actor, PropertyName);
+#endif
 }
 
 /** 
@@ -7850,7 +8246,9 @@ void UInterpTrackInstLinearColorProp::InitTrackInst(UInterpTrack* Track)
 	ColorProp = Actor->GetInterpLinearColorPropertyRef(PropertyName);
 
 	SetupPropertyUpdateCallback(Actor, PropertyName);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	InterpTools::EnableCameraPostProcessFlag(Actor, PropertyName);
+#endif
 }
 
 
@@ -8011,6 +8409,7 @@ void UInterpTrackInstEvent::InitTrackInst(UInterpTrack* Track)
 	LastUpdatePosition = Seq->Position;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
 	UInterpTrackNotify
 -----------------------------------------------------------------------------*/
@@ -8162,6 +8561,8 @@ void UInterpTrackInstNotify::InitTrackInst(UInterpTrack* Track)
 	LastUpdatePosition = Seq->Position;
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UInterpTrackDirector
 -----------------------------------------------------------------------------*/
@@ -8213,6 +8614,7 @@ INT UInterpTrackDirector::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInt
 	return i;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void UInterpTrackDirector::DisplayShotNamesInHUD(UInterpGroupInst* GrInst, APlayerController* PC, FLOAT Time)
 {
     if (PC && PC->myHUD)
@@ -8268,7 +8670,7 @@ void UInterpTrackDirector::DisplayShotNamesInHUD(UInterpGroupInst* GrInst, APlay
         }
     }        
 }
-
+#endif
 /** 
 *	Function which actually updates things based on the new position in the track. 
 *  This is called in the game, when USeqAct_Interp is ticked
@@ -8284,13 +8686,17 @@ void UInterpTrackDirector::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrIn
 	if( PC )
 	{
         
-        #if !FINAL_RELEASE
+        #if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
         DisplayShotNamesInHUD(GrInst, PC, NewPosition);
         #endif
         
 		USeqAct_Interp* Seq = CastChecked<USeqAct_Interp>( GrInst->GetOuter() );
 		// server is authoritative on viewtarget changes
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		if (PC->Role == ROLE_Authority || Seq->bClientSideOnly)
+#else
 		if (PC->Role == ROLE_Authority || Seq->bClientSideOnly || bSimulateCameraCutsOnClients)
+#endif
 		{
 			FLOAT CutTime, CutTransitionTime;
 			FName ViewGroupName = GetViewedGroupName(NewPosition, CutTime, CutTransitionTime);
@@ -8306,6 +8712,9 @@ void UInterpTrackDirector::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrIn
 					// If we don't have a backed up ViewTarget, back up this one.
 					if( !DirInst->OldViewTarget )
 					{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+						DirInst->OldViewTarget = ViewTarget;
+#else
 						// If the actor's current view target is a director track camera, then we want to store 
 						// the director track's 'old view target' in case the current Matinee sequence finishes
 						// before our's does.
@@ -8319,10 +8728,13 @@ void UInterpTrackDirector::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrIn
 						{
 							DirInst->OldViewTarget = ViewTarget;
 						}
+#endif
 					}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					PC->bClientSimulatingViewTarget = bSimulateCameraCutsOnClients;
 					PC->SetControllingDirector( DirInst );
+#endif
 					PC->eventNotifyDirectorControl(TRUE, Seq);
 
 					//debugf(TEXT("UInterpTrackDirector::UpdateTrack SetViewTarget ViewGroupInst->GroupActor Time:%f Name: %s"), GWorld->GetTimeSeconds(), *ViewGroupInst->GroupActor->GetFName());
@@ -8333,7 +8745,9 @@ void UInterpTrackDirector::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrIn
 					// a bit ugly here, but we don't want this particular SetViewTarget to bash OldViewTarget
 					AActor* const BackupViewTarget = DirInst->OldViewTarget;
 					PC->SetViewTarget( ViewGroupInst->GroupActor, TransitionParams);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					PC->bCameraCut = TRUE;
+#endif
 					DirInst->OldViewTarget = BackupViewTarget;
 				}
 			}
@@ -8348,8 +8762,10 @@ void UInterpTrackDirector::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrIn
 					PC->SetViewTarget( DirInst->OldViewTarget, TransitionParams );
 				}
 				PC->eventNotifyDirectorControl(FALSE, Seq);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				PC->SetControllingDirector( NULL );
 				PC->bClientSimulatingViewTarget = FALSE;
+#endif
 				DirInst->OldViewTarget = NULL;
 			}
 		}
@@ -8495,6 +8911,7 @@ void UInterpTrackInstDirector::InitTrackInst(UInterpTrack* Track)
 {
 	Super::InitTrackInst( Track );
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	UInterpGroupInst* GrInst = CastChecked<UInterpGroupInst>(GetOuter());
 	APlayerController* PC = Cast<APlayerController>(GrInst->GetGroupActor());
 	USeqAct_Interp* Seq = CastChecked<USeqAct_Interp>( GrInst->GetOuter() );
@@ -8514,6 +8931,7 @@ void UInterpTrackInstDirector::InitTrackInst(UInterpTrack* Track)
 			}
 		}
 	}
+#endif
 }
 
 /** Use this to ensure we always cut back to the players last view-target. Need this in case there was no explicit cut back to the Dir track. */
@@ -8535,6 +8953,7 @@ void UInterpTrackInstDirector::TermTrackInst(UInterpTrack* Track)
 		}
 		// this may be a duplicate call if it was already called in UpdateTrack(), but that's better than not at all and leaving code thinking we stayed in matinee forever
 		PC->eventNotifyDirectorControl(FALSE, Seq);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		PC->SetControllingDirector( NULL );
 		PC->bClientSimulatingViewTarget = FALSE;
 		if (PC->PlayerCamera && !Track->IsDisabled())
@@ -8551,6 +8970,7 @@ void UInterpTrackInstDirector::TermTrackInst(UInterpTrack* Track)
 				}
 			}
 		}
+#endif
 	}
 	
 	OldViewTarget = NULL;
@@ -8607,8 +9027,10 @@ void UInterpTrackFade::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst, 
 		{
 			PC->PlayerCamera->bEnableFading = true;
 			PC->PlayerCamera->FadeAmount = GetFadeAmountAtTime(NewPosition);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// disable the Kismet fade control so that we don't thrash
 			PC->PlayerCamera->FadeTimeRemaining = 0.0f;
+#endif
 		}
 	}
 }
@@ -8637,6 +9059,7 @@ void UInterpTrackInstFade::TermTrackInst(UInterpTrack* Track)
 		{
 			PC->PlayerCamera->bEnableFading = false;
 			PC->PlayerCamera->FadeAmount = 0.f;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// if the player is remote, ensure they got it
 			// this handles cases where the LDs stream out this level immediately afterwards,
 			// which can mean the client never gets the matinee replication if it was temporarily unresponsive
@@ -8644,10 +9067,13 @@ void UInterpTrackInstFade::TermTrackInst(UInterpTrack* Track)
 			{
 				PC->eventClientSetCameraFade(FALSE);
 			}
+#endif
 		}
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::TermTrackInst( Track );
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -8969,12 +9395,17 @@ const UAnimSequence* UInterpTrackAnimControl::FindAnimSequenceFromName(FName InN
 
 	return NULL;	
 }
-/** Find the animation name and position for the given point in the track timeline. 
- *  @return TRUE if it needs the animation to advance timer (from Previous to Current Time for Root Motion)
- */
-UBOOL UInterpTrackAnimControl::GetAnimForTime(FLOAT InTime, FName& OutAnimSeqName, FLOAT& OutPosition, UBOOL& bOutLooping)
+#if UE3_RETAIL_NATIVE_LOOKUP
+void
+#else
+UBOOL
+#endif
+UInterpTrackAnimControl::GetAnimForTime(FLOAT InTime, FName& OutAnimSeqName,
+	FLOAT& OutPosition, UBOOL& bOutLooping)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL bResetTime = FALSE;
+#endif
 
 	if(AnimSeqs.Num() == 0)
 	{
@@ -9001,7 +9432,9 @@ UBOOL UInterpTrackAnimControl::GetAnimForTime(FLOAT InTime, FName& OutAnimSeqNam
 			}
 
 			// animation didn't start yet
-			bResetTime = TRUE; 
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			bResetTime = TRUE;
+#endif
 		}
 		else
 		{
@@ -9029,19 +9462,25 @@ UBOOL UInterpTrackAnimControl::GetAnimForTime(FLOAT InTime, FName& OutAnimSeqNam
 				if(AnimSeqs(i).bReverse)
 				{
 					OutPosition = ConditionallyReversePosition(AnimSeqs(i), Seq, OutPosition);
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					bResetTime = (OutPosition == (Seq->SequenceLength - AnimSeqs(i).AnimEndOffset));
+#endif
 				}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				else
 				{
 					bResetTime = (OutPosition == AnimSeqs(i).AnimStartOffset);
 				}
+#endif
 
 				bOutLooping = AnimSeqs(i).bLooping;
 			}
 		}
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	return bResetTime;
+#endif
 }
 
 /** Get the strength that the animation from this track should be blended in with at the give time. */
@@ -9086,6 +9525,24 @@ FLOAT UInterpTrackAnimControl::ConditionallyReversePosition(FAnimControlTrackKey
 /** Update the Actors animation state, in the editor. */
 void UInterpTrackAnimControl::PreviewUpdateTrack(FLOAT NewPosition, class UInterpTrackInst* TrInst)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	AActor* Actor = TrInst->GetGroupActor();
+	if (!Actor)
+	{
+		return;
+	}
+
+	const INT ChannelIndex = CalcChannelIndex();
+	FName AnimName;
+	FLOAT Position;
+	UBOOL bLooping = FALSE;
+	GetAnimForTime(NewPosition, AnimName, Position, bLooping);
+	if (AnimName != NAME_None)
+	{
+		Actor->PreviewSetAnimPosition(SlotName, ChannelIndex, AnimName, Position,
+			bLooping, FALSE, FALSE, 0.f);
+	}
+#else
 	AActor* Actor = TrInst->GetGroupActor();
 	if(!Actor)
 	{
@@ -9126,6 +9583,7 @@ void UInterpTrackAnimControl::PreviewUpdateTrack(FLOAT NewPosition, class UInter
 		Actor->PreviewSetAnimPosition(SlotName, ChannelIndex, NewAnimSeqName, NewAnimPosition, bNewLooping, bFireNotifier, bEnableRootMotion, TimeElapsed);
 		AnimInst->LastUpdatePosition = NewPosition;
 	}
+#endif
 }
 
 /** Update the Actors animation state, in the game. */
@@ -9143,18 +9601,30 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 
 	// Calculate this channels index within the named slot.
 	INT ChannelIndex = CalcChannelIndex();
+	const auto SendAnimPosition = [&](FName AnimSeqName, FLOAT AnimPosition, UBOOL bFireNotifies, UBOOL bLooping)
+	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		Actor->eventSetAnimPosition(SlotName, ChannelIndex, AnimSeqName, AnimPosition, bFireNotifies, bLooping);
+#else
+		Actor->eventSetAnimPosition(SlotName, ChannelIndex, AnimSeqName, AnimPosition, bFireNotifies, bLooping, bEnableRootMotion);
+#endif
+	};
 
 	// Don't do complicated stuff for notifies if playing backwards, or not moving at all.
 	if(AnimSeqs.Num() == 0 || NewPosition <= AnimInst->LastUpdatePosition || bJump)
 	{
 		FName NewAnimSeqName;
 		FLOAT NewAnimPosition;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		UBOOL bNewLooping = FALSE;
+#else
 		UBOOL bNewLooping;
+#endif
 		GetAnimForTime(NewPosition, NewAnimSeqName, NewAnimPosition, bNewLooping);
 
 		if( NewAnimSeqName != NAME_None )
 		{
-			Actor->eventSetAnimPosition(SlotName, ChannelIndex, NewAnimSeqName, NewAnimPosition, FALSE, bNewLooping, bEnableRootMotion);
+			SendAnimPosition(NewAnimSeqName, NewAnimPosition, FALSE, bNewLooping);
 		}
 	}
 	// Playing forwards - need to do painful notify stuff.
@@ -9186,7 +9656,7 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 
 				if( SeqKey.AnimSeqName != NAME_None )
 				{
-					Actor->eventSetAnimPosition(SlotName, ChannelIndex, SeqKey.AnimSeqName, Position, FALSE, SeqKey.bLooping, bEnableRootMotion);
+					SendAnimPosition(SeqKey.AnimSeqName, Position, FALSE, SeqKey.bLooping);
 				}
 			}
 			// If we are within an anim.
@@ -9225,14 +9695,20 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 						// @todo: This will need to be updated if we decide to support notifies in reverse.
 						if(AnimSeq.bReverse == FALSE)
 						{
+#if UE3_RETAIL_NATIVE_LOOKUP
+							const FLOAT InvLength = 1.f / SeqLength;
+							const INT FromLoopNum = appFloor(((FromTime - CurrentSeqStart) * CurrentRate + CurrentStartOffset) * InvLength);
+							const INT ToLoopNum = appFloor(((ToTime - CurrentSeqStart) * CurrentRate + CurrentStartOffset) * InvLength);
+#else
 							INT FromLoopNum = appFloor( (((FromTime - CurrentSeqStart) * CurrentRate) + CurrentStartOffset)/SeqLength );
 							INT ToLoopNum = appFloor( (((ToTime - CurrentSeqStart) * CurrentRate) + CurrentStartOffset)/SeqLength );
+#endif
 							INT NumLoopsToJump = ToLoopNum - FromLoopNum;
 
 							for(INT i=0; i<NumLoopsToJump; i++)
 							{
-								Actor->eventSetAnimPosition(SlotName, ChannelIndex, CurrentAnimName, SeqEnd + KINDA_SMALL_NUMBER, TRUE, TRUE, bEnableRootMotion);
-								Actor->eventSetAnimPosition(SlotName, ChannelIndex, CurrentAnimName, CurrentStartOffset, FALSE, TRUE, bEnableRootMotion);
+								SendAnimPosition(CurrentAnimName, SeqEnd + KINDA_SMALL_NUMBER, TRUE, TRUE);
+								SendAnimPosition(CurrentAnimName, CurrentStartOffset, FALSE, TRUE);
 							}
 						}
 
@@ -9246,7 +9722,11 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 
 						if( CurrentAnimName != NAME_None )
 						{
-							Actor->eventSetAnimPosition(SlotName, ChannelIndex, CurrentAnimName, AnimPos, !bSkipAnimNotifiers, TRUE, bEnableRootMotion);
+#if UE3_RETAIL_NATIVE_LOOKUP
+							SendAnimPosition(CurrentAnimName, AnimPos, TRUE, TRUE);
+#else
+							SendAnimPosition(CurrentAnimName, AnimPos, !bSkipAnimNotifiers, TRUE);
+#endif
 						}
 					}
 					// If we failed to find the sequence, just use simpler method.
@@ -9254,7 +9734,11 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 					{
 						if( CurrentAnimName != NAME_None )
 						{
-							Actor->eventSetAnimPosition(SlotName, ChannelIndex, CurrentAnimName, ((ToTime - CurrentSeqStart) * CurrentRate) + CurrentStartOffset, !bSkipAnimNotifiers, TRUE, bEnableRootMotion);
+#if UE3_RETAIL_NATIVE_LOOKUP
+							SendAnimPosition(CurrentAnimName, ((ToTime - CurrentSeqStart) * CurrentRate) + CurrentStartOffset, TRUE, TRUE);
+#else
+							SendAnimPosition(CurrentAnimName, ((ToTime - CurrentSeqStart) * CurrentRate) + CurrentStartOffset, !bSkipAnimNotifiers, TRUE);
+#endif
 						}
 					}
 				}
@@ -9277,7 +9761,11 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 					{
 						// if Current Animation Position == StartOffset, that means we clear all PreviousTime and new Time, 
 						// jump there - bFireNotifier == FALSE will clear PreviousTime and CurrentTime to match
-						Actor->eventSetAnimPosition(SlotName, ChannelIndex, CurrentAnimName, AnimPos, (AnimPos != CurrentStartOffset)?!bSkipAnimNotifiers:FALSE , FALSE, bEnableRootMotion);
+#if UE3_RETAIL_NATIVE_LOOKUP
+						SendAnimPosition(CurrentAnimName, AnimPos, TRUE, FALSE);
+#else
+						SendAnimPosition(CurrentAnimName, AnimPos, (AnimPos != CurrentStartOffset)?!bSkipAnimNotifiers:FALSE , FALSE);
+#endif
 					}
 				}
 
@@ -9295,7 +9783,7 @@ void UInterpTrackAnimControl::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* T
 
 					if( SeqKey.AnimSeqName != NAME_None )
 					{
-						Actor->eventSetAnimPosition(SlotName, ChannelIndex, SeqKey.AnimSeqName, Position, FALSE, SeqKey.bLooping, bEnableRootMotion);
+						SendAnimPosition(SeqKey.AnimSeqName, Position, FALSE, SeqKey.bLooping);
 					}
 				}
 			}
@@ -9423,13 +9911,19 @@ INT UInterpTrackAnimControl::CalcChannelIndex()
 		}
 
 		// If not this track, but has same slot name, increment ChannelIndex
-		if(AnimTrack && !AnimTrack->IsDisabled() && AnimTrack->SlotName == SlotName)
+		if (AnimTrack && AnimTrack->SlotName == SlotName
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			&& !AnimTrack->IsDisabled()
+#endif
+			)
 		{
 			ChannelIndex++;
 		}
 	}
 
-	check(FALSE && "AnimControl Track Not Found In It's Group!"); // Should not reach here!
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	check(FALSE && "AnimControl Track Not Found In Its Group!");
+#endif
 	return 0;
 }
 
@@ -9447,14 +9941,16 @@ const FString UInterpTrackAnimControl::GetEdHelperClassName() const
 /** Initialise this Track instance. Called in-game before doing any interpolation. */
 void UInterpTrackInstAnimControl::InitTrackInst(UInterpTrack* Track)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::InitTrackInst( Track );
+#endif
 
 	UInterpGroupInst* GrInst = CastChecked<UInterpGroupInst>( GetOuter() );
 	USeqAct_Interp* Seq = CastChecked<USeqAct_Interp>( GrInst->GetOuter() );
 
 	LastUpdatePosition = Seq->Position;
 
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_NATIVE_LOOKUP
 	AActor * GrActor = GetGroupActor();
 	if (GrActor)
 	{
@@ -9464,6 +9960,7 @@ void UInterpTrackInstAnimControl::InitTrackInst(UInterpTrack* Track)
 #endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Terminate this Track instance. Called in-game after interpolation. */
 void UInterpTrackInstAnimControl::TermTrackInst(UInterpTrack* Track)
 {
@@ -9514,6 +10011,7 @@ void UInterpTrackInstAnimControl::TermTrackInst(UInterpTrack* Track)
 	Super::TermTrackInst( Track );
 }
 
+#endif
 /*-----------------------------------------------------------------------------
 	UInterpTrackSound
 -----------------------------------------------------------------------------*/
@@ -9683,8 +10181,12 @@ void UInterpTrackSound::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst,
 		APlayerController* PC = Cast< APlayerController >( Actor );
 		if( PC != NULL )
 		{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			if (!PC->IsLocalPlayerController())
+#else
 			USeqAct_Interp* Interp = CastChecked<USeqAct_Interp>(TrInst->GetOuter()->GetOuter());
 			if (!PC->IsLocalPlayerController() || (Interp->PreferredSplitScreenNum == 0 && GEngine->GamePlayers.FindItemIndex(Cast<ULocalPlayer>(PC->Player)) > 0))
+#endif
 			{
 				// The director track is trying to play audio for a non-local client's player, or a player beyond the first
 				// of a splitscreen matinee that plays for all players.  This is probably not
@@ -9979,6 +10481,7 @@ void UInterpTrackInstFloatParticleParam::RestoreActorState(UInterpTrack* Track)
 	Emitter->ParticleSystemComponent->SetFloatParameter( ParamTrack->ParamName, ResetFloat );
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** helper for PreSave() of the material tracks, since there's no material track base class */
 static void PreSaveMaterialParamTrack(UInterpTrack* Track, TArray<FMaterialReferenceList>& Materials)
 {
@@ -10238,7 +10741,8 @@ void UInterpTrackFloatMaterialParam::PostEditChangeProperty(FPropertyChangedEven
 	PostEditChangeMaterialParamTrack();
 }
 
-/** Add a new keyframe at the speicifed time. Returns index of new keyframe. */
+#endif
+
 INT UInterpTrackFloatMaterialParam::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode)
 {
 	INT NewKeyIndex = FloatTrack.AddPoint( Time, 0.f );
@@ -10265,6 +10769,13 @@ void UInterpTrackFloatMaterialParam::PreviewUpdateTrack(FLOAT NewPosition, UInte
 */
 void UInterpTrackFloatMaterialParam::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst, UBOOL bJump)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(TrInst->GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		Actor->MatInst->SetScalarParameterValue(ParamName, FloatTrack.Eval(NewPosition, 0.f));
+	}
+#else
 	FLOAT NewFloatValue = FloatTrack.Eval(NewPosition, 0.f);
 	UInterpTrackInstFloatMaterialParam* ParamTrackInst = Cast<UInterpTrackInstFloatMaterialParam>(TrInst);
 	if (ParamTrackInst != NULL)
@@ -10280,8 +10791,33 @@ void UInterpTrackFloatMaterialParam::UpdateTrack(FLOAT NewPosition, UInterpTrack
 			}
 		}
 	}
+#endif
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UInterpTrackInstFloatMaterialParam::SaveActorState(UInterpTrack* Track)
+{
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		const FName ParamName = CastChecked<UInterpTrackFloatMaterialParam>(Track)->ParamName;
+		if (!Actor->MatInst->GetScalarParameterValue(ParamName, ResetFloat))
+		{
+			ResetFloat = 0.f;
+		}
+	}
+}
+
+void UInterpTrackInstFloatMaterialParam::RestoreActorState(UInterpTrack* Track)
+{
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		const FName ParamName = CastChecked<UInterpTrackFloatMaterialParam>(Track)->ParamName;
+		Actor->MatInst->SetScalarParameterValue(ParamName, ResetFloat);
+	}
+}
+#else
 void UInterpTrackFloatMaterialParam::PostDuplicate()
 {
 	for (INT MaterialIndex = 0; MaterialIndex < Materials.Num(); ++MaterialIndex )
@@ -10521,7 +11057,8 @@ void UInterpTrackVectorMaterialParam::PostEditChangeProperty(FPropertyChangedEve
 	PostEditChangeMaterialParamTrack();
 }
 
-/** Add a new keyframe at the speicifed time. Returns index of new keyframe. */
+#endif
+
 INT UInterpTrackVectorMaterialParam::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode)
 {
 	INT NewKeyIndex = VectorTrack.AddPoint( Time, FVector(0.f) );
@@ -10548,6 +11085,14 @@ void UInterpTrackVectorMaterialParam::PreviewUpdateTrack(FLOAT NewPosition, UInt
 */
 void UInterpTrackVectorMaterialParam::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst, UBOOL bJump)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(TrInst->GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		const FVector Value = VectorTrack.Eval(NewPosition, FVector(0.f));
+		Actor->MatInst->SetVectorParameterValue(ParamName, FLinearColor(Value.X, Value.Y, Value.Z, 1.f));
+	}
+#else
 	FVector NewFloatValue = VectorTrack.Eval(NewPosition, FVector(0.f));
 	FLinearColor NewLinearColor(NewFloatValue.X, NewFloatValue.Y, NewFloatValue.Z);
 	UInterpTrackInstVectorMaterialParam* ParamTrackInst = Cast<UInterpTrackInstVectorMaterialParam>(TrInst);
@@ -10564,8 +11109,32 @@ void UInterpTrackVectorMaterialParam::UpdateTrack(FLOAT NewPosition, UInterpTrac
 			}
 		}
 	}
+#endif
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UInterpTrackInstVectorMaterialParam::SaveActorState(UInterpTrack* Track)
+{
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		const FName ParamName = CastChecked<UInterpTrackVectorMaterialParam>(Track)->ParamName;
+		FLinearColor Value;
+		ResetVector = Actor->MatInst->GetVectorParameterValue(ParamName, Value)
+			? FVector(Value.R, Value.G, Value.B) : FVector(0.f);
+	}
+}
+
+void UInterpTrackInstVectorMaterialParam::RestoreActorState(UInterpTrack* Track)
+{
+	AMaterialInstanceActor* Actor = Cast<AMaterialInstanceActor>(GetGroupActor());
+	if (Actor && Actor->MatInst)
+	{
+		const FName ParamName = CastChecked<UInterpTrackVectorMaterialParam>(Track)->ParamName;
+		Actor->MatInst->SetVectorParameterValue(ParamName, FLinearColor(ResetVector.X, ResetVector.Y, ResetVector.Z, 1.f));
+	}
+}
+#else
 void UInterpTrackVectorMaterialParam::PostDuplicate()
 {
 	for (INT MaterialIndex = 0; MaterialIndex < Materials.Num(); ++MaterialIndex )
@@ -10850,6 +11419,8 @@ void UInterpTrackInstVectorMaterialParam::RestoreActorState(UInterpTrack* Track)
 	}
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	UInterpTrackColorScale
 -----------------------------------------------------------------------------*/
@@ -10968,161 +11539,182 @@ INT UInterpTrackFaceFX::AddKeyframe(FLOAT Time, UInterpTrackInst* TrInst, EInter
  */
 FLOAT UInterpTrackFaceFX::GetTrackEndTime() const
 {
-	FLOAT EndTime = 0.0f;
-
-	if( FaceFXSeqs.Num() )
+	if (FaceFXSeqs.Num())
 	{
-		const FFaceFXTrackKey& Key = FaceFXSeqs(FaceFXSeqs.Num()-1);
-
-#if WITH_FACEFX
-		if(CachedActorFXAsset)
+		const FFaceFXTrackKey& Key = FaceFXSeqs.Last();
+		FLOAT Duration;
+		if (GetFaceFXClipDuration(Key, Duration))
 		{
-			// Get the FxActor
-			FxActor* fActor = CachedActorFXAsset->GetFxActor();
+			return Key.StartTime + Duration;
+		}
+	}
+	return 0.f;
+}
 
-			// Find the Group by name
-			FxSize GroupIndex = fActor->FindAnimGroup(TCHAR_TO_ANSI(*(Key.FaceFXGroupName)));
-
-			if(FxInvalidIndex != GroupIndex)
+UBOOL UInterpTrackFaceFX::GetFaceFXClipDuration(const FFaceFXTrackKey& Key, FLOAT& OutDuration) const
+{
+	if (CachedActorFXAsset)
+	{
+#if UE3_RETAIL_OPEN_FACEFX
+		const UE3::FaceFX::FActor* Actor = UE3::FaceFX::GetRetailActor(*CachedActorFXAsset);
+		if (Actor)
+		{
+			UFaceFXAnimSet* MountedSet;
+			const UE3::FaceFX::FAnim* Anim = UE3::FaceFX::FindRetailAnim(*CachedActorFXAsset, *Actor,
+				TCHAR_TO_ANSI(*Key.FaceFXGroupName), TCHAR_TO_ANSI(*Key.FaceFXSeqName), MountedSet);
+			if (Anim)
 			{
-				FxAnimGroup& fGroup = fActor->GetAnimGroup(GroupIndex);
-
-				// Find the animation by name
-				FxSize SeqIndex = fGroup.FindAnim(TCHAR_TO_ANSI(*(Key.FaceFXSeqName)));
-				if(FxInvalidIndex != SeqIndex)
-				{
-					const FxAnim& fAnim = fGroup.GetAnim(SeqIndex);
-
-					// The track end time is the duration of the last Face FX animation 
-					EndTime = Key.StartTime + fAnim.GetDuration();
-				}
+				FLOAT Start, End;
+				Anim->GetTimeRange(Start, End);
+				OutDuration = End - Start;
+				return TRUE;
+			}
+		}
+#elif WITH_FACEFX_SDK
+		FxActor* Actor = CachedActorFXAsset->GetFxActor();
+		const FxSize GroupIndex = Actor->FindAnimGroup(TCHAR_TO_ANSI(*Key.FaceFXGroupName));
+		if (GroupIndex != FxInvalidIndex)
+		{
+			FxAnimGroup& Group = Actor->GetAnimGroup(GroupIndex);
+			const FxSize AnimIndex = Group.FindAnim(TCHAR_TO_ANSI(*Key.FaceFXSeqName));
+			if (AnimIndex != FxInvalidIndex)
+			{
+				OutDuration = Group.GetAnim(AnimIndex).GetDuration();
+				return TRUE;
 			}
 		}
 #endif
 	}
-
-	return EndTime;
+	return FALSE;
 }
 
-
-void UInterpTrackFaceFX::GetSeqInfoForTime( FLOAT InTime, FString& OutGroupName, FString& OutSeqName, FLOAT& OutPosition, FLOAT& OutSeqStart, USoundCue*& OutSoundCue)
+void UInterpTrackFaceFX::GetSeqInfoForTime(FLOAT InTime, FString& OutGroupName, FString& OutSeqName,
+	FLOAT& OutPosition, FLOAT& OutSeqStart
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, USoundCue*& OutSoundCue
+#endif
+)
 {
-	// If no keys, or before first key, return no sequence.
-	if(FaceFXSeqs.Num() == 0 || InTime <= FaceFXSeqs(0).StartTime)
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	OutSoundCue = NULL;
+#endif
+
+	if (!FaceFXSeqs.Num() ||
+#if UE3_RETAIL_NATIVE_LOOKUP
+		InTime < FaceFXSeqs(0).StartTime
+#else
+		InTime <= FaceFXSeqs(0).StartTime
+#endif
+		)
 	{
-		OutGroupName = FString(TEXT(""));
-		OutSeqName = FString(TEXT(""));
+		OutGroupName.Empty();
+		OutSeqName.Empty();
 		OutPosition = 0.f;
 		OutSeqStart = 0.f;
-		OutSoundCue = NULL;
+		return;
 	}
-	else
+
+	INT KeyIndex = 0;
+	while (KeyIndex + 1 < FaceFXSeqs.Num() && FaceFXSeqs(KeyIndex + 1).StartTime <= InTime)
 	{
-		// Find index of sequence we are 'within' at the current time.
-		INT i=0; for( i=0; i<FaceFXSeqs.Num()-1 && FaceFXSeqs(i+1).StartTime <= InTime; i++);
-
-		OutGroupName = FaceFXSeqs(i).FaceFXGroupName;
-		OutSeqName = FaceFXSeqs(i).FaceFXSeqName;
-		OutSeqStart = FaceFXSeqs(i).StartTime;
-		OutPosition = InTime - FaceFXSeqs(i).StartTime;
-
-		// Grab the sound cue reference from the track instance key array
-		OutSoundCue = NULL;
-		if( FaceFXSoundCueKeys.IsValidIndex( i ) )
-		{
-			OutSoundCue = FaceFXSoundCueKeys( i ).FaceFXSoundCue;
-		}
+		++KeyIndex;
 	}
+	const FFaceFXTrackKey& Key = FaceFXSeqs(KeyIndex);
+	OutGroupName = Key.FaceFXGroupName;
+	OutSeqName = Key.FaceFXSeqName;
+	OutSeqStart = Key.StartTime;
+	OutPosition = InTime - Key.StartTime;
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	if (FaceFXSoundCueKeys.IsValidIndex(KeyIndex))
+	{
+		OutSoundCue = FaceFXSoundCueKeys(KeyIndex).FaceFXSoundCue;
+	}
+#endif
 }
 
-/** 
-*	Function which actually updates things based on the new position in the track. 
-*  This is called in the editor, when scrubbing/previewing etc.
-*/
-void UInterpTrackFaceFX::PreviewUpdateTrack(FLOAT NewPosition, class UInterpTrackInst* TrInst)
+void UInterpTrackFaceFX::PreviewUpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst)
 {
 	AActor* Actor = TrInst->GetGroupActor();
-	if(!Actor)
+	if (!Actor)
 	{
 		return;
 	}
 
-	// If we are in proper playback, we use FaceFX to drive animation like in the game
-	UInterpGroupInst* GrInst = CastChecked<UInterpGroupInst>( TrInst->GetOuter() );
-	USeqAct_Interp* Seq = CastChecked<USeqAct_Interp>( GrInst->GetOuter() );
-	if(Seq->bIsPlaying)
+	const UInterpGroupInst* Group = CastChecked<UInterpGroupInst>(TrInst->GetOuter());
+	const USeqAct_Interp* Sequence = CastChecked<USeqAct_Interp>(Group->GetOuter());
+	if (Sequence->bIsPlaying)
 	{
 		UpdateTrack(NewPosition, TrInst, FALSE);
-		Actor->PreviewUpdateFaceFX(FALSE, FString(TEXT("")), FString(TEXT("")), 0.f);
+		Actor->PreviewUpdateFaceFX(FALSE, TEXT(""), TEXT(""), 0.f);
 	}
-	// If scrubbing - force to a particular frame
 	else
 	{
 		FString GroupName, SeqName;
-		FLOAT Position, StartPos;
-		USoundCue* SoundCue = NULL;
-		GetSeqInfoForTime( NewPosition, GroupName, SeqName, Position, StartPos, SoundCue );
-
+		FLOAT Position, StartTime;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		GetSeqInfoForTime(NewPosition, GroupName, SeqName, Position, StartTime);
+		Actor->PreviewUpdateFaceFX(TRUE, GroupName, SeqName, NewPosition);
+#else
+		USoundCue* SoundCue;
+		GetSeqInfoForTime(NewPosition, GroupName, SeqName, Position, StartTime, SoundCue);
 		Actor->PreviewUpdateFaceFX(TRUE, GroupName, SeqName, Position);
-
-		UInterpTrackInstFaceFX* FaceFXTrInst = CastChecked<UInterpTrackInstFaceFX>(TrInst);
-		FaceFXTrInst->LastUpdatePosition = NewPosition;
-
-		// If the user scrubbed, then it's technically no longer the "first update"
-		FaceFXTrInst->bFirstUpdate = FALSE;
+		UInterpTrackInstFaceFX* Instance = CastChecked<UInterpTrackInstFaceFX>(TrInst);
+		Instance->LastUpdatePosition = NewPosition;
+		Instance->bFirstUpdate = FALSE;
+#endif
 	}
 }
 
-/** 
-*	Function which actually updates things based on the new position in the track. 
-*  This is called in the game, when USeqAct_Interp is ticked
-*  @param bJump	Indicates if this is a sudden jump instead of a smooth move to the new position.
-*/
 void UInterpTrackFaceFX::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* TrInst, UBOOL bJump)
 {
 	AActor* Actor = TrInst->GetGroupActor();
-	if(!Actor)
+	if (!Actor)
 	{
 		return;
 	}
 
-	UInterpTrackInstFaceFX* FaceFXTrInst = CastChecked<UInterpTrackInstFaceFX>(TrInst);
-
-	// Only play facefx if we are playing Matinee forwards, and not jumping.
-	if(NewPosition > FaceFXTrInst->LastUpdatePosition && !bJump)
+	UInterpTrackInstFaceFX* Instance = CastChecked<UInterpTrackInstFaceFX>(TrInst);
+	if (!bJump && NewPosition > Instance->LastUpdatePosition)
 	{
-		FLOAT DummyPos, OldPos;
-		FString OldGroupName, OldSeqName;
-		USoundCue* OldSoundCue = NULL;
-		GetSeqInfoForTime( FaceFXTrInst->LastUpdatePosition, OldGroupName, OldSeqName, DummyPos, OldPos, OldSoundCue );
+		FString OldGroup, OldSequence, NewGroup, NewSequence;
+		FLOAT Position, OldStart, NewStart;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		GetSeqInfoForTime(Instance->LastUpdatePosition, OldGroup, OldSequence, Position, OldStart);
+		GetSeqInfoForTime(NewPosition, NewGroup, NewSequence, Position, NewStart);
+#else
+		USoundCue* OldCue;
+		USoundCue* NewCue;
+		GetSeqInfoForTime(Instance->LastUpdatePosition, OldGroup, OldSequence, Position, OldStart, OldCue);
+		GetSeqInfoForTime(NewPosition, NewGroup, NewSequence, Position, NewStart, NewCue);
+#endif
 
-		FLOAT NewPos;
-		FString NewGroupName, NewSeqName;
-		USoundCue* NewSoundCue = NULL;
-		GetSeqInfoForTime( NewPosition, NewGroupName, NewSeqName, DummyPos, NewPos, NewSoundCue );
-
-		// If this is the first update and we have a valid sequence name, or the sequence has changed, tell the FaceFX animation to play
-		if((FaceFXTrInst->bFirstUpdate && NewSeqName != TEXT("") ) ||
-			NewGroupName != OldGroupName ||
-			NewSeqName != OldSeqName ||
-			NewPos != OldPos ||
-			NewSoundCue != OldSoundCue)
+		if ((Instance->bFirstUpdate && NewSequence.Len() != 0) ||
+			NewGroup != OldGroup || NewSequence != OldSequence || NewStart != OldStart
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			|| NewCue != OldCue
+#endif
+			)
 		{
-			// Because we can't call script events from Matinee, if we are in matinee, use C++ version of function
-			if(GIsEditor && !GWorld->HasBegunPlay())
+			if (GIsEditor && !GWorld->HasBegunPlay())
 			{
-				Actor->PreviewActorPlayFaceFX(NewGroupName, NewSeqName, NewSoundCue);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				Actor->PreviewActorPlayFaceFX(NewGroup, NewSequence, NULL);
+#else
+				Actor->PreviewActorPlayFaceFX(NewGroup, NewSequence, NewCue);
+#endif
 			}
 			else
 			{
-				Actor->eventPlayActorFaceFXAnim(NULL, NewGroupName, NewSeqName, NewSoundCue);
+#if UE3_RETAIL_NATIVE_LOOKUP
+				Actor->eventPlayActorFaceFXAnim(NULL, NewGroup, NewSequence);
+#else
+				Actor->eventPlayActorFaceFXAnim(NULL, NewGroup, NewSequence, NewCue);
+#endif
 			}
-
-			FaceFXTrInst->bFirstUpdate = FALSE;
+			Instance->bFirstUpdate = FALSE;
 		}
 	}
-
-	FaceFXTrInst->LastUpdatePosition = NewPosition;
+	Instance->LastUpdatePosition = NewPosition;
 }
 
 /** Stop playing the FaceFX animation on the Actor when we hit stop in Matinee. */
@@ -11157,11 +11749,12 @@ void UInterpTrackFaceFX::PostEditChangeProperty(FPropertyChangedEvent& PropertyC
 }
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Updates references to sound cues for all of this track's FaceFX animation keys.  Should be called at
     load time in the editor as well as whenever the track's data is changed. */
 void UInterpTrackFaceFX::UpdateFaceFXSoundCueReferences( UFaceFXAsset* FaceFXAsset )
 {
-#if WITH_FACEFX
+#if WITH_FACEFX_SDK
 	using namespace OC3Ent;
 	using namespace Face;
 
@@ -11226,6 +11819,7 @@ void UInterpTrackFaceFX::UpdateFaceFXSoundCueReferences( UFaceFXAsset* FaceFXAss
 
 
 
+#endif
 /*-----------------------------------------------------------------------------
 	UInterpTrackInstFaceFX
 -----------------------------------------------------------------------------*/
@@ -11233,7 +11827,9 @@ void UInterpTrackFaceFX::UpdateFaceFXSoundCueReferences( UFaceFXAsset* FaceFXAss
 /** Initialise this Track instance. Called in-game before doing any interpolation. */
 void UInterpTrackInstFaceFX::InitTrackInst(UInterpTrack* Track)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::InitTrackInst( Track );
+#endif
 
 	UInterpGroupInst* GrInst = CastChecked<UInterpGroupInst>( GetOuter() );
 	USeqAct_Interp* Seq = CastChecked<USeqAct_Interp>( GrInst->GetOuter() );
@@ -11266,11 +11862,13 @@ void UInterpTrackInstFaceFX::InitTrackInst(UInterpTrack* Track)
 					Asset->MountFaceFXAnimSet(Set);
 				}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				if( GIsEditor && !GWorld->HasBegunPlay() )
 				{
 					// Now that we've mounted our anim sets, we'll make sure sound cue references are up to date
 					FaceFXTrack->UpdateFaceFXSoundCueReferences( Asset );
 				}
+#endif
 			}
 		}
 	}
@@ -11297,7 +11895,9 @@ void UInterpTrackInstFaceFX::TermTrackInst(UInterpTrack* Track)
 		}
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	Super::TermTrackInst( Track );
+#endif
 }
 
 /** Get a ref to the FaceFXAsset that is being used by the Actor. */
@@ -11315,9 +11915,11 @@ void UInterpTrackInstFaceFX::SaveActorState(UInterpTrack* Track)
 /** On closing Matinee, clear any FaceFX animation on the Actor. */
 void UInterpTrackInstFaceFX::RestoreActorState(UInterpTrack* Track)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Make sure sound cue references are up to date before exiting Matinee
 	UInterpTrackFaceFX* FaceFXTrack = CastChecked<UInterpTrackFaceFX>(Track);
 	FaceFXTrack->UpdateFaceFXSoundCueReferences( FaceFXTrack->CachedActorFXAsset );
+#endif
 
 
 	AActor* Actor = GetGroupActor();
@@ -11427,6 +12029,7 @@ void UInterpTrackInstSkelControlScale::RestoreActorState(UInterpTrack* Track)
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
 	UInterpTrackSkelControlStrength
 -----------------------------------------------------------------------------*/
@@ -11519,8 +12122,7 @@ void UInterpTrackInstSkelControlStrength::TermTrackInst(UInterpTrack* Track)
 
 	Super::TermTrackInst( Track );
 }
-
-
+#endif
 /*-----------------------------------------------------------------------------
 	UInterpTrackAudioMaster
 -----------------------------------------------------------------------------*/
@@ -11608,6 +12210,7 @@ void UInterpTrackInstAudioMaster::TermTrackInst(UInterpTrack* Track)
 
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /*-----------------------------------------------------------------------------
 	UInterpTrackVisibility
 -----------------------------------------------------------------------------*/
@@ -11761,8 +12364,10 @@ void UInterpTrackVisibility::UpdateTrack(FLOAT NewPosition, UInterpTrackInst* Tr
 				if( Actor != NULL )
 				{
 					// Make sure the key's condition is satisfied
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					if( !( VisibilityKey.ActiveCondition == EVTC_GoreEnabled && !Seq->bShouldShowGore ) &&
 						!( VisibilityKey.ActiveCondition == EVTC_GoreDisabled && Seq->bShouldShowGore ) )
+#endif
 					{
 						if( VisibilityKey.Action == EVTA_Show )
 						{
@@ -11840,11 +12445,10 @@ void UInterpTrackInstVisibility::InitTrackInst(UInterpTrack* Track)
 {
 	Super::InitTrackInst( Track );
 }
+#endif
 
 
-
-
-
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
 	UInterpTrackParticleReplay
 -----------------------------------------------------------------------------*/
@@ -12127,6 +12731,8 @@ void UInterpTrackInstParticleReplay::RestoreActorState(UInterpTrack* Track)
 	}
 }
 
+#endif
+
 /** GetNetPriority()
 Increase net priority for interpactor on which viewer is based.
 
@@ -12135,6 +12741,7 @@ Increase net priority for interpactor on which viewer is based.
 @param Time			Time since actor was last replicated
 @returns			Priority of this actor for replication
 */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FLOAT AInterpActor::GetNetPriority(const FVector& ViewPos, const FVector& ViewDir, APlayerController* Viewer, UActorChannel* InChannel, FLOAT Time, UBOOL bLowBandwidth)
 {
 	if ( Viewer && Viewer->ViewTarget && Viewer->ViewTarget->Base == this )
@@ -12146,8 +12753,10 @@ FLOAT AInterpActor::GetNetPriority(const FVector& ViewPos, const FVector& ViewDi
 		return Super::GetNetPriority(ViewPos, ViewDir, Viewer, InChannel, Time, bLowBandwidth);
 	}
 }
+#endif
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /****************************************/
 /** InterpGroupAI : Group for AI		*/
 /****************************************/
@@ -12732,7 +13341,10 @@ void UInterpGroupAI::UpdateGroup(FLOAT NewPosition, UInterpGroupInst* GrInst, UB
 
 	Super::UpdateGroup( NewPosition, GrInst, bPreview, bJump );
 }
+#endif
 
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /*-----------------------------------------------------------------------------
 	UInterpTrackInstHeadTracking
 -----------------------------------------------------------------------------*/
@@ -13164,9 +13776,11 @@ void UInterpTrackInstHeadTracking::AddReferencedObjects( TArray<UObject*>& Objec
 	}
 }
 
+#endif
+
 void UInterpGroupCamera::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 	if (PropertyChangedEvent.Property->GetName() == TEXT("PreviewAnimSets"))
 	{
@@ -13219,3 +13833,65 @@ void UInterpGroupCamera::PostEditChangeProperty(FPropertyChangedEvent& PropertyC
 
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 }
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+static_assert(sizeof(UInterpFilter) == 0x48);
+static_assert(sizeof(UInterpFilter_Classes) == 0x4c);
+static_assert(offsetof(UInterpFilter_Classes, ClassToFilterBy) == 0x48);
+static_assert(sizeof(UInterpFilter_Custom) == 0x54);
+static_assert(sizeof(UInterpTrackFloatMaterialParam) == 0x74);
+static_assert(sizeof(UInterpTrackVectorMaterialParam) == 0x74);
+static_assert(offsetof(UInterpTrackFloatMaterialParam, ParamName) == 0x6c);
+static_assert(offsetof(UInterpTrackVectorMaterialParam, ParamName) == 0x6c);
+static_assert(sizeof(UInterpTrackInstFloatMaterialParam) == 0x40);
+static_assert(sizeof(UInterpTrackInstVectorMaterialParam) == 0x48);
+static_assert(offsetof(UInterpTrackInstFloatMaterialParam, ResetFloat) == 0x3c);
+static_assert(offsetof(UInterpTrackInstVectorMaterialParam, ResetVector) == 0x3c);
+static_assert(sizeof(UInterpTrackInstFloatProp) == 0x4c);
+static_assert(offsetof(UInterpTrackInstFloatProp, FloatProp) == 0x44);
+static_assert(offsetof(UInterpTrackInstFloatProp, ResetFloat) == 0x48);
+static_assert(sizeof(UInterpTrackInstToggle) == 0x44);
+static_assert(offsetof(UInterpTrackInstToggle, Action) == 0x3c);
+static_assert(offsetof(UInterpTrackInstToggle, LastUpdatePosition) == 0x40);
+static_assert(sizeof(UInterpTrackColorProp) == 0x74);
+static_assert(sizeof(UInterpTrackFloatParticleParam) == 0x74);
+static_assert(sizeof(UInterpTrackFloatProp) == 0x74);
+static_assert(sizeof(UInterpTrackMove) == 0x9c);
+static_assert(sizeof(UInterpTrackSkelControlScale) == 0x74);
+static_assert(sizeof(UInterpTrackToggle) == 0x68);
+static_assert(sizeof(UInterpTrackVectorBase) == 0x6c);
+static_assert(sizeof(UInterpTrackVectorProp) == 0x74);
+static_assert(sizeof(UInterpTrackInstColorProp) == 0x4c);
+static_assert(sizeof(UInterpTrackInstFloatParticleParam) == 0x40);
+static_assert(sizeof(UInterpTrackInstMove) == 0xb0);
+static_assert(sizeof(UInterpTrackInstProperty) == 0x44);
+static_assert(sizeof(UInterpTrackInstSkelControlScale) == 0x3c);
+static_assert(sizeof(UInterpTrackInstVectorProp) == 0x54);
+
+UClass* StaticClassInterpFilter() { return UInterpFilter::StaticClass(); }
+UClass* StaticClassInterpFilter_Classes() { return UInterpFilter_Classes::StaticClass(); }
+UClass* StaticClassInterpTrackFloatMaterialParam() { return UInterpTrackFloatMaterialParam::StaticClass(); }
+UClass* StaticClassInterpTrackInstFloatMaterialParam() { return UInterpTrackInstFloatMaterialParam::StaticClass(); }
+UClass* StaticClassInterpTrackVectorMaterialParam() { return UInterpTrackVectorMaterialParam::StaticClass(); }
+UClass* StaticClassInterpTrackInstVectorMaterialParam() { return UInterpTrackInstVectorMaterialParam::StaticClass(); }
+UClass* StaticClassInterpTrackInstFloatProp() { return UInterpTrackInstFloatProp::StaticClass(); }
+UClass* StaticClassInterpTrackInstToggle() { return UInterpTrackInstToggle::StaticClass(); }
+UClass* StaticClassInterpFilter_Custom() { return UInterpFilter_Custom::StaticClass(); }
+UClass* StaticClassInterpTrackColorProp() { return UInterpTrackColorProp::StaticClass(); }
+UClass* StaticClassInterpTrackFloatParticleParam() { return UInterpTrackFloatParticleParam::StaticClass(); }
+UClass* StaticClassInterpTrackFloatProp() { return UInterpTrackFloatProp::StaticClass(); }
+UClass* StaticClassInterpTrackMove() { return UInterpTrackMove::StaticClass(); }
+UClass* StaticClassInterpTrackSkelControlScale() { return UInterpTrackSkelControlScale::StaticClass(); }
+UClass* StaticClassInterpTrackToggle() { return UInterpTrackToggle::StaticClass(); }
+UClass* StaticClassInterpTrackVectorBase() { return UInterpTrackVectorBase::StaticClass(); }
+UClass* StaticClassInterpTrackVectorProp() { return UInterpTrackVectorProp::StaticClass(); }
+UClass* StaticClassInterpTrackInstColorProp() { return UInterpTrackInstColorProp::StaticClass(); }
+UClass* StaticClassInterpTrackInstFloatParticleParam() { return UInterpTrackInstFloatParticleParam::StaticClass(); }
+UClass* StaticClassInterpTrackInstMove() { return UInterpTrackInstMove::StaticClass(); }
+UClass* StaticClassInterpTrackInstProperty() { return UInterpTrackInstProperty::StaticClass(); }
+UClass* StaticClassInterpTrackInstSkelControlScale() { return UInterpTrackInstSkelControlScale::StaticClass(); }
+UClass* StaticClassInterpTrackInstVectorProp() { return UInterpTrackInstVectorProp::StaticClass(); }
+}
+#endif

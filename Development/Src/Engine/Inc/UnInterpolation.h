@@ -90,6 +90,25 @@ public:
 };
 
 
+#if UE3_RETAIL_TD
+class FInterpEdSelKey
+{
+public:
+    FInterpEdSelKey() : Group(NULL), TrackIndex(INDEX_NONE), KeyIndex(INDEX_NONE), UnsnappedPosition(0.f) {}
+    FInterpEdSelKey(class UInterpGroup* InGroup, INT InTrackIndex, INT InKeyIndex)
+        : Group(InGroup), TrackIndex(InTrackIndex), KeyIndex(InKeyIndex), UnsnappedPosition(0.f) {}
+
+    UBOOL operator==(const FInterpEdSelKey& Other) const
+    {
+        return Group == Other.Group && TrackIndex == Other.TrackIndex && KeyIndex == Other.KeyIndex;
+    }
+
+    class UInterpGroup* Group;
+    INT TrackIndex;
+    INT KeyIndex;
+    FLOAT UnsnappedPosition;
+};
+#else
 class FInterpEdSelKey
 {
 public:
@@ -144,8 +163,7 @@ public:
 	INT KeyIndex;
 	FLOAT UnsnappedPosition;
 };
-
-
+#endif
 
 /** Parameters for drawing interp tracks, used by Matinee */
 class FInterpTrackDrawParams
@@ -231,6 +249,7 @@ enum ETrackActiveCondition
 class UInterpTrack : public UObject, public FCurveEdInterface, public FInterpEdInputInterface
 {
 public:
+#if !UE3_RETAIL_TD
 	/** A list of subtracks that belong to this track */
 	TArrayNoInit<UInterpTrack*> SubTracks;
 #if WITH_EDITORONLY_DATA
@@ -239,8 +258,11 @@ public:
 	/** A list of supported tracks that can be a subtrack of this track. */
 	TArrayNoInit<FSupportedSubTrackInfo> SupportedSubTracks;
 #endif // WITH_EDITORONLY_DATA
+#endif
     class UClass* TrackInstClass;
+#if !UE3_RETAIL_TD
 	BYTE ActiveCondition;
+#endif
     FStringNoInit TrackTitle;
     BITFIELD bOnePerGroup:1;
     BITFIELD bDirGroupOnly:1;
@@ -248,11 +270,13 @@ private:
 	BITFIELD bDisableTrack:1;
 public:
 	BITFIELD bIsAnimControlTrack:1;
+#if !UE3_RETAIL_TD
 	BITFIELD bSubTrackOnly:1;
 	BITFIELD bVisible:1;
 	BITFIELD bIsSelected:1;
 	BITFIELD bIsRecording:1;
 	BITFIELD bIsCollapsed:1;
+#endif
 	SCRIPT_ALIGN;
     DECLARE_CLASS_NOEXPORT(UInterpTrack,UObject,0,Engine)
 
@@ -273,6 +297,7 @@ public:
 	/** Add a new keyframe at the speicifed time. Returns index of new keyframe. */
 	virtual INT AddKeyframe( FLOAT Time, class UInterpTrackInst* TrInst, EInterpCurveMode InitInterpMode ) { return INDEX_NONE; }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
      * Adds a keyframe to a child track 
 	 *
@@ -282,10 +307,12 @@ public:
 	 * @param InitInterpMode	The initial interp mode for the keyframe?	 
 	 */
 	virtual INT AddChildKeyframe( class UInterpTrack* ChildTrack, FLOAT Time, UInterpTrackInst* TrackInst, EInterpCurveMode InitInterpMode ) { return INDEX_NONE; }
+#endif
 
 	/** Change the value of an existing keyframe. */
 	virtual void UpdateKeyframe(INT KeyIndex, class UInterpTrackInst* TrInst) {}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
      * Updates a child track keyframe
 	 *
@@ -294,6 +321,7 @@ public:
 	 * @param TrackInst			The track instance of the parent track(this track)
 	 */
 	virtual void UpdateChildKeyframe( class UInterpTrack* ChildTrack, INT KeyIndex, UInterpTrackInst* TrackInst ) {};
+#endif
 
 	/** Change the time position of an existing keyframe. This can change the index of the keyframe - the new index is returned. */
 	virtual INT SetKeyframeTime(INT KeyIndex, FLOAT NewKeyTime, UBOOL bUpdateOrder=true) { return INDEX_NONE; }
@@ -377,6 +405,7 @@ public:
 	/** @return Returns a UObject pointer of this instance if it also inherits from UObject. */
 	virtual UObject* GetUObject() {return this;}
 
+#if !UE3_RETAIL_TD
 	/** 
 	 * Returns the outer group of this track.  If this track is a subtrack, the group of its parent track is returned
 	 */
@@ -398,6 +427,8 @@ public:
 	 * @param	GroupActor	The group actor for the interp track.
 	 */
 	void DisableCameraPostProcessFlags( AActor* GroupActor );
+
+#endif
 
 	/** Returns true if this track has been disabled.  */
 	UBOOL IsDisabled() const { return bDisableTrack; }
@@ -828,7 +859,11 @@ namespace MatineeKeyReduction
 					ControlPoints(ControlPointIndex).Time = OldCurve.Points(I).InVal;
 
 					// Check the interpolation values only the first time the keys are processed.
-					UBOOL SmoothInterpolation = OldCurve.Points(I).InterpMode == CIM_Linear || OldCurve.Points(I).InterpMode == CIM_CurveAuto || OldCurve.Points(I).InterpMode == CIM_CurveAutoClamped || OldCurve.Points(I).InterpMode == CIM_CurveUser;
+					const BYTE Mode = OldCurve.Points(I).InterpMode;
+					UBOOL SmoothInterpolation = Mode == CIM_Linear || Mode == CIM_CurveAuto || Mode == CIM_CurveUser;
+#if !UE3_RETAIL_TD
+					SmoothInterpolation |= Mode == CIM_CurveAutoClamped;
+#endif
 
 					// Possibly that we want to add broken tangents that are equal to the list, but I cannot check for those without having the full 6D data.
 					if ( SmoothInterpolation )
