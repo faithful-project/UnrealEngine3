@@ -11,7 +11,11 @@
  * Warning: Incrementing this effectively requires a content resave!
  * Do not use this version for native serialization backwards compatibility, instead use VER_LATEST_ENGINE/VER_LATEST_ENGINE_LICENSEE.
  */
+#if UE3_RETAIL_TD
+#define STATICMESH_VERSION 16
+#else
 #define STATICMESH_VERSION 18
+#endif
 
 /**
  * FStaticMeshTriangle
@@ -29,11 +33,13 @@ struct FStaticMeshTriangle
 	DWORD		SmoothingMask;
 	INT			NumUVs;
 
+#if !UE3_RETAIL_TD
 	FVector		TangentX[3]; // Tangent, U-direction
 	FVector		TangentY[3]; // Binormal, V-direction
 	FVector		TangentZ[3]; // Normal
 	UBOOL		bOverrideTangentBasis;
 	UBOOL		bExplicitNormals;
+#endif
 
 	/** IMPORTANT: If you add a new member to this structure, remember to update the many places throughout
 	       the source tree that FStaticMeshTriangles are filled with data and copied around!  Because
@@ -163,6 +169,9 @@ struct FStaticMeshFullVertex
 {
 	FPackedNormal TangentX;
 	FPackedNormal TangentZ;
+#if UE3_RETAIL_TD
+	FColor Color;
+#endif
 
 	/**
 	* Serializer
@@ -173,6 +182,9 @@ struct FStaticMeshFullVertex
 	{
 		Ar << TangentX;
 		Ar << TangentZ;
+#if UE3_RETAIL_TD
+		Ar << Color;
+#endif
 	}
 };
 
@@ -237,8 +249,18 @@ struct FStaticMeshBuildVertex
 	FPackedNormal TangentZ;
 	FVector2D UVs[MAX_TEXCOORDS];
 	FColor Color;
+#if !UE3_RETAIL_TD
 	WORD FragmentIndex;
+#endif
 };
+
+#if UE3_RETAIL_TD
+struct FAuthoredStaticRenderLOD
+{
+	TArray<FStaticMeshBuildVertex> Vertices;
+	TArray<INT> Indices;
+};
+#endif
 
 /**
 * Identifies a single chunk of an index buffer
@@ -325,7 +347,9 @@ public:
 	/** only required for fractured meshes */
 	TArray<FFragmentRange> Fragments;
 
+#if !UE3_RETAIL_TD
 	FPlatformStaticMeshData*		PlatformData; // platform-specific data
+#endif
 
 	/** Constructor. */
 	FStaticMeshElement():
@@ -337,8 +361,10 @@ public:
 		NumTriangles(0),
 		MinVertexIndex(0),
 		MaxVertexIndex(0),
-		MaterialIndex(0),
-		PlatformData(NULL)
+		MaterialIndex(0)
+#if !UE3_RETAIL_TD
+		, PlatformData(NULL)
+#endif
 	{}
 
 	FStaticMeshElement(UMaterialInterface* InMaterial,UINT InMaterialIndex):
@@ -350,16 +376,20 @@ public:
 		NumTriangles(0),
 		MinVertexIndex(0),
 		MaxVertexIndex(0),
-		MaterialIndex(InMaterialIndex),
-		PlatformData(NULL)
+		MaterialIndex(InMaterialIndex)
+#if !UE3_RETAIL_TD
+		, PlatformData(NULL)
+#endif
 	{
 		EnableCollision = OldEnableCollision = 1;
 	}
 
+#if !UE3_RETAIL_TD
 	~FStaticMeshElement()
 	{
 		delete PlatformData;
 	}
+#endif
 
 	UBOOL operator==( const FStaticMeshElement& In ) const
 	{
@@ -367,52 +397,7 @@ public:
 	}
 
 	/** Serializer. */
-	friend FArchive& operator<<(FArchive& Ar,FStaticMeshElement& E)
-	{
-		Ar	<< E.Material
-			<< E.EnableCollision
-			<< E.OldEnableCollision
-			<< E.bEnableShadowCasting
-			<< E.FirstIndex
-			<< E.NumTriangles
-			<< E.MinVertexIndex
-			<< E.MaxVertexIndex
-			<< E.MaterialIndex;
-
-		if (Ar.Ver() >= VER_STATICMESH_FRAGMENTINDEX)
-		{
-			Ar << E.Fragments;
-		}
-
-		if (Ar.Ver() >= VER_ADDED_PLATFORMMESHDATA)
-		{
-			if (Ar.IsLoading())
-			{
-				// Load a flag to indicate whether the platform-specific data should be allocated.
-				BYTE LoadPlatformData = 0;
-				Ar << LoadPlatformData;
-				if (LoadPlatformData)
-				{
-					// this should only exist in cooked packages, since the cooker creates the mesh data object
-					FPS3StaticMeshData *PlatformMeshData = new FPS3StaticMeshData;
-					Ar << *PlatformMeshData;
-					E.PlatformData = PlatformMeshData;
-				}
-			}
-			else
-			{
-				BYTE LoadPlatformData = (E.PlatformData != NULL);
-				Ar << LoadPlatformData;
-				if (LoadPlatformData)
-				{
-					FPS3StaticMeshData *PlatformMeshData = (FPS3StaticMeshData*)E.PlatformData;
-					Ar << *PlatformMeshData;
-				}
-			}
-		}
-
-		return Ar;
-	}
+	friend FArchive& operator<<(FArchive& Ar,FStaticMeshElement& E);
 };
 
 /** An interface to the static-mesh vertex data storage type. */
@@ -799,6 +784,20 @@ class FStaticMeshVertexBuffer : public FVertexBuffer
 {
 public:
 
+#if UE3_RETAIL_TD
+	FORCEINLINE FColor& VertexColor(UINT VertexIndex)
+	{
+		checkSlow(VertexIndex < GetNumVertices());
+		return ((FStaticMeshFullVertex*)(Data + VertexIndex * Stride))->Color;
+	}
+
+	FORCEINLINE const FColor& VertexColor(UINT VertexIndex) const
+	{
+		checkSlow(VertexIndex < GetNumVertices());
+		return ((const FStaticMeshFullVertex*)(Data + VertexIndex * Stride))->Color;
+	}
+#endif
+
 	/** Default constructor. */
 	FStaticMeshVertexBuffer();
 
@@ -1001,6 +1000,36 @@ public:
 	friend FArchive& operator<<(FArchive& Ar,FLegacyExtrusionVertexBuffer& VertexBuffer);
 };
 
+#if UE3_RETAIL_TD
+#include "LocalShadowVertexFactory.h"
+#include "ShadowVolumeCache.h"
+
+class FExtrusionVertexBuffer : public FVertexBuffer
+{
+public:
+	FExtrusionVertexBuffer()
+		: VertexData(NULL), Data(NULL), Stride(0), NumVertices(0)
+	{}
+
+	~FExtrusionVertexBuffer();
+	void Serialize(FArchive& Ar);
+	void Init(UINT InNumVertices);
+	void DiscardVertices();
+	void InitRHI();
+
+	UINT GetStride() const { return Stride; }
+	UINT GetNumVertices() const { return NumVertices; }
+
+private:
+	void AllocateData();
+
+	FStaticMeshVertexDataInterface* VertexData;
+	BYTE* Data;
+	UINT Stride;
+	UINT NumVertices;
+};
+#endif
+
 #include "UnkDOP.h"
 
 /**
@@ -1010,6 +1039,20 @@ class FStaticMeshRenderData
 {
 public:
 
+#if UE3_RETAIL_TD
+	FStaticMeshVertexBuffer VertexBuffer;
+	FPositionVertexBuffer PositionVertexBuffer;
+	FExtrusionVertexBuffer ShadowExtrusionVertexBuffer;
+	UINT NumVertices;
+	FRawStaticIndexBuffer IndexBuffer;
+	FRawIndexBuffer WireframeIndexBuffer;
+	TArray<FStaticMeshElement> Elements;
+	TArray<FMeshEdge> Edges;
+	TArray<BYTE> ShadowTriangleDoubleSided;
+	FStaticMeshTriangleBulkData RawTriangles;
+	FLocalVertexFactory VertexFactory;
+	FLocalShadowVertexFactory ShadowVertexFactory;
+#else
 	/** The buffer containing vertex data. */
 	FStaticMeshVertexBuffer VertexBuffer;
 	/** The buffer containing the position vertex data. */
@@ -1035,6 +1078,7 @@ public:
 	/** Resources neede to render the model with PN-AEN */
 	FRawStaticIndexBuffer					AdjacencyIndexBuffer;
 
+#endif
 	/**
 	 * Special serialize function passing the owning UObject along as required by FUntypedBulkData
 	 * serialization.
@@ -1064,7 +1108,13 @@ public:
 	* @param Parent Parent mesh
 	* @param bRemoveDegenerates	Whether to remove degenerate triangles or keep them
 	*/
+#if UE3_RETAIL_TD
+	UBOOL Build(TArray<FkDOPBuildCollisionTriangle<WORD> >& CollisionTriangles, UBOOL bBuildKDOP, class UStaticMesh* Parent,
+		const FAuthoredStaticRenderLOD* Authored);
+	UBOOL GetAuthoredSmoothingMasks(TArray<DWORD>& Masks);
+#else
 	void Build(TArray<FkDOPBuildCollisionTriangle<WORD> >& kDOPBuildTriangles, UBOOL BuildKDop, class UStaticMesh* Parent, UBOOL bSingleTangentSetOverride, UBOOL bRemoveDegenerates, UBOOL bSilent);
+#endif
 
 	/**
 	 * Initialize the LOD's render resources.
@@ -1085,8 +1135,13 @@ public:
 	 */
 	void SetupVertexFactory( FLocalVertexFactory& InOutVertexFactory, UStaticMesh* InParentMesh, FColorVertexBuffer* InOverrideColorVertexBuffer );
 
+#if !UE3_RETAIL_TD
 	// Rendering data.
 	FLocalVertexFactory VertexFactory;
+#endif
+
+private:
+	void SerializeSource(FArchive& Ar, UObject* Owner);
 };
 
 /** Used to expose information in the editor for one section or a particular LOD. */
@@ -1098,8 +1153,10 @@ struct FStaticMeshLODElement
 	/** Whether to enable shadow casting for this section of this LOD. */
 	UBOOL bEnableShadowCasting;
 
+#if !UE3_RETAIL_TD
 	/** Whether or not this element is selected. */
 	UBOOL bSelected;
+#endif
 
 	/** Whether to enable collision for this section of this LOD */
 	BITFIELD bEnableCollision:1;
@@ -1295,6 +1352,35 @@ class UStaticMesh : public UObject
 {
 	DECLARE_CLASS_INTRINSIC(UStaticMesh,UObject,CLASS_SafeReplace|CLASS_CollapseCategories|0,Engine);
 public:
+#if UE3_RETAIL_TD
+	TIndirectArray<FStaticMeshRenderData> LODModels;
+	TArray<FStaticMeshLODInfo> LODInfo;
+	FLOAT LODDistanceRatio;
+	FLOAT LODMaxRange;
+	FRotator ThumbnailAngle;
+	FLOAT ThumbnailDistance;
+	INT LightMapResolution;
+	INT LightMapCoordinateIndex;
+
+	typedef TkDOPTree<class FStaticMeshCollisionDataProvider,WORD> kDOPTreeType;
+	kDOPTreeType kDOPTree;
+	URB_BodySetup* BodySetup;
+	FBoxSphereBounds Bounds;
+	TArray<void*> PhysMesh;
+	TArray<FVector> PhysMeshScale3D;
+
+	UBOOL UseSimpleLineCollision;
+	UBOOL UseSimpleBoxCollision;
+	UBOOL UseSimpleRigidBodyCollision;
+	UBOOL ForceDoubleSidedShadowVolumes;
+	UBOOL UseFullPrecisionUVs;
+	UBOOL bNeedsCPUAccess;
+	UBOOL bDeferredProcessing;
+	INT InternalVersion;
+	TArray<FLOAT> CachedStreamingTextureFactors;
+	FRenderCommandFence ReleaseResourcesFence;
+	INT ElementToIgnoreForTexFactor;
+#else
 	/** Array of LODs, holding their associated rendering and collision data */
 	TIndirectArray<FStaticMeshRenderData>	LODModels;
 	/** Per-LOD information exposed to the editor */
@@ -1319,20 +1405,31 @@ public:
 
 	// Collision data.
 
-//	typedef TkDOPTree<class FStaticMeshCollisionDataProvider,WORD>	kDOPTreeType;
-	typedef TkDOPTreeCompact<class FStaticMeshCollisionDataProvider,WORD>	kDOPTreeType;
-	typedef TkDOPTree<class FStaticMeshCollisionDataProvider,WORD>			LegacykDOPTreeType;
-	kDOPTreeType							kDOPTree;
-	LegacykDOPTreeType*						LegacykDOPTree;  // this is only used temporarily during the loading process, usually NULL
+	typedef TkDOPTreeCompact<class FStaticMeshCollisionDataProvider,WORD> kDOPTreeType;
+	typedef TkDOPTree<class FStaticMeshCollisionDataProvider,WORD> LegacykDOPTreeType;
+	kDOPTreeType kDOPTree;
+	LegacykDOPTreeType* LegacykDOPTree;
 
 	URB_BodySetup*							BodySetup;
 	FBoxSphereBounds						Bounds;
 
+#if UE3_GENERIC_EDITOR
+	struct FEditorCollisionMesh
+	{
+		FVector Scale;
+		struct UE3CollisionGeometry* Geometry;
+	};
+	TArray<FEditorCollisionMesh> EditorCollisionMeshes;
+
+	struct UE3CollisionGeometry* GetEditorRigidGeometry(struct UE3PhysicsScene* Scene, const FVector& Scale);
+	void RefreshEditorRigidGeometry();
+#else
 	/** Array of physics-engine shapes that can be used by multiple StaticMeshComponents. */
 	TArray<void*>							PhysMesh;
 
 	/** Scale of each PhysMesh entry. Arrays should be same size. */
 	TArray<FVector>							PhysMeshScale3D;
+#endif
 
 	// Artist-accessible options.
 
@@ -1418,6 +1515,8 @@ public:
 	/** Unique ID for tracking/caching this mesh during distributed lighting */
 	FGuid LightingGuid;
 
+#endif
+
 	// UObject interface.
 
 	void StaticConstructor();
@@ -1438,13 +1537,17 @@ public:
 	 *
 	 * @return	TRUE if the property can be modified in the editor, otherwise FALSE
 	 */
+#if !UE3_RETAIL_TD
 	virtual UBOOL CanEditChange( const UProperty* InProperty ) const;
+#endif
 
 	virtual void Serialize(FArchive& Ar);
 	virtual void PostLoad();
 	virtual void BeginDestroy();
 	virtual UBOOL IsReadyForFinishDestroy();
+#if !UE3_RETAIL_TD
 	virtual UBOOL Rename( const TCHAR* NewName=NULL, UObject* NewOuter=NULL, ERenameFlags Flags=REN_None );
+#endif
 
 	/**
 	* Used by the cooker to pre-cache the convex data for a given static mesh.  
@@ -1472,7 +1575,9 @@ public:
 	 * Called after duplication & serialization and before PostLoad. Used to e.g. make sure UStaticMesh's UModel
 	 * gets copied as well.
 	 */
+#if !UE3_RETAIL_TD
 	virtual void PostDuplicate();
+#endif
 
 	/**
 	 * Callback used to allow object register its direct object references that are not already covered by
@@ -1484,7 +1589,14 @@ public:
 
 	// UStaticMesh interface.
 
+#if UE3_RETAIL_TD
+	void Build();
+	UBOOL BuildEditableRenderData(const TArray<FAuthoredStaticRenderLOD>* Authored = NULL, UBOOL bRetainCurrentBasis = FALSE);
+	void StripShadowVolumeData();
+	void EndDeferredProcessing();
+#else
 	void Build(UBOOL bSingleTangentSetOverride = FALSE, UBOOL bSilent = FALSE);
+#endif
 
 	/**
 	 * Initialize the static mesh's render resources.
@@ -1512,7 +1624,9 @@ public:
 	/** 
 	 * Returns detailed info to populate listview columns
 	 */
+#if !UE3_RETAIL_TD
 	virtual FString GetDetailedDescription( INT InIndex );
+#endif
 
 	/**
 	 * Returns the size of the object/ resource for display to artists/ LDs in the Editor.
@@ -1527,6 +1641,7 @@ public:
 	/** Returns the size of kDOP tree. */
 	INT GetkDOPTreeSize() const;
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Attempts to load this mesh's high res source static mesh
 	 *
@@ -1697,6 +1812,7 @@ private:
 
 	/** Optimization settings used to simplify mesh LODs. */
 	TArray<FStaticMeshOptimizationSettings> OptimizationSettings;
+#endif
 };
 
 /** Cached vertex information at the time the mesh was painted. */
@@ -1720,6 +1836,13 @@ struct FStaticMeshComponentLODInfo
 	TArray<UShadowMap2D*> ShadowMaps;
 	TArray<UShadowMap1D*> ShadowVertexBuffers;
 	FLightMapRef LightMap;
+#if UE3_RETAIL_TD
+	friend FArchive& operator<<(FArchive& Ar, FStaticMeshComponentLODInfo& LOD)
+	{
+		Ar << LOD.ShadowMaps << LOD.ShadowVertexBuffers << LOD.LightMap;
+		return Ar;
+	}
+#else
 	/**
 	 * 0 if not used, here we take care of the object creation and destruction, OverrideColorVertexBuffer might point to the same FColorVertexBuffer object. 
 	 * The data the pointer points to is accessed by the rendering thread but the RT is not accessing the pointer stored here.
@@ -1829,12 +1952,80 @@ private:
 
 	/** Purposely hidden */
 	FStaticMeshComponentLODInfo &operator=( const FStaticMeshComponentLODInfo &rhs ) { check(0); return *this; }
+#endif
 };
 
 //
 //	UStaticMeshComponent
 //
 
+#if UE3_RETAIL_TD
+class UStaticMeshComponent : public UMeshComponent
+{
+	DECLARE_CLASS_NOEXPORT(UStaticMeshComponent,UMeshComponent,0,Engine);
+public:
+	UStaticMeshComponent();
+
+	INT ForcedLodModel;
+	INT PreviousLODLevel;
+	UStaticMesh* StaticMesh;
+	FColor WireframeColor;
+	BITFIELD bIgnoreInstanceForTextureStreaming:1;
+	BITFIELD bOverrideLightMapResolution:1;
+	INT OverriddenLightMapResolution;
+	INT SubDivisionStepSize;
+	INT MinSubDivisions;
+	INT MaxSubDivisions;
+	BITFIELD bUseSubDivisions:1;
+	TArray<FGuid> IrrelevantLights;
+	TArray<FStaticMeshComponentLODInfo> LODData;
+
+	virtual UBOOL SetStaticMesh(UStaticMesh* NewMesh);
+	virtual INT GetNumElements() const;
+	virtual UMaterialInterface* GetMaterial(INT MaterialIndex) const;
+	virtual UMaterialInterface* GetMaterial(INT MaterialIndex, INT LOD) const;
+	virtual void GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials) const;
+	virtual UBOOL UsesOnlyUnlitMaterials() const;
+	virtual UBOOL GetLightMapResolution(INT& Width, INT& Height) const;
+	virtual void GetLightAndShadowMapMemoryUsage(INT& LightMapMemoryUsage, INT& ShadowMapMemoryUsage) const;
+	virtual UBOOL IsValidComponent() const;
+	virtual void UpdateBounds();
+	virtual void InitComponentRBPhys(UBOOL bFixed);
+	virtual void TermComponentRBPhys(FRBPhysScene* InScene);
+	virtual URB_BodySetup* GetRBBodySetup();
+	virtual UBOOL PointCheck(FCheckResult& Result, const FVector& Location, const FVector& Extent, DWORD TraceFlags);
+	virtual UBOOL LineCheck(FCheckResult& Result, const FVector& End, const FVector& Start, const FVector& Extent, DWORD TraceFlags);
+	virtual UBOOL LineCheck(FCheckResult& Result, const FVector& End, const FVector& Start, const FVector& Extent, DWORD TraceFlags, UINT LODIndex);
+	virtual void GetStaticTriangles(FPrimitiveTriangleDefinitionInterface* PTDI) const;
+	virtual void GetStreamingTextureInfo(TArray<FStreamingTexturePrimitiveInfo>& OutStreamingTextures) const;
+	virtual FPrimitiveSceneProxy* CreateSceneProxy();
+	virtual UBOOL ShouldRecreateProxyOnUpdateTransform() const;
+	virtual void GenerateDecalRenderData(FDecalState* Decal, TArray<FDecalRenderData*>& OutDecalRenderDatas) const;
+	virtual void GetStaticLightingInfo(FStaticLightingPrimitiveInfo& OutPrimitiveInfo, const TArray<ULightComponent*>& InRelevantLights, const FLightingBuildOptions& Options);
+	virtual void InvalidateLightingCache();
+	virtual void CookPhysConvexDataForScale(ULevel* Level, const FVector& TotalScale3D, INT& TriByteCount, INT& TriMeshCount, INT& HullByteCount, INT& HullCount);
+	virtual FKCachedConvexData* GetCachedPhysConvexData(const FVector& Scale);
+	virtual void Serialize(FArchive& Ar);
+	virtual void PostLoad();
+	virtual void PostEditUndo();
+	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent);
+	virtual void AddReferencedObjects(TArray<UObject*>& ObjectArray);
+	virtual UBOOL AreNativePropertiesIdenticalTo(UComponent* Other) const;
+	virtual void StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLargeEditorData);
+	virtual class FStaticMeshStaticLightingMesh* AllocateStaticLightingMesh(INT LODIndex, const TArray<ULightComponent*>& InRelevantLights);
+
+	void SetLODDataCount(UINT MinSize, UINT MaxSize);
+	void DisableRBCollisionWithSMC(UStaticMeshComponent* OtherSMC, UBOOL bDisabled);
+	DECLARE_FUNCTION(execSetStaticMesh);
+	DECLARE_FUNCTION(execDisableRBCollisionWithSMC);
+
+protected:
+	virtual void Attach();
+
+private:
+	void InitLightMapResources();
+};
+#else
 class UStaticMeshComponent : public UMeshComponent
 {
 	DECLARE_CLASS_NOEXPORT(UStaticMeshComponent,UMeshComponent,0,Engine);
@@ -2253,6 +2444,7 @@ public:
 	DECLARE_FUNCTION(execCanBecomeDynamic);
 	DECLARE_FUNCTION(execDisableRBCollisionWithSMC);
 };
+#endif
 
 /**
  * This struct provides the interface into the static mesh collision data
@@ -2387,6 +2579,7 @@ public:
 };
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 // Specialized physical material collision check for Static Meshes
 // Calculates the physical material that was hit from the physical material mask on the hit material (if it exists)
 template<typename KDOP_IDX_TYPE> 
@@ -2439,6 +2632,7 @@ struct TkDOPPhysicalMaterialCheck<class FStaticMeshCollisionDataProvider, KDOP_I
 		return ReturnMat;
 	}
 };
+#endif
 
 /**
  * FStaticMeshComponentReattachContext - Destroys StaticMeshComponents using a given StaticMesh and recreates them when destructed.
@@ -2480,6 +2674,95 @@ private:
 /**
  * A static mesh component scene proxy.
  */
+#if UE3_RETAIL_TD
+class FStaticMeshSceneProxy : public FPrimitiveSceneProxy
+{
+public:
+	explicit FStaticMeshSceneProxy(const UStaticMeshComponent* Component);
+
+	virtual void DrawShadowVolume(FShadowVolumeDrawInterface& DrawInterface, const FSceneView& View,
+		const FLightSceneInfo& Light, UINT DPGIndex);
+	virtual void DiscardShadowVolume(const FLightSceneInfo& Light);
+	virtual void OnDetachLight(const FLightSceneInfo* Light);
+
+	virtual void DrawStaticElements(FStaticPrimitiveDrawInterface* PDI);
+	virtual void DrawDynamicElements(FPrimitiveDrawInterface* PDI,const FSceneView* View,UINT DPGIndex,DWORD Flags);
+	virtual void DrawLitDecalElements(FPrimitiveDrawInterface* PDI, const FSceneView* View,
+		UINT DPGIndex, UBOOL bKeepLightScissor);
+	virtual void DrawDecalElements(FPrimitiveDrawInterface* BasePassPDI, FPrimitiveDrawInterface* TranslucencyPDI,
+		const FSceneView* View, UINT DPGIndex, UBOOL bTranslucentReceiver);
+	virtual void AddDecalInteraction_RenderingThread(const FDecalInteraction& DecalInteraction);
+	virtual void RemoveDecalInteraction_RenderingThread(UDecalComponent* DecalComponent);
+	virtual FPrimitiveViewRelevance GetViewRelevance(const FSceneView* View);
+	virtual void GetLightRelevance(const FLightSceneInfo* Light,UBOOL& bDynamic,UBOOL& bRelevant,UBOOL& bLightMapped) const;
+	virtual DWORD GetMemoryFootprint() const { return sizeof(*this) + FPrimitiveSceneProxy::GetAllocatedSize() + LODs.GetAllocatedSize() + DecalLightCaches.GetAllocatedSize(); }
+
+private:
+	class FLODInfo : public FLightCacheInterface
+	{
+	public:
+		FLODInfo(const UStaticMeshComponent* InComponent,INT InLODIndex);
+		FLightMap* GetLightMap() const;
+		virtual FLightInteraction GetInteraction(const FLightSceneInfo* Light) const;
+		virtual FLightMapInteraction GetLightMapInteraction() const;
+
+		TArray<UMaterialInterface*> Materials;
+
+	private:
+		const FStaticMeshComponentLODInfo* GetInstanceData() const;
+		const UStaticMeshComponent* const Component;
+		const INT LODIndex;
+	};
+
+	class FDecalLightCache : public FLightCacheInterface
+	{
+	public:
+		FDecalLightCache(const FDecalInteraction& Interaction, const FStaticMeshSceneProxy& Proxy);
+		virtual FLightInteraction GetInteraction(const FLightSceneInfo* Light) const;
+		virtual FLightMapInteraction GetLightMapInteraction() const;
+
+		const UDecalComponent* const DecalComponent;
+
+	private:
+		TMap<FGuid, FLightInteraction> LightInteractions;
+		const FLightMap* LightMap;
+	};
+
+	INT GetLOD(FLOAT Distance) const;
+	virtual void OnTransformChanged();
+	UBOOL ShouldDrawCollision(const FSceneView* View) const;
+	UBOOL ShouldDrawSimpleCollision(const FSceneView* View) const;
+	void CreateDecalLightCache(const FDecalInteraction& DecalInteraction);
+	INT FindDecalLightCacheIndex(const UDecalComponent* DecalComponent) const;
+	void DrawDecalSurface(FPrimitiveDrawInterface* PDI, const FDecalInteraction& Decal, UINT DPGIndex,
+		const FLightCacheInterface* LightCache) const;
+	UBOOL GetMeshElement(INT LODIndex,INT ElementIndex,BYTE DPG,FMeshBatch& Mesh) const;
+protected:
+	virtual void SetIndexSource(INT LODIndex,INT ElementIndex,FMeshBatch& Mesh) const;
+
+private:
+
+	const UStaticMeshComponent* const StaticMeshComponent;
+	TIndirectArray<FDecalLightCache> DecalLightCaches;
+	const UStaticMesh* StaticMesh;
+	TIndirectArray<FLODInfo> LODs;
+	const INT ForcedLodModel;
+	FVector TotalScale3D;
+	FColor LevelColor;
+	FColor PropertyColor;
+	const BITFIELD bCastShadow:1;
+	const BITFIELD bUseSelectedMaterial:1;
+	const BITFIELD bShouldCollide:1;
+	const BITFIELD bBlockZeroExtent:1;
+	const BITFIELD bBlockNonZeroExtent:1;
+	const BITFIELD bBlockRigidBody:1;
+	const BITFIELD bHasOwner:1;
+	FMaterialViewRelevance MaterialViewRelevance;
+	FLinearColor WireframeColor;
+	INT ShadowVolumeLOD;
+	FShadowVolumeCache ShadowVolumeCache;
+};
+#else
 class FStaticMeshSceneProxy : public FPrimitiveSceneProxy
 {
 protected:
@@ -2777,6 +3060,8 @@ protected:
 		return !IsMovable() || bForceStaticDecal;
 	}
 };
+
+#endif
 
 #if WITH_EDITOR
 UBOOL StaticMesh_MergeComponents( UObject* Outer, const TArray<UStaticMeshComponent*>& ComponentsToMerge, UStaticMesh** OutStaticMesh, FVector* OutMergeOrigin );

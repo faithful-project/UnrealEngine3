@@ -5,7 +5,26 @@
 
 #include "EnginePrivate.h"
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(UModelComponent) == 0x1f0);
+static_assert(sizeof(FModelElement) == 0x60);
+static_assert(offsetof(FModelElement, Nodes) == 0x08);
+static_assert(offsetof(FModelElement, LightMap) == 0x20);
+static_assert(offsetof(FModelElement, IndexBuffer) == 0x30);
+static_assert(offsetof(FModelElement, BoundingBox) == 0x44);
+#endif
+
 IMPLEMENT_CLASS(UModelComponent);
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace UE3::RetailEngine
+{
+UClass* StaticClassModelComponent()
+{
+	return UModelComponent::StaticClass();
+}
+}
+#endif
 
 FModelElement::FModelElement(UModelComponent* InComponent,UMaterialInterface* InMaterial):
 	Component(InComponent),
@@ -62,7 +81,7 @@ void UModelComponent::AddReferencedObjects( TArray<UObject*>& ObjectArray )
 		{
 			AddReferencedObject( ObjectArray, Element.ShadowMaps(ShadowMapIndex) );
 		}
-		if(Element.LightMap != NULL)
+		if(IsValidRef(Element.LightMap))
 		{
 			Element.LightMap->AddReferencedObjects(ObjectArray);
 		}
@@ -71,6 +90,9 @@ void UModelComponent::AddReferencedObjects( TArray<UObject*>& ObjectArray )
 
 void UModelComponent::CommitSurfaces()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FComponentReattachContext ReattachContext(this);
+#endif
 	TArray<INT> InvalidElements;
 
     // Find nodes that are from surfaces which have been invalidated.
@@ -158,8 +180,17 @@ void UModelComponent::ShrinkElements()
 
 void UModelComponent::Serialize(FArchive& Ar)
 {
-	Super::Serialize(Ar);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	static_assert(offsetof(UModelComponent, Edges) == 0x1d4);
+	static_assert(offsetof(UModelComponent, Elements) == 0x1e0);
+#endif
 
+	Super::Serialize(Ar);
+	SerializeModelElements(Ar);
+}
+
+void UModelComponent::SerializeModelElements(FArchive& Ar)
+{
 	Ar << Model;
 	Ar << ZoneIndex << Elements;
 	Ar << ComponentIndex << Nodes;
@@ -246,6 +277,182 @@ void UModelComponent::SelectAllSurfaces()
 	}
 }
 
+void UModelComponent::InvalidateLightingCache()
+{
+#if UE3_RETAIL_TD
+	Modify(FALSE);
+#else
+	UBOOL bHasStaticLightingData = FALSE;
+	for(INT ElementIndex = 0; ElementIndex < Elements.Num() && !bHasStaticLightingData; ElementIndex++)
+	{
+		FModelElement& Element = Elements(ElementIndex);
+		bHasStaticLightingData = bHasStaticLightingData || Element.ShadowMaps.Num() > 0;
+		bHasStaticLightingData = bHasStaticLightingData || Element.IrrelevantLights.Num() > 0;
+		bHasStaticLightingData = bHasStaticLightingData || IsValidRef(Element.LightMap);
+	}
+	if (!bHasStaticLightingData)
+	{
+		return;
+	}
+	Modify();
+#endif
+	// Mark lighting as requiring a rebuilt.
+	MarkLightingRequiringRebuild();
+
+	FComponentReattachContext ReattachContext(this);
+	Super::InvalidateLightingCache();
+
+	// Clear all statically cached shadowing data.
+	for(INT ElementIndex = 0;ElementIndex < Elements.Num();ElementIndex++)
+	{
+		FModelElement& Element = Elements(ElementIndex);
+		Element.ShadowMaps.Empty();
+		Element.IrrelevantLights.Empty();
+		Element.LightMap = NULL;
+	}
+}
+
+/** Calculates the lightmap resolution to be used by the given surface. */
+void UModelComponent::GetSurfaceLightMapResolution( INT SurfaceIndex, INT QualityScale, INT& Width, INT& Height, FMatrix& WorldToMap, TArray<INT>* GatheredNodes ) const
+{
+	FBspSurf& Surf = Model->Surfs(SurfaceIndex);
+
+	// Find a plane parallel to the surface.
+	FVector MapX;
+	FVector MapY;
+	Surf.Plane.FindBestAxisVectors(MapX,MapY);
+
+	// Find the surface's nodes and the part of the plane they map to.
+	UBOOL bFoundNode = FALSE;
+	FVector2D MinUV(WORLD_MAX,WORLD_MAX);
+	FVector2D MaxUV(-WORLD_MAX,-WORLD_MAX);
+
+	// if the nodes weren't already gathered, then find the ones in this component
+	for(INT NodeIndex = 0; NodeIndex < (GatheredNodes ? GatheredNodes->Num() : Nodes.Num()); NodeIndex++)
+	{
+		FBspNode& Node = Model->Nodes(GatheredNodes ? (*GatheredNodes)(NodeIndex) : Nodes(NodeIndex));
+
+		// if they are already gathered, don't check the surface index
+		if (GatheredNodes || Node.iSurf == SurfaceIndex)
+		{
+			// Compute the bounds of the node's vertices on the surface plane.
+			for(UINT VertexIndex = 0;VertexIndex < Node.NumVertices;VertexIndex++)
+			{
+				bFoundNode = TRUE;
+
+				FVector	Position = Model->Points(Model->Verts(Node.iVertPool + VertexIndex).pVertex);
+				FLOAT	X = MapX | Position,
+					Y = MapY | Position;
+				MinUV.X = Min(X,MinUV.X);
+				MinUV.Y = Min(Y,MinUV.Y);
+				MaxUV.X = Max(X,MaxUV.X);
+				MaxUV.Y = Max(Y,MaxUV.Y);
+			}
+		}
+	}
+
+	if (bFoundNode)
+	{
+		FLOAT Scale = Surf.ShadowMapScale * QualityScale;
+#if UE3_RETAIL_TD
+		const INT MinResolution = 2;
+#else
+		const INT MinResolution = 4;
+		MinUV.X = (FLOAT)appFloor(MinUV.X / Scale) * Scale;
+		MinUV.Y = (FLOAT)appFloor(MinUV.Y / Scale) * Scale;
+		MaxUV.X = (FLOAT)appCeil(MaxUV.X / Scale) * Scale;
+		MaxUV.Y = (FLOAT)appCeil(MaxUV.Y / Scale) * Scale;
+#endif
+		const INT MaxResolution = 1024;
+		Width = Clamp(appCeil((MaxUV.X - MinUV.X) / Scale),MinResolution,MaxResolution);
+		Height = Clamp(appCeil((MaxUV.Y - MinUV.Y) / Scale),MinResolution,MaxResolution);
+		WorldToMap = FMatrix(
+			FPlane(MapX.X / (MaxUV.X - MinUV.X),	MapY.X / (MaxUV.Y - MinUV.Y),	Surf.Plane.X,	0),
+			FPlane(MapX.Y / (MaxUV.X - MinUV.X),	MapY.Y / (MaxUV.Y - MinUV.Y),	Surf.Plane.Y,	0),
+			FPlane(MapX.Z / (MaxUV.X - MinUV.X),	MapY.Z / (MaxUV.Y - MinUV.Y),	Surf.Plane.Z,	0),
+			FPlane(-MinUV.X / (MaxUV.X - MinUV.X),	-MinUV.Y / (MaxUV.Y - MinUV.Y),	-Surf.Plane.W,	1)
+			);
+#if UE3_RETAIL_TD
+		WorldToMap = WorldToMap * FScaleMatrix(FVector(FLOAT(Width - 1) / Width, FLOAT(Height - 1) / Height, 1.f));
+#endif
+	}
+	else
+	{
+		Width = 0;
+		Height = 0;
+		WorldToMap = FMatrix::Identity;
+	}
+}
+
+/**
+ * Returns the lightmap resolution used for this primivite instnace in the case of it supporting texture light/ shadow maps.
+ * 0 if not supported or no static shadowing.
+ *
+ * @param	Width	[out]	Width of light/shadow map
+ * @param	Height	[out]	Height of light/shadow map
+ *
+ * @return	UBOOL			TRUE if LightMap values are padded, FALSE if not
+ */
+UBOOL UModelComponent::GetLightMapResolution( INT& Width, INT& Height ) const
+{
+	INT LightMapArea = 0;
+	for(INT SurfaceIndex = 0;SurfaceIndex < Model->Surfs.Num();SurfaceIndex++)
+	{
+		INT SizeX;
+		INT SizeY;
+		FMatrix WorldToMap;
+		GetSurfaceLightMapResolution(SurfaceIndex, 1, SizeX, SizeY, WorldToMap);
+		LightMapArea += SizeX * SizeY;
+	}
+
+	Width = appTrunc( appSqrt( LightMapArea ) );
+	Height = Width;
+	return FALSE;
+}
+
+/**
+ *	Returns the static lightmap resolution used for this primitive.
+ *	0 if not supported or no static shadowing.
+ *
+ * @return	INT		The StaticLightmapResolution for the component
+ */
+INT UModelComponent::GetStaticLightMapResolution() const
+{
+	INT Width;
+	INT Height;
+	GetLightMapResolution(Width, Height);
+
+	return Max<INT>(Width, Height);
+}
+
+/**
+ * Returns the light and shadow map memory for this primite in its out variables.
+ *
+ * Shadow map memory usage is per light whereof lightmap data is independent of number of lights, assuming at least one.
+ *
+ * @param [out] LightMapMemoryUsage		Memory usage in bytes for light map (either texel or vertex) data
+ * @param [out]	ShadowMapMemoryUsage	Memory usage in bytes for shadow map (either texel or vertex) data
+ */
+void UModelComponent::GetLightAndShadowMapMemoryUsage( INT& LightMapMemoryUsage, INT& ShadowMapMemoryUsage ) const
+{
+	INT LightMapWidth	= 0;
+	INT LightMapHeight	= 0;
+	GetLightMapResolution( LightMapWidth, LightMapHeight );
+	
+#if UE3_RETAIL_TD
+	const FLOAT Area = FLOAT(LightMapWidth) * LightMapHeight;
+	const INT Coefficients = GSystemSettings.bAllowDirectionalLightMaps ? NUM_DIRECTIONAL_LIGHTMAP_COEF : NUM_SIMPLE_LIGHTMAP_COEF;
+	ShadowMapMemoryUsage = appTrunc(Area * 1.33f);
+	LightMapMemoryUsage = appTrunc(Coefficients * Area * 0.665f);
+#else
+	// Stored in texture.
+	const FLOAT MIP_FACTOR = 1.33f;
+	ShadowMapMemoryUsage	= appTrunc( MIP_FACTOR * LightMapWidth * LightMapHeight ); // G8
+	const UINT NumLightMapCoefficients = GSystemSettings.bAllowDirectionalLightMaps ? NUM_DIRECTIONAL_LIGHTMAP_COEF : NUM_SIMPLE_LIGHTMAP_COEF;
+	LightMapMemoryUsage		= appTrunc( NumLightMapCoefficients * MIP_FACTOR * LightMapWidth * LightMapHeight / 2 ); // DXT1
+#endif
+}
+
 void UModelComponent::GetStaticTriangles(FPrimitiveTriangleDefinitionInterface* PTDI) const
 {
 	for(INT IndirectNodeIndex = 0;IndirectNodeIndex < Nodes.Num();IndirectNodeIndex++)
@@ -325,6 +532,46 @@ void UModelComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePrimitiveI
 				const FLOAT WorldUnitsPerBspTexel = Max( Model->Vectors(Surf.vTextureU).Size(), Model->Vectors(Surf.vTextureV).Size() );
 				const FLOAT TexelFactor = BspTexelsPerNormalizedTexel / WorldUnitsPerBspTexel;
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				if (IsRetailLightMapStreamingEnabled())
+				{
+					for (INT NodeIndex = 0; NodeIndex < SurfaceNodes.Num(); ++NodeIndex)
+					{
+						const INT ModelNodeIndex = SurfaceNodes(NodeIndex);
+						if (!Model->Nodes.IsValidIndex(ModelNodeIndex))
+						{
+							continue;
+						}
+
+						const INT ElementIndex = Model->Nodes(ModelNodeIndex).ComponentElementIndex;
+						if (!Elements.IsValidIndex(ElementIndex) || !Elements(ElementIndex).LightMap)
+						{
+							continue;
+						}
+						FLightMap2D* LightMap = Elements(ElementIndex).LightMap->GetLightMap2D();
+						if (!LightMap)
+						{
+							continue;
+						}
+
+						const FVector2D& UVScale = LightMap->GetCoordinateScale();
+						const FLOAT MinUVScale = Min(UVScale.X, UVScale.Y);
+						const FLOAT LightMapTexelFactor = (TexelFactor / (MinUVScale > 0.f ? MinUVScale : 1.f)) * 0.5f;
+						for (UINT BasisIndex = 0; BasisIndex < NUM_DIRECTIONAL_LIGHTMAP_COEF; ++BasisIndex)
+						{
+							UTexture2D* Texture = LightMap->GetTexture(BasisIndex);
+							if (Texture)
+							{
+								FStreamingTexturePrimitiveInfo& Info = *new(OutStreamingTextures) FStreamingTexturePrimitiveInfo;
+								Info.Texture = Texture;
+								Info.Bounds = SurfaceBoundingSphere;
+								Info.TexelFactor = LightMapTexelFactor;
+							}
+						}
+					}
+				}
+#endif
+
 				// Determine the material applied to the surface.
 				UMaterialInterface* Material = Surf.Material;
 				if(!Material)
@@ -335,7 +582,11 @@ void UModelComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePrimitiveI
 				// Enumerate the textures used by the surface's material.
 				TArray<UTexture*> Textures;
 				
+#if UE3_RETAIL_TD
+				Material->GetUsedTextures(Textures, TRUE);
+#else
 				Material->GetUsedTextures(Textures, MSQ_UNSPECIFIED, TRUE);
+#endif
 
 				// Add each texture to the output with the appropriate parameters.
 				for(INT TextureIndex = 0;TextureIndex < Textures.Num();TextureIndex++)
@@ -360,7 +611,9 @@ void UModelComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePrimitiveI
 UBOOL UModelComponent::GenerateElements(UBOOL bBuildRenderData)
 {
 	Elements.Empty();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (GIsEditor == FALSE)
+#endif
 	{
 		TMap<UMaterialInterface*,FModelElement*> MaterialToElementMap;
 
@@ -382,6 +635,7 @@ UBOOL UModelComponent::GenerateElements(UBOOL bBuildRenderData)
 			Element->Nodes.AddItem(Nodes(NodeIndex));
 		}
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		typedef TMap<UMaterialInterface*,FModelElement*> TMaterialElementMap;
@@ -442,6 +696,8 @@ UBOOL UModelComponent::GenerateElements(UBOOL bBuildRenderData)
 			Element->Nodes.AddItem(Nodes(NodeIndex));
 		}
 	}
+
+#endif
 
 	if (bBuildRenderData == TRUE)
 	{

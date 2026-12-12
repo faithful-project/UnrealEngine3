@@ -4,6 +4,9 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "EngineProcBuildingClasses.h"
+#endif
 #if WITH_EDITOR
 #include "GeomTools.h"
 #endif
@@ -92,7 +95,9 @@ void FPoly::Init()
 	PolyFlags       = PF_DefaultFlags;
 	Actor			= NULL;
 	Material        = NULL;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	RulesetVariation= NAME_None;
+#endif
 	ItemName        = NAME_None;
 	iLink           = INDEX_NONE;
 	iBrushPoly		= INDEX_NONE;
@@ -105,7 +110,9 @@ void FPoly::Init()
 	ChannelInitializer.bInitialized	= TRUE;
 	LightingChannels				= ChannelInitializer.Bitfield;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	LightmassSettings = FLightmassPrimitiveSettings(EC_NativeConstructor);
+#endif
 }
 
 /**
@@ -1373,7 +1380,45 @@ void UPolys::Modify(UBOOL bAlwaysMarkDirty)
 	Element.ModifyAllItems();
 }
 
-	// UObject interface.
+FArchive& operator<<(FArchive& Ar, FPoly& Poly)
+{
+	Ar << Poly.Base << Poly.Normal << Poly.TextureU << Poly.TextureV;
+	Ar << Poly.Vertices << Poly.PolyFlags;
+	Ar << Poly.Actor << Poly.ItemName << Poly.Material;
+	Ar << Poly.iLink << Poly.iBrushPoly;
+	Ar << Poly.ShadowMapScale << Poly.LightingChannels;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (Ar.Ver() < VER_INTEGRATED_LIGHTMASS)
+ 	{
+		Poly.LightmassSettings.bUseEmissiveForStaticLighting = FALSE;
+		Poly.LightmassSettings.EmissiveBoost = 1.0f;
+		Poly.LightmassSettings.DiffuseBoost = 1.0f;
+		Poly.LightmassSettings.SpecularBoost = 1.0f;
+ 	}
+	else
+	{
+		Ar << Poly.LightmassSettings;
+	}
+
+	if(Ar.Ver() < VER_FPOLY_RULESET_VARIATIONNAME)
+	{
+		// Handle old ruleset pointer in FPoly
+		if(Ar.Ver() >= VER_ADD_FPOLY_PBRULESET_POINTER)
+		{
+			UProcBuildingRuleset* DummyRuleset;
+			Ar << DummyRuleset;
+		}
+
+		Poly.RulesetVariation = NAME_None;
+	}
+	else
+	{
+		Ar << Poly.RulesetVariation;
+	}
+#endif
+	return Ar;
+}
+
 void UPolys::Serialize( FArchive& Ar )
 {
 	Super::Serialize( Ar );
@@ -1444,5 +1489,10 @@ void UPolys::PreSave()
 	}
 #endif // WITH_EDITORONLY_DATA
 }
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(FPoly) == 0x64);
+static_assert(sizeof(UPolys) == 0x4c);
+#endif
 
 IMPLEMENT_CLASS(UPolys);

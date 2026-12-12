@@ -38,6 +38,9 @@ struct FTerrainPatchBounds
 //
 //	FTerrainMaterialMask - Contains a bitmask for selecting weighted materials on terrain.
 //
+#if UE3_RETAIL_TD
+#pragma pack(push, 4)
+#endif
 struct FTerrainMaterialMask
 {
 protected:
@@ -87,6 +90,10 @@ public:
 	}
 };
 
+#if UE3_RETAIL_TD
+#pragma pack(pop)
+#endif
+
 //
 //	FNoiseParameter
 //
@@ -115,7 +122,7 @@ struct FNoiseParameter
 	// TestLess
 	UBOOL TestLess(INT X,INT Y,FLOAT TestValue) const { return !TestGreater(X,Y,TestValue); }
 
-	UBOOL operator==(const FNoiseParameter& SrcNoise)
+	UBOOL operator==(const FNoiseParameter& SrcNoise) const
 	{
 		if ((Base == SrcNoise.Base) &&
 			(NoiseScale == SrcNoise.NoiseScale) &&
@@ -349,7 +356,7 @@ struct FFilterLimit
 	UBOOL TestLess(INT X,INT Y,FLOAT TestValue) const { return Enabled && Noise.TestLess(X,Y,TestValue); }
 	UBOOL TestGreater(INT X,INT Y,FLOAT TestValue) const { return Enabled && Noise.TestGreater(X,Y,TestValue); }
 
-	UBOOL operator==(const FFilterLimit& SrcFilter)
+	UBOOL operator==(const FFilterLimit& SrcFilter) const
 	{
 		if ((Enabled == SrcFilter.Enabled) &&
 			(Noise == SrcFilter.Noise))
@@ -392,7 +399,7 @@ struct FTerrainFilteredMaterial
 		UBOOL Highlighted, const FColor& InHighlightColor, UBOOL bInWireframeHighlighted, const FColor& InWireframeColor,
 		class ATerrain* Terrain, class UTerrainLayerSetup* Layer, INT MinX, INT MinY, INT MaxX, INT MaxY) const;
 
-	UBOOL operator==(const FTerrainFilteredMaterial& SrcMaterial)
+	UBOOL operator==(const FTerrainFilteredMaterial& SrcMaterial) const
 	{
 		if ((UseNoise == SrcMaterial.UseNoise) && 
 			(NoiseScale == SrcMaterial.NoiseScale) && 
@@ -511,7 +518,7 @@ struct FTerrainDecorationInstance
 								Scale;
 	INT							Yaw;
 
-	UBOOL operator==(const FTerrainDecorationInstance& SrcInstance)
+	UBOOL operator==(const FTerrainDecorationInstance& SrcInstance) const
 	{
 		if (Component && SrcInstance.Component)
 		{
@@ -537,7 +544,7 @@ struct FTerrainDecorationInstance
 		return TRUE;
 	}
 
-	UBOOL operator!=(const FTerrainDecorationInstance& SrcInstance)
+	UBOOL operator!=(const FTerrainDecorationInstance& SrcInstance) const
 	{
 		if (Component && SrcInstance.Component)
 		{
@@ -579,7 +586,7 @@ struct FTerrainDecoration
 
 	TArrayNoInit<FTerrainDecorationInstance>	Instances;
 
-	UBOOL IsDecorationEquivalent(const FTerrainDecoration& SrcDecoration)
+	UBOOL IsDecorationEquivalent(const FTerrainDecoration& SrcDecoration) const
 	{
 		UStaticMeshComponentFactory* MeshFactory = Cast<UStaticMeshComponentFactory>(Factory);
 		UStaticMeshComponentFactory* SrcMeshFactory = Cast<UStaticMeshComponentFactory>(SrcDecoration.Factory);
@@ -609,7 +616,7 @@ struct FTerrainDecoration
 		return TRUE;
 	}
 
-	UBOOL operator==(const FTerrainDecoration& SrcDecoration)
+	UBOOL operator==(const FTerrainDecoration& SrcDecoration) const
 	{
 		if (IsDecorationEquivalent(SrcDecoration) == FALSE)
 		{
@@ -880,7 +887,7 @@ public:
 	friend FArchive& operator<<(FArchive& Ar,FTerrainMaterialResource& R);
 
 	/** Called after deserialization of the material during loading. */
-	void PostLoad();
+	void PostLoad(EMaterialShaderQuality Quality);
 	/** Called before the resource is saved.						 */
 	void PreSave();
 

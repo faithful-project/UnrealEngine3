@@ -12,679 +12,44 @@
 #include "EngineFoliageClasses.h"
 
 #include "TessellationRendering.h"
+#if UE3_GENERIC_EDITOR
+#include "../PhysX4/UE3PhysX4.h"
+#endif
 
 IMPLEMENT_CLASS(AStaticMeshActorBase);
 IMPLEMENT_CLASS(AStaticMeshActor);
 IMPLEMENT_CLASS(AStaticMeshCollectionActor);
 IMPLEMENT_CLASS(ADynamicSMActor);
+#if UE3_RETAIL_TD
+static_assert(sizeof(ADynamicSMActor) == 0x1f8);
+static_assert(offsetof(ADynamicSMActor, StaticMeshComponent) == 0x1c0);
+static_assert(offsetof(ADynamicSMActor, LightEnvironment) == 0x1c4);
+static_assert(offsetof(ADynamicSMActor, ReplicatedMesh) == 0x1c8);
+static_assert(offsetof(ADynamicSMActor, ReplicatedMaterial) == 0x1cc);
+static_assert(offsetof(ADynamicSMActor, ReplicatedMeshTranslation) == 0x1d0);
+static_assert(offsetof(ADynamicSMActor, ReplicatedMeshRotation) == 0x1dc);
+static_assert(offsetof(ADynamicSMActor, ReplicatedMeshScale3D) == 0x1e8);
+static_assert(sizeof(AStaticMeshCollectionActor) == 0x1d0);
+static_assert(offsetof(AStaticMeshCollectionActor, StaticMeshComponents) == 0x1c0);
+static_assert(offsetof(AStaticMeshCollectionActor, MaxStaticMeshComponents) == 0x1cc);
+namespace UE3::RetailEngine
+{
+UClass* StaticClassDynamicSMActor() { return ADynamicSMActor::StaticClass(); }
+UClass* StaticClassStaticMeshCollectionActor() { return AStaticMeshCollectionActor::StaticClass(); }
+}
+#endif
+
 IMPLEMENT_CLASS(UStaticMesh);
+#if !UE3_RETAIL_TD
 IMPLEMENT_CLASS(AStaticMeshActorBasedOnExtremeContent);
 	
+
+#endif
 
 /** Package name, that if set will cause only static meshes in that package to be rebuilt based on SM version. */
 FName GStaticMeshPackageNameToRebuild = NAME_None;
 
-/*-----------------------------------------------------------------------------
-	FStaticMeshTriangleBulkData (FStaticMeshTriangle version of bulk data)
------------------------------------------------------------------------------*/
-
-/**
- * Returns size in bytes of single element.
- *
- * @return Size in bytes of single element
- */
-INT FStaticMeshTriangleBulkData::GetElementSize() const
-{
-	return sizeof(FStaticMeshTriangle);
-} 
-
-/**
- * Serializes an element at a time allowing and dealing with endian conversion and backward compatiblity.
- *
- * @warning BulkSerialize: FStaticMeshTriangle is serialized as memory dump
- * See TArray::BulkSerialize for detailed description of implied limitations.
- * 
- * @param Ar			Archive to serialize with
- * @param Data			Base pointer to data
- * @param ElementIndex	Element index to serialize
- */
-void FStaticMeshTriangleBulkData::SerializeElement( FArchive& Ar, void* Data, INT ElementIndex )
-{
-	FStaticMeshTriangle& StaticMeshTriangle = *((FStaticMeshTriangle*)Data + ElementIndex);
-	Ar << StaticMeshTriangle.Vertices[0];
-	Ar << StaticMeshTriangle.Vertices[1];
-	Ar << StaticMeshTriangle.Vertices[2];
-
-	for( INT VertexIndex=0; VertexIndex<3; VertexIndex++ )
-	{
-		for( INT UVIndex=0; UVIndex<8; UVIndex++ )
-		{
-			Ar << StaticMeshTriangle.UVs[VertexIndex][UVIndex];
-		}
-	}
-
-	Ar << StaticMeshTriangle.Colors[0];
-	Ar << StaticMeshTriangle.Colors[1];
-	Ar << StaticMeshTriangle.Colors[2];
-	Ar << StaticMeshTriangle.MaterialIndex;
-	if (Ar.Ver() < VER_STATICMESH_FRAGMENTINDEX)
-	{
-		StaticMeshTriangle.FragmentIndex = 0;
-	}
-	else
-	{
-		Ar << StaticMeshTriangle.FragmentIndex;
-	}
-	Ar << StaticMeshTriangle.SmoothingMask;
-	Ar << StaticMeshTriangle.NumUVs;
-
-	if(Ar.Ver() >= VER_STATIC_MESH_EXPLICIT_NORMALS)
-	{
-		// Serialization fixed up with this package version. bExplicitNormals needs to be serialized last.
-		if (Ar.Ver() < VER_STATIC_MESH_SOURCE_DATA_COPY)
-		{
-			Ar << StaticMeshTriangle.bExplicitNormals;
-		}
-	}
-	else
-	{
-		StaticMeshTriangle.bExplicitNormals = FALSE;
-	}
-
-	if(Ar.Ver() >= VER_OVERRIDETANGENTBASIS)
-	{
-		Ar << StaticMeshTriangle.TangentX[0];
-		Ar << StaticMeshTriangle.TangentX[1];
-		Ar << StaticMeshTriangle.TangentX[2];
-		Ar << StaticMeshTriangle.TangentY[0];
-		Ar << StaticMeshTriangle.TangentY[1];
-		Ar << StaticMeshTriangle.TangentY[2];
-		Ar << StaticMeshTriangle.TangentZ[0];
-		Ar << StaticMeshTriangle.TangentZ[1];
-		Ar << StaticMeshTriangle.TangentZ[2];
-
-		Ar << StaticMeshTriangle.bOverrideTangentBasis;
-	}
-	else if(Ar.IsLoading())
-	{
-		for(INT VertexIndex = 0;VertexIndex < 3;VertexIndex++)
-		{
-			StaticMeshTriangle.TangentX[VertexIndex] = FVector(0,0,0);
-			StaticMeshTriangle.TangentY[VertexIndex] = FVector(0,0,0);
-			StaticMeshTriangle.TangentZ[VertexIndex] = FVector(0,0,0);
-		}
-
-		if(Ar.Ver() >= VER_STATICMESH_EXTERNAL_VERTEX_NORMALS)
-		{
-			Ar << StaticMeshTriangle.TangentZ[0];
-			Ar << StaticMeshTriangle.TangentZ[1];
-			Ar << StaticMeshTriangle.TangentZ[2];
-
-			Ar << StaticMeshTriangle.bOverrideTangentBasis;
-		}
-		else
-		{
-			StaticMeshTriangle.bOverrideTangentBasis = FALSE;
-		}
-	}
-
-	// Serialization fixed up with this package version. bExplicitNormals needs to be serialized last.
-	if (Ar.Ver() >= VER_STATIC_MESH_SOURCE_DATA_COPY)
-	{
-		Ar << StaticMeshTriangle.bExplicitNormals;
-	}
-}
-
-/**
- * Returns whether single element serialization is required given an archive. This e.g.
- * can be the case if the serialization for an element changes and the single element
- * serialization code handles backward compatibility.
- */
-UBOOL FStaticMeshTriangleBulkData::RequiresSingleElementSerialization( FArchive& Ar )
-{
-	if( Ar.Ver() < VER_STATIC_MESH_SOURCE_DATA_COPY )
-	{
-		return TRUE;
-	}
-	else
-	{
-		return FALSE;
-	}
-}
-
-/** The implementation of the static mesh vertex data storage type. */
-template<typename VertexDataType>
-class TStaticMeshVertexData :
-	public FStaticMeshVertexDataInterface,
-	public TResourceArray<VertexDataType,VERTEXBUFFER_ALIGNMENT>
-{
-public:
-
-	typedef TResourceArray<VertexDataType,VERTEXBUFFER_ALIGNMENT> ArrayType;
-
-	/**
-	* Constructor
-	* @param InNeedsCPUAccess - TRUE if resource array data should be CPU accessible
-	*/
-	TStaticMeshVertexData(UBOOL InNeedsCPUAccess=FALSE)
-		:	TResourceArray<VertexDataType,VERTEXBUFFER_ALIGNMENT>(InNeedsCPUAccess)
-	{
-	}
-
-	/**
-	* Resizes the vertex data buffer, discarding any data which no longer fits.
-	*
-	* @param NumVertices - The number of vertices to allocate the buffer for.
-	*/
-	virtual void ResizeBuffer(UINT NumVertices)
-	{
-		if((UINT)ArrayType::Num() < NumVertices)
-		{
-			// Enlarge the array.
-			ArrayType::Add(NumVertices - ArrayType::Num());
-		}
-		else if((UINT)ArrayType::Num() > NumVertices)
-		{
-			// Shrink the array.
-			ArrayType::Remove(NumVertices,ArrayType::Num() - NumVertices);
-		}
-	}
-	/**
-	* @return stride of the vertex type stored in the resource data array
-	*/
-	virtual UINT GetStride() const
-	{
-		return sizeof(VertexDataType);
-	}
-	/**
-	* @return BYTE pointer to the resource data array
-	*/
-	virtual BYTE* GetDataPointer()
-	{
-		return (BYTE*)&(*this)(0);
-	}
-	/**
-	* @return resource array interface access
-	*/
-	virtual FResourceArrayInterface* GetResourceArray()
-	{
-		return this;
-	}
-	/**
-	* Serializer for this class
-	*
-	* @param Ar - archive to serialize to
-	* @param B - data to serialize
-	*/
-	virtual void Serialize(FArchive& Ar)
-	{
-		TResourceArray<VertexDataType,VERTEXBUFFER_ALIGNMENT>::BulkSerialize(Ar);
-	}
-	/**
-	* Assignment operator. This is currently the only method which allows for 
-	* modifying an existing resource array
-	*/
-	TStaticMeshVertexData<VertexDataType>& operator=(const TArray<VertexDataType>& Other)
-	{
-		TResourceArray<VertexDataType,VERTEXBUFFER_ALIGNMENT>::operator=(Other);
-		return *this;
-	}
-};
-
-
-
-/*-----------------------------------------------------------------------------
-	FPositionVertexBuffer
------------------------------------------------------------------------------*/
-
-/** The implementation of the static mesh position-only vertex data storage type. */
-class FPositionVertexData :
-	public TStaticMeshVertexData<FPositionVertex>
-{
-public:
-	FPositionVertexData( UBOOL InNeedsCPUAccess=FALSE )
-		: TStaticMeshVertexData<FPositionVertex>( InNeedsCPUAccess )
-	{
-	}
-};
-
-
-FPositionVertexBuffer::FPositionVertexBuffer():
-	VertexData(NULL),
-	Data(NULL),
-	Stride(0),
-	NumVertices(0)
-{}
-
-FPositionVertexBuffer::~FPositionVertexBuffer()
-{
-	CleanUp();
-}
-
-/** Delete existing resources */
-void FPositionVertexBuffer::CleanUp()
-{
-	if (VertexData)
-	{
-		delete VertexData;
-		VertexData = NULL;
-	}
-}
-
-/**
- * Initializes the buffer with the given vertices, used to convert legacy layouts.
- * @param InVertices - The vertices to initialize the buffer with.
- */
-void FPositionVertexBuffer::Init(const TArray<FStaticMeshBuildVertex>& InVertices)
-{
-	NumVertices = InVertices.Num();
-
-	// Allocate the vertex data storage type.
-	AllocateData();
-
-	// Allocate the vertex data buffer.
-	VertexData->ResizeBuffer(NumVertices);
-	Data = VertexData->GetDataPointer();
-
-	// Copy the vertices into the buffer.
-	for(INT VertexIndex = 0;VertexIndex < InVertices.Num();VertexIndex++)
-	{
-		const FStaticMeshBuildVertex& SourceVertex = InVertices(VertexIndex);
-		const UINT DestVertexIndex = VertexIndex;
-		VertexPosition(DestVertexIndex) = SourceVertex.Position;
-	}
-}
-
-/**
- * Initializes this vertex buffer with the contents of the given vertex buffer.
- * @param InVertexBuffer - The vertex buffer to initialize from.
- */
-void FPositionVertexBuffer::Init(const FPositionVertexBuffer& InVertexBuffer)
-{
-	NumVertices = InVertexBuffer.GetNumVertices();
-	if ( NumVertices )
-	{
-		AllocateData();
-		check( Stride == InVertexBuffer.GetStride() );
-		VertexData->ResizeBuffer(NumVertices);
-		Data = VertexData->GetDataPointer();
-		const BYTE* InData = InVertexBuffer.Data;
-		appMemcpy( Data, InData, Stride * NumVertices );
-	}
-}
-
-/**
-* Removes the cloned vertices used for extruding shadow volumes.
-* @param NumVertices - The real number of static mesh vertices which should remain in the buffer upon return.
-*/
-void FPositionVertexBuffer::RemoveLegacyShadowVolumeVertices(UINT InNumVertices)
-{
-	check(VertexData);
-	VertexData->ResizeBuffer(InNumVertices);
-	NumVertices = InNumVertices;
-
-	// Make a copy of the vertex data pointer.
-	Data = VertexData->GetDataPointer();
-}
-
-/**
-* Serializer
-*
-* @param	Ar				Archive to serialize with
-* @param	bNeedsCPUAccess	Whether the elements need to be accessed by the CPU
-*/
-void FPositionVertexBuffer::Serialize( FArchive& Ar, UBOOL bNeedsCPUAccess )
-{
-	Ar << Stride << NumVertices;
-
-	if(Ar.IsLoading())
-	{
-		// Allocate the vertex data storage type.
-		AllocateData( bNeedsCPUAccess );
-	}
-
-	if(VertexData != NULL)
-	{
-		// Serialize the vertex data.
-		VertexData->Serialize(Ar);
-
-		// Make a copy of the vertex data pointer.
-		Data = VertexData->GetDataPointer();
-	}
-}
-
-/**
-* Specialized assignment operator, only used when importing LOD's.  
-*/
-void FPositionVertexBuffer::operator=(const FPositionVertexBuffer &Other)
-{
-	//VertexData doesn't need to be allocated here because Build will be called next,
-	VertexData = NULL;
-}
-
-void FPositionVertexBuffer::InitRHI()
-{
-	check(VertexData);
-	FResourceArrayInterface* ResourceArray = VertexData->GetResourceArray();
-	if(ResourceArray->GetResourceDataSize())
-	{
-		// Create the vertex buffer.
-		VertexBufferRHI = RHICreateVertexBuffer(ResourceArray->GetResourceDataSize(),ResourceArray,RUF_Static);
-	}
-}
-
-void FPositionVertexBuffer::AllocateData( UBOOL bNeedsCPUAccess /*= TRUE*/ )
-{
-	// Clear any old VertexData before allocating.
-	CleanUp();
-
-	VertexData = new FPositionVertexData(bNeedsCPUAccess);
-	// Calculate the vertex stride.
-	Stride = VertexData->GetStride();
-}
-
-
-
-/*-----------------------------------------------------------------------------
-	FColorVertexBuffer
------------------------------------------------------------------------------*/
-
-/** The implementation of the static mesh color-only vertex data storage type. */
-class FColorVertexData :
-	public TStaticMeshVertexData<FColor>
-{
-public:
-	FColorVertexData( UBOOL InNeedsCPUAccess=FALSE )
-		: TStaticMeshVertexData<FColor>( InNeedsCPUAccess )
-	{
-	}
-
-	/**
-	* Assignment operator. This is currently the only method which allows for 
-	* modifying an existing resource array
-	*/
-	TStaticMeshVertexData<FColor>& operator=(const TArray<FColor>& Other)
-	{
-		TStaticMeshVertexData<FColor>::operator=(Other);
-		return *this;
-	}
-};
-
-
-FColorVertexBuffer::FColorVertexBuffer():
-	VertexData(NULL),
-	Data(NULL),
-	Stride(0),
-	NumVertices(0)
-{
-}
-
-FColorVertexBuffer::FColorVertexBuffer( const FColorVertexBuffer &rhs ):
-	VertexData(NULL),
-	Data(NULL),
-	Stride(0),
-	NumVertices(0)
-{
-	InitFromColorArray(*rhs.VertexData);
-}
-
-FColorVertexBuffer::~FColorVertexBuffer()
-{
-	CleanUp();
-}
-
-/** Delete existing resources */
-void FColorVertexBuffer::CleanUp()
-{
-	if (VertexData)
-	{
-		delete VertexData;
-		VertexData = NULL;
-	}
-}
-
-/**
- * Initializes the buffer with the given vertices, used to convert legacy layouts.
- * @param InVertices - The vertices to initialize the buffer with.
- */
-void FColorVertexBuffer::Init(const TArray<FStaticMeshBuildVertex>& InVertices)
-{
-	// First, make sure that there is at least one non-default vertex color in the original data.
-	const INT InVertexCount = InVertices.Num();
-	UBOOL bAllColorsAreOpaqueWhite = TRUE;
-	UBOOL bAllColorsAreEqual = TRUE;
-
-	if( InVertexCount > 0 )
-	{
-		const FColor FirstColor = InVertices( 0 ).Color;
-
-		for( INT CurVertexIndex = 0; CurVertexIndex < InVertexCount; ++CurVertexIndex )
-		{
-			const FColor CurColor = InVertices( CurVertexIndex ).Color;
-
-			if( CurColor.R != 255 || CurColor.G != 255 || CurColor.B != 255 || CurColor.A != 255 )
-			{
-				bAllColorsAreOpaqueWhite = FALSE;
-			}
-
-			if( CurColor.R != FirstColor.R || CurColor.G != FirstColor.G || CurColor.B != FirstColor.B || CurColor.A != FirstColor.A )
-			{
-				bAllColorsAreEqual = FALSE;
-			}
-
-			if( !bAllColorsAreEqual && !bAllColorsAreOpaqueWhite )
-			{
-				break;
-			}
-		}
-	}
-
-	if( bAllColorsAreOpaqueWhite )
-	{
-		// Ensure no vertex data is allocated.
-		CleanUp();
-
-		// Clear the vertex count and stride.
-		Stride = 0;
-		NumVertices = 0;
-	}
-	else
-	{
-		NumVertices = InVertexCount;
-
-		// Allocate the vertex data storage type.
-		AllocateData();
-
-		// Allocate the vertex data buffer.
-		VertexData->ResizeBuffer(NumVertices);
-		Data = VertexData->GetDataPointer();
-
-		// Copy the vertices into the buffer.
-		for(INT VertexIndex = 0;VertexIndex < InVertices.Num();VertexIndex++)
-		{
-			const FStaticMeshBuildVertex& SourceVertex = InVertices(VertexIndex);
-			const UINT DestVertexIndex = VertexIndex;
-			VertexColor(DestVertexIndex) = SourceVertex.Color;
-		}
-	}
-}
-
-/**
- * Initializes this vertex buffer with the contents of the given vertex buffer.
- * @param InVertexBuffer - The vertex buffer to initialize from.
- */
-void FColorVertexBuffer::Init(const FColorVertexBuffer& InVertexBuffer)
-{
-	NumVertices = InVertexBuffer.GetNumVertices();
-	if ( NumVertices )
-	{
-		AllocateData();
-		check( Stride == InVertexBuffer.GetStride() );
-		VertexData->ResizeBuffer(NumVertices);
-		Data = VertexData->GetDataPointer();
-		const BYTE* InData = InVertexBuffer.Data;
-		appMemcpy( Data, InData, Stride * NumVertices );
-	}
-}
-
-/**
-* Removes the cloned vertices used for extruding shadow volumes.
-* @param NumVertices - The real number of static mesh vertices which should remain in the buffer upon return.
-*/
-void FColorVertexBuffer::RemoveLegacyShadowVolumeVertices(UINT InNumVertices)
-{
-	if( VertexData != NULL )
-	{
-		VertexData->ResizeBuffer(InNumVertices);
-		NumVertices = InNumVertices;
-
-		// Make a copy of the vertex data pointer.
-		Data = VertexData->GetDataPointer();
-	}
-}
-
-/**
-* Serializer
-*
-* @param	Ar				Archive to serialize with
-* @param	bNeedsCPUAccess	Whether the elements need to be accessed by the CPU
-*/
-void FColorVertexBuffer::Serialize( FArchive& Ar, UBOOL bNeedsCPUAccess )
-{
-	// Only allocate render resources if not running/patching/cooking dedicated server
-	// Skipped because dedicated cooking clears this data (UStaticMesh::StripData())
-#if SUPPORTS_SCRIPTPATCH_CREATION
-	UBOOL bShouldLoadVertexResources = Ar.IsLoading() && !GIsSeekFreePCServer && (GPatchingTarget != UE3::PLATFORM_WindowsServer);
-#else
-	UBOOL bShouldLoadVertexResources = Ar.IsLoading() && !GIsSeekFreePCServer;
-#endif
-	UBOOL bShouldSaveVertexResources = Ar.IsSaving() && (GCookingTarget != UE3::PLATFORM_WindowsServer);
-
-	// If we are saving, have a non-zero vertex count, yet have no vertex data...
-	if ( bShouldSaveVertexResources && NumVertices > 0 && VertexData == NULL )
-	{
-		// ...serialize as if the vertex count were zero. Else on load serialization breaks.
-		// This situation should never occur because VertexData should not be null if NumVertices
-		// is greater than zero. So really this should be a checkf but I don't want to crash
-		// the Editor when saving a package.
-		warnf( TEXT("Color vertex buffer being saved with NumVertices=%d Stride=%d VertexData=NULL. This should never happen."),
-			NumVertices, Stride );
-
-		INT SerializedStride = 0;
-		INT SerializedNumVertices = 0;
-		Ar << SerializedStride << SerializedNumVertices;
-	}
-	else
-	{
-	Ar << Stride << NumVertices;
-
-	if( Ar.IsLoading() && NumVertices > 0 )
-	{
-		// Allocate the vertex data storage type.
-		AllocateData( bNeedsCPUAccess );
-	}
-
-	if (bShouldLoadVertexResources || bShouldSaveVertexResources || Ar.IsCountingMemory())
-	{
-		if( VertexData != NULL )
-		{
-			// Serialize the vertex data.
-			VertexData->Serialize(Ar);
-
-			// Make a copy of the vertex data pointer.
-			Data = VertexData->GetDataPointer();
-		}
-	}
-}
-}
-
-
-/** Export the data to a string, used for editor Copy&Paste. */
-void FColorVertexBuffer::ExportText(FString &ValueStr) const
-{
-	// the following code only works if there is data and this method should only be called if there is data
-	check(NumVertices);
-
-	ValueStr += FString::Printf(TEXT("ColorVertexData(%i)=("), NumVertices);
-
-	// 9 characters per color (ARGB in hex plus comma)
-	ValueStr.Reserve(ValueStr.Len() + NumVertices * 9);
-
-	for(UINT i = 0; i < NumVertices; ++i)
-	{
-		UINT Raw = VertexColor(i).DWColor();
-		// does not handle endianess	
-		// order: ARGB
-		TCHAR ColorString[10];
-
-		// does not use FString::Printf for performance reasons
-		appSprintf(ColorString, TEXT("%.8x,"), Raw);
-		ValueStr += ColorString;
-	}
-
-	// replace , by )
-	ValueStr[ValueStr.Len() - 1] = ')';
-}
-
-
-
-/** Export the data from a string, used for editor Copy&Paste. */
-void FColorVertexBuffer::ImportText(const TCHAR* SourceText)
-{
-	check(SourceText);
-	check(!VertexData);
-
-	DWORD VertexCount;
-
-	if (Parse(SourceText, TEXT("ColorVertexData("), VertexCount))
-	{
-		while(*SourceText && *SourceText != TEXT(')'))
-		{
-			++SourceText;
-		}
-
-		while(*SourceText && *SourceText != TEXT('('))
-		{
-			++SourceText;
-		}
-
-		check(*SourceText == TEXT('('));
-		++SourceText;
-
-		NumVertices = VertexCount;
-		AllocateData();
-		VertexData->ResizeBuffer(NumVertices);
-		BYTE *Dst = (BYTE *)VertexData->GetDataPointer();
-
-		// 9 characters per color (ARGB in hex plus comma)
-		for( UINT i = 0; i < NumVertices; ++i)
-		{
-			// does not handle endianess or malformed input
-			*Dst++ = ParseHexDigit(SourceText[6]) * 16 + ParseHexDigit(SourceText[7]);
-			*Dst++ = ParseHexDigit(SourceText[4]) * 16 + ParseHexDigit(SourceText[5]);
-			*Dst++ = ParseHexDigit(SourceText[2]) * 16 + ParseHexDigit(SourceText[3]);
-			*Dst++ = ParseHexDigit(SourceText[0]) * 16 + ParseHexDigit(SourceText[1]);
-			SourceText += 9;
-		}
-		check(*(SourceText - 1) == TCHAR(')'));
-
-		// Make a copy of the vertex data pointer.
-		Data = VertexData->GetDataPointer();
-
-		BeginInitResource(this);
-	}
-}
-
-/**
-* Specialized assignment operator, only used when importing LOD's.  
-*/
-void FColorVertexBuffer::operator=(const FColorVertexBuffer &Other)
-{
-	//VertexData doesn't need to be allocated here because Build will be called next,
-	VertexData = NULL;
-}
-
-/** Default constructor */
+#if !UE3_RETAIL_TD
 FStaticMeshComponentLODInfo::FStaticMeshComponentLODInfo():
 	OverrideVertexColors(NULL)
 {
@@ -744,865 +109,6 @@ void FStaticMeshComponentLODInfo::ReleaseOverrideVertexColorsAndBlock()
 	}
 }
 
-/** Load from raw color array */
-void FColorVertexBuffer::InitFromColorArray( const FColor *InColors, const UINT Count, const UINT Stride )
-{
-	check( Count > 0 );
-
-	NumVertices = Count;
-
-	// Allocate the vertex data storage type.
-	AllocateData();
-
-	// Copy the colors
-	{
-		VertexData->Add(Count);
-
-		const BYTE *Src = (const BYTE *)InColors;
-		FColor *Dst = (FColor *)VertexData->GetDataPointer();
-
-		for( UINT i = 0; i < Count; ++i)
-		{
-			*Dst++ = (const FColor &)*Src;
-
-			Src += Stride;
-		}
-	}
-
-	// Make a copy of the vertex data pointer.
-	Data = VertexData->GetDataPointer();
-}
-
-UINT FColorVertexBuffer::GetAllocatedSize() const
-{
-	if(VertexData)
-	{
-		return VertexData->GetAllocatedSize();
-	}
-	else
-	{
-		return 0;
-	}
-}
-
-
-/** Load from legacy vertex data */
-void FColorVertexBuffer::InitFromLegacyData( const FLegacyStaticMeshVertexBuffer& InLegacyData )
-{
-	// First, make sure that there is at least one non-default vertex color in the original data.
-	const INT LegacyVertexCount = InLegacyData.GetNumVertices();
-
-	UBOOL bAllColorsAreOpaqueWhite = TRUE;
-	UBOOL bAllColorsAreEqual = TRUE;
-	if( LegacyVertexCount > 0 )
-	{
-		const FColor FirstColor = InLegacyData.VertexColor( 0 );
-
-		for( INT CurVertexIndex = 0; CurVertexIndex < LegacyVertexCount; ++CurVertexIndex )
-		{
-			const FColor CurColor = InLegacyData.VertexColor( CurVertexIndex );
-
-			if( CurColor.R != 255 || CurColor.G != 255 || CurColor.B != 255 || CurColor.A != 255 )
-			{
-				bAllColorsAreOpaqueWhite = FALSE;
-			}
-
-			if( CurColor.R != FirstColor.R || CurColor.G != FirstColor.G || CurColor.B != FirstColor.B || CurColor.A != FirstColor.A )
-			{
-				bAllColorsAreEqual = FALSE;
-			}
-
-			if( !bAllColorsAreEqual && !bAllColorsAreOpaqueWhite )
-			{
-				break;
-			}
-		}
-	}
-
-	if( !bAllColorsAreOpaqueWhite )
-	{
-		NumVertices = LegacyVertexCount;
-
-		// Allocate the vertex data storage type.
-		AllocateData();
-
-		// Make a copy of the vertex data pointer.
-		VertexData->ResizeBuffer(NumVertices);
-		Data = VertexData->GetDataPointer();
-
-
-		// Copy the data over
-		for( UINT CurVertexIndex = 0; CurVertexIndex < NumVertices; ++CurVertexIndex )
-		{
-			VertexColor( CurVertexIndex ) = InLegacyData.VertexColor( CurVertexIndex );
-		}
-	}
-
-}
-
-
-void FColorVertexBuffer::InitRHI()
-{
-	if( VertexData != NULL )
-	{
-		FResourceArrayInterface* ResourceArray = VertexData->GetResourceArray();
-		if(ResourceArray->GetResourceDataSize())
-		{
-			// Create the vertex buffer.
-			VertexBufferRHI = RHICreateVertexBuffer(ResourceArray->GetResourceDataSize(),ResourceArray,RUF_Static);
-		}
-	}
-}
-
-void FColorVertexBuffer::AllocateData( UBOOL bNeedsCPUAccess /*= TRUE*/ )
-{
-	// Clear any old VertexData before allocating.
-	CleanUp();
-
-	VertexData = new FColorVertexData(bNeedsCPUAccess);
-	// Calculate the vertex stride.
-	Stride = VertexData->GetStride();
-}
-
-
-
-
-/*-----------------------------------------------------------------------------
-	FLegacyStaticMeshVertexBuffer
------------------------------------------------------------------------------*/
-
-FLegacyStaticMeshVertexBuffer::FLegacyStaticMeshVertexBuffer():
-	VertexData(NULL),
-	Data(NULL),
-	Stride(0),
-	NumVertices(0),
-	bUseFullPrecisionUVs(FALSE)
-{}
-
-FLegacyStaticMeshVertexBuffer::~FLegacyStaticMeshVertexBuffer()
-{
-	CleanUp();
-}
-
-/** Delete existing resources */
-void FLegacyStaticMeshVertexBuffer::CleanUp()
-{
-	delete VertexData;
-	VertexData = NULL;
-}
-
-
-/**
-* Serializer
-*
-* @param	Ar				Archive to serialize with
-* @param	bNeedsCPUAccess	Whether the elements need to be accessed by the CPU
-*/
-void FLegacyStaticMeshVertexBuffer::Serialize( FArchive& Ar, UBOOL bNeedsCPUAccess )
-{
-	Ar << NumTexCoords << Stride << NumVertices;
-	Ar << bUseFullPrecisionUVs;								
-
-	if( Ar.IsLoading() )
-	{
-		// Allocate the vertex data storage type.
-		AllocateData( bNeedsCPUAccess );
-	}
-
-	// Serialize the vertex data.
-	VertexData->Serialize(Ar);
-
-	// Make a copy of the vertex data pointer.
-	Data = VertexData->GetDataPointer();
-}
-
-
-void FLegacyStaticMeshVertexBuffer::AllocateData( UBOOL bNeedsCPUAccess /*= TRUE*/ )
-{
-	// Clear any old VertexData before allocating.
-	CleanUp();
-
-	if( !bUseFullPrecisionUVs )
-	{
-		switch(NumTexCoords)
-		{
-		case 1: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat16UVs<1> >(bNeedsCPUAccess); break;
-		case 2: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat16UVs<2> >(bNeedsCPUAccess); break;
-		case 3: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat16UVs<3> >(bNeedsCPUAccess); break;
-		case 4: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat16UVs<4> >(bNeedsCPUAccess); break;
-		default: appErrorf(TEXT("Invalid number of texture coordinates"));
-		};		
-	}
-	else
-	{
-		switch(NumTexCoords)
-		{
-		case 1: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat32UVs<1> >(bNeedsCPUAccess); break;
-		case 2: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat32UVs<2> >(bNeedsCPUAccess); break;
-		case 3: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat32UVs<3> >(bNeedsCPUAccess); break;
-		case 4: VertexData = new TStaticMeshVertexData< TLegacyStaticMeshFullVertexFloat32UVs<4> >(bNeedsCPUAccess); break;
-		default: appErrorf(TEXT("Invalid number of texture coordinates"));
-		};		
-	}
-
-	// Calculate the vertex stride.
-	Stride = VertexData->GetStride();
-}
-
-
-/*-----------------------------------------------------------------------------
-	FStaticMeshVertexBuffer
------------------------------------------------------------------------------*/
-
-FStaticMeshVertexBuffer::FStaticMeshVertexBuffer():
-	VertexData(NULL),
-	Data(NULL),
-	Stride(0),
-	NumVertices(0),
-	bUseFullPrecisionUVs(FALSE)
-{}
-
-FStaticMeshVertexBuffer::~FStaticMeshVertexBuffer()
-{
-	CleanUp();
-}
-
-/** Delete existing resources */
-void FStaticMeshVertexBuffer::CleanUp()
-{
-	delete VertexData;
-	VertexData = NULL;
-}
-
-/**
-* Initializes the buffer with the given vertices.
-* @param InVertices - The vertices to initialize the buffer with.
-* @param InNumTexCoords - The number of texture coordinate to store in the buffer.
-*/
-void FStaticMeshVertexBuffer::Init(const TArray<FStaticMeshBuildVertex>& InVertices,UINT InNumTexCoords)
-{
-	NumTexCoords = InNumTexCoords;
-	NumVertices = InVertices.Num();
-
-	// Allocate the vertex data storage type.
-	AllocateData();
-
-	// Allocate the vertex data buffer.
-	VertexData->ResizeBuffer(NumVertices);
-	Data = VertexData->GetDataPointer();
-
-	// Copy the vertices into the buffer.
-	for(INT VertexIndex = 0;VertexIndex < InVertices.Num();VertexIndex++)
-	{
-		const FStaticMeshBuildVertex& SourceVertex = InVertices(VertexIndex);
-		const UINT DestVertexIndex = VertexIndex;
-		VertexTangentX(DestVertexIndex) = SourceVertex.TangentX;
-		VertexTangentZ(DestVertexIndex) = SourceVertex.TangentZ;
-
-		// store the sign of the determinant in TangentZ.W
-		VertexTangentZ(DestVertexIndex).Vector.W = GetBasisDeterminantSignByte( 
-			SourceVertex.TangentX, SourceVertex.TangentY, SourceVertex.TangentZ );
-
-		for(UINT UVIndex = 0;UVIndex < NumTexCoords;UVIndex++)
-		{
-			SetVertexUV(DestVertexIndex,UVIndex,SourceVertex.UVs[UVIndex]);
-		}
-	}
-}
-
-/**
- * Initializes this vertex buffer with the contents of the given vertex buffer.
- * @param InVertexBuffer - The vertex buffer to initialize from.
- */
-void FStaticMeshVertexBuffer::Init(const FStaticMeshVertexBuffer& InVertexBuffer)
-{
-	NumTexCoords = InVertexBuffer.GetNumTexCoords();
-	NumVertices = InVertexBuffer.GetNumVertices();
-	bUseFullPrecisionUVs = InVertexBuffer.GetUseFullPrecisionUVs();
-	if ( NumVertices )
-	{
-		AllocateData();
-		check( GetStride() == InVertexBuffer.GetStride() );
-		VertexData->ResizeBuffer(NumVertices);
-		Data = VertexData->GetDataPointer();
-		const BYTE* InData = InVertexBuffer.GetRawVertexData();
-		appMemcpy( Data, InData, Stride * NumVertices );
-	}
-}
-
-/**
-* Removes the cloned vertices used for extruding shadow volumes.
-* @param NumVertices - The real number of static mesh vertices which should remain in the buffer upon return.
-*/
-void FStaticMeshVertexBuffer::RemoveLegacyShadowVolumeVertices(UINT InNumVertices)
-{
-	check(VertexData);
-	VertexData->ResizeBuffer(InNumVertices);
-	NumVertices = InNumVertices;
-
-	// Make a copy of the vertex data pointer.
-	Data = VertexData->GetDataPointer();
-}
-
-/**
-* Convert the existing data in this mesh from 16 bit to 32 bit UVs.
-* Without rebuilding the mesh (loss of precision)
-*/
-template<INT NumTexCoordsT>
-void FStaticMeshVertexBuffer::ConvertToFullPrecisionUVs()
-{
-	if( !bUseFullPrecisionUVs )
-	{
-		check(NumTexCoords == NumTexCoordsT);
-		// create temp array to store 32 bit values
-		TArray< TStaticMeshFullVertexFloat32UVs<NumTexCoordsT> > DestVertexData;
-		// source vertices
-		TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<NumTexCoordsT> >& SrcVertexData = 
-			*(TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<NumTexCoordsT> >*)VertexData;
-		// copy elements from source vertices to temp data
-		DestVertexData.Add(SrcVertexData.Num());
-		for( INT VertIdx=0; VertIdx < SrcVertexData.Num(); VertIdx++ )
-		{
-			TStaticMeshFullVertexFloat32UVs<NumTexCoordsT>& DestVert = DestVertexData(VertIdx);
-			TStaticMeshFullVertexFloat16UVs<NumTexCoordsT>& SrcVert = SrcVertexData(VertIdx);		
-			appMemcpy(&DestVert,&SrcVert,sizeof(FStaticMeshFullVertex));
-			for( INT UVIdx=0; UVIdx < NumTexCoordsT; UVIdx++ )
-			{
-				DestVert.UVs[UVIdx] = FVector2D(SrcVert.UVs[UVIdx]);
-			}
-		}
-		// force 32 bit UVs
-		bUseFullPrecisionUVs = TRUE;
-
-		AllocateData( FALSE );
-
-		*(TStaticMeshVertexData< TStaticMeshFullVertexFloat32UVs<NumTexCoordsT> >*)VertexData = DestVertexData;
-		Data = VertexData->GetDataPointer();
-		Stride = VertexData->GetStride();
-	}
-}
-
-/**
-* Serializer
-*
-* @param	Ar				Archive to serialize with
-* @param	bNeedsCPUAccess	Whether the elements need to be accessed by the CPU
-*/
-void FStaticMeshVertexBuffer::Serialize( FArchive& Ar, UBOOL bNeedsCPUAccess )
-{
-	Ar << NumTexCoords << Stride << NumVertices;
-	Ar << bUseFullPrecisionUVs;								
-
-	if( Ar.IsLoading() )
-	{
-		// Allocate the vertex data storage type.
-		AllocateData( bNeedsCPUAccess );
-	}
-
-	// Only allocate render resources if not running/patching/cooking dedicated server
-	// Skipped because dedicated cooking clears this data (UStaticMesh::StripData())
-#if SUPPORTS_SCRIPTPATCH_CREATION
-	UBOOL bShouldLoadVertexResources = Ar.IsLoading() && !GIsSeekFreePCServer && (GPatchingTarget != UE3::PLATFORM_WindowsServer);
-#else
-	UBOOL bShouldLoadVertexResources = Ar.IsLoading() && !GIsSeekFreePCServer;
-#endif
-	UBOOL bShouldSaveVertexResources = Ar.IsSaving() && (GCookingTarget != UE3::PLATFORM_WindowsServer);
-	if (bShouldLoadVertexResources || bShouldSaveVertexResources || Ar.IsCountingMemory())
-	{
-		if( VertexData != NULL )
-		{
-			// Serialize the vertex data.
-			VertexData->Serialize(Ar);
-
-			// Make a copy of the vertex data pointer.
-			Data = VertexData->GetDataPointer();
-		}
-	}
-}
-
-
-/** Load from legacy vertex data */
-void FStaticMeshVertexBuffer::InitFromLegacyData( const FLegacyStaticMeshVertexBuffer& InLegacyData )
-{
-	NumTexCoords = InLegacyData.GetNumTexCoords();
-	NumVertices = InLegacyData.GetNumVertices();
-	bUseFullPrecisionUVs = InLegacyData.GetUseFullPrecisionUVs();
-
-	// Allocate the vertex data storage type.
-	AllocateData();
-
-	// Make a copy of the vertex data pointer.
-	VertexData->ResizeBuffer(NumVertices);
-	Data = VertexData->GetDataPointer();
-
-	// Copy the data over
-	for( UINT CurVertexIndex = 0; CurVertexIndex < NumVertices; ++CurVertexIndex )
-	{
-		VertexTangentX( CurVertexIndex ) = InLegacyData.VertexTangentX( CurVertexIndex );
-		VertexTangentZ( CurVertexIndex ) = InLegacyData.VertexTangentZ( CurVertexIndex );
-		for( UINT CurUVIndex = 0; CurUVIndex < NumTexCoords; ++CurUVIndex )
-		{
-			SetVertexUV( CurVertexIndex, CurUVIndex, InLegacyData.GetVertexUV( CurVertexIndex, CurUVIndex ) );
-		}
-	}
-}
-
-/**
-* Specialized assignment operator, only used when importing LOD's.  
-*/
-void FStaticMeshVertexBuffer::operator=(const FStaticMeshVertexBuffer &Other)
-{
-	//VertexData doesn't need to be allocated here because Build will be called next,
-	VertexData = NULL;
-	bUseFullPrecisionUVs = Other.bUseFullPrecisionUVs;
-}
-
-void FStaticMeshVertexBuffer::InitRHI()
-{
-	check(VertexData);
-	FResourceArrayInterface* ResourceArray = VertexData->GetResourceArray();
-	if(ResourceArray->GetResourceDataSize())
-	{
-		// Create the vertex buffer.
-		VertexBufferRHI = RHICreateVertexBuffer(ResourceArray->GetResourceDataSize(),ResourceArray,RUF_Static);
-	}
-}
-
-void FStaticMeshVertexBuffer::AllocateData( UBOOL bNeedsCPUAccess /*= TRUE*/ )
-{
-	// Clear any old VertexData before allocating.
-	CleanUp();
-
-	if( !bUseFullPrecisionUVs )
-	{
-		switch(NumTexCoords)
-		{
-		case 1: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<1> >(bNeedsCPUAccess); break;
-		case 2: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<2> >(bNeedsCPUAccess); break;
-		case 3: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<3> >(bNeedsCPUAccess); break;
-		case 4: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat16UVs<4> >(bNeedsCPUAccess); break;
-		default: appErrorf(TEXT("Invalid number of texture coordinates"));
-		};		
-	}
-	else
-	{
-		switch(NumTexCoords)
-		{
-		case 1: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat32UVs<1> >(bNeedsCPUAccess); break;
-		case 2: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat32UVs<2> >(bNeedsCPUAccess); break;
-		case 3: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat32UVs<3> >(bNeedsCPUAccess); break;
-		case 4: VertexData = new TStaticMeshVertexData< TStaticMeshFullVertexFloat32UVs<4> >(bNeedsCPUAccess); break;
-		default: appErrorf(TEXT("Invalid number of texture coordinates"));
-		};		
-	}	
-
-	// Calculate the vertex stride.
-	Stride = VertexData->GetStride();
-}
-
-/*-----------------------------------------------------------------------------
-	FLegacyShadowExtrusionVertexData
------------------------------------------------------------------------------*/
-
-/** The implementation of the static mesh position-only vertex data storage type. */
-class FLegacyShadowExtrusionVertexData :
-	public TStaticMeshVertexData<FLegacyShadowExtrusionVertex>
-{
-public:
-	FLegacyShadowExtrusionVertexData( UBOOL InNeedsCPUAccess=FALSE )
-		: TStaticMeshVertexData<FLegacyShadowExtrusionVertex>( InNeedsCPUAccess )
-	{
-	}
-};
-
-FArchive& operator<<(FArchive& Ar,FLegacyExtrusionVertexBuffer& VertexBuffer)
-{
-	UINT Stride;
-	UINT NumVertices;
-
-	Ar << Stride << NumVertices;
-
-	FLegacyShadowExtrusionVertexData LegacyData;
-	LegacyData.Serialize(Ar);
-
-	return Ar;
-}
-
-/*-----------------------------------------------------------------------------
-	FPlatformMeshData
------------------------------------------------------------------------------*/
-
-FPlatformStaticMeshData::~FPlatformStaticMeshData(void)
-{
-
-}
-
-/*-----------------------------------------------------------------------------
-	FStaticMeshRenderData
------------------------------------------------------------------------------*/
-
-FStaticMeshRenderData::FStaticMeshRenderData()
-:	bNeedsCPUAccess(TRUE)
-,	IndexBuffer(TRUE)	// Needs to be CPU accessible for CPU-skinned decals.
-,	AdjacencyIndexBuffer(TRUE)
-{
-}
-
-/**
- * Special serialize function passing the owning UObject along as required by FUnytpedBulkData
- * serialization.
- *
- * @param	Ar		Archive to serialize with
- * @param	Owner	UObject this structure is serialized within
- * @param	Idx		Index of current array entry being serialized
- */
-void FStaticMeshRenderData::Serialize( FArchive& Ar, UObject* Owner, INT Idx )
-{
-	UStaticMesh* StaticMesh = Cast<UStaticMesh>( Owner );
-	if( StaticMesh )
-	{
-		bNeedsCPUAccess = !StaticMesh->bStripkDOPForConsole;
-	}
-
-	RawTriangles.Serialize( Ar, Owner );
-	
-	Ar	<< Elements;
-	PositionVertexBuffer.Serialize( Ar, bNeedsCPUAccess );
-	if( Ar.Ver() < VER_MESH_PAINT_SYSTEM_ENUM )
-	{
-		// Backwards compatibility for old static meshes where vertex color was interleaved with
-		// tangents and UVs.  We'll load the old format and move the color data to it's own stream.
-		check( !Ar.IsSaving() );
-
-		// Load the old data
-		FLegacyStaticMeshVertexBuffer LegacyVertexBuffer;
-		LegacyVertexBuffer.Serialize( Ar, bNeedsCPUAccess );
-
-		// Convert it to the new format
-		VertexBuffer.InitFromLegacyData( LegacyVertexBuffer );
-		ColorVertexBuffer.InitFromLegacyData( LegacyVertexBuffer );
-	}
-	else
-	{
-		VertexBuffer.Serialize( Ar, bNeedsCPUAccess );
-
-		// Some color buffers have been incorrectly serialized with non-zero vertex counts
-		// and no data causing serialization crashes. Fix up these broken assets.
-		if ( Ar.Ver() < VER_FIX_BROKEN_COLOR_VERTEX_BUFFERS && Ar.IsLoading() )
-		{
-			// Save the position in the archive and see what the stride and count of the color buffer will be.
-			INT ArPos = Ar.Tell();
-			INT ExpectedVertCount = VertexBuffer.GetNumVertices();
-			INT ColorBufferVertCount = 0;
-			INT ColorBufferStride = 0;
-			Ar << ColorBufferStride << ColorBufferVertCount;
-
-			// Speculatively read the stride of the bulk vertex color data.
-			INT ColorBulkDataStride = 0;
-			if ( Ar.Ver() >= VER_REMOVED_SHADOW_VOLUMES )
-			{
-				INT ArPos2 = Ar.Tell();
-				Ar << ColorBulkDataStride;
-				Ar.Seek( ArPos2 );
-			}
-
-			if ( ColorBufferVertCount == ExpectedVertCount || ( ColorBufferVertCount > 0 && ColorBulkDataStride == ColorBufferStride ) )
-			{
-				// The count is what we expect it to be, or at least it looks like the data has been serialized.
-				// There is one corner case:
-				//   ExpectedVertCount == 4 && ColorBufferVertCount > 0 && ColorBufferVertCount != 4 && ColorBufferStride == 4 && this->NumVertices == 4
-				// In this case, it could be a broken buffer but we can't tell for sure so do the conservative thing: try serializing it.
-				Ar.Seek( ArPos );
-				ColorVertexBuffer.Serialize( Ar, bNeedsCPUAccess );
-			}
-		}
-		else
-		{
-		// NOTE: This color vertex buffer may actually be empty (zero vertices) for static meshes which
-		//		 don't make use of vertex colors
-		ColorVertexBuffer.Serialize( Ar, bNeedsCPUAccess );
-	}
-	}
-
-	if (Ar.Ver() < VER_REMOVED_SHADOW_VOLUMES)
-	{
-		FLegacyExtrusionVertexBuffer ShadowExtrusionVertexBuffer;
-		Ar << ShadowExtrusionVertexBuffer;
-	}
-	
-	Ar	<< NumVertices;
-
-	IndexBuffer.Serialize( Ar, bNeedsCPUAccess );
-	Ar << WireframeIndexBuffer;
-	if (Ar.Ver() < VER_REMOVED_SHADOW_VOLUMES)
-	{
-		TArray<FMeshEdge> LegacyEdges;
-		LegacyEdges.BulkSerialize( Ar );
-		TArray<BYTE> LegacyShadowTriangleDoubleSided;
-		Ar << LegacyShadowTriangleDoubleSided;
-	}
-
-	if (Ar.Ver() >= VER_CRACK_FREE_DISPLACEMENT_SUPPORT)
-	{
-		AdjacencyIndexBuffer.Serialize( Ar, bNeedsCPUAccess );
-	}
-
-	if (Ar.IsLoading())
-	{
-		if (PositionVertexBuffer.GetNumVertices() != NumVertices)
-		{
-			PositionVertexBuffer.RemoveLegacyShadowVolumeVertices(NumVertices);
-		}
-		if (VertexBuffer.GetNumVertices() != NumVertices)
-		{
-			VertexBuffer.RemoveLegacyShadowVolumeVertices(NumVertices);
-		}
-		if (VertexBuffer.GetNumVertices() != NumVertices)
-		{
-			ColorVertexBuffer.RemoveLegacyShadowVolumeVertices(NumVertices);
-		}
-	}
-}
-
-INT FStaticMeshRenderData::GetTriangleCount() const
-{
-	INT NumTriangles = 0;
-	for(INT ElementIndex = 0;ElementIndex < Elements.Num();ElementIndex++)
-	{
-		NumTriangles += Elements(ElementIndex).NumTriangles;
-	}
-	return NumTriangles;
-}
-
-
-
-/**
- * Configures a vertex factory for rendering this static mesh
- *
- * @param	InOutVertexFactory				The vertex factory to configure
- * @param	InParentMesh					Parent static mesh
- * @param	InOverrideColorVertexBuffer		Optional color vertex buffer to use *instead* of the color vertex stream associated with this static mesh
- */
-void FStaticMeshRenderData::SetupVertexFactory( FLocalVertexFactory& InOutVertexFactory, UStaticMesh* InParentMesh, FColorVertexBuffer* InOverrideColorVertexBuffer )
-{
-	check( InParentMesh != NULL );
-
-	struct InitStaticMeshVertexFactoryParams
-	{
-		FLocalVertexFactory* VertexFactory;
-		FStaticMeshRenderData* RenderData;
-		FColorVertexBuffer* OverrideColorVertexBuffer;
-		UStaticMesh* Parent;
-	} Params;
-
-	Params.VertexFactory = &InOutVertexFactory;
-	Params.RenderData = this;
-	Params.OverrideColorVertexBuffer = InOverrideColorVertexBuffer;
-	Params.Parent = InParentMesh;
-
-	// Initialize the static mesh's vertex factory.
-	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
-		InitStaticMeshVertexFactory,
-		InitStaticMeshVertexFactoryParams,Params,Params,
-		{
-			FLocalVertexFactory::DataType Data;
-			Data.PositionComponent = FVertexStreamComponent(
-				&Params.RenderData->PositionVertexBuffer,
-				STRUCT_OFFSET(FPositionVertex,Position),
-				Params.RenderData->PositionVertexBuffer.GetStride(),
-				VET_Float3
-				);
-			Data.TangentBasisComponents[0] = FVertexStreamComponent(
-				&Params.RenderData->VertexBuffer,
-				STRUCT_OFFSET(FStaticMeshFullVertex,TangentX),
-				Params.RenderData->VertexBuffer.GetStride(),
-				VET_PackedNormal
-				);
-			Data.TangentBasisComponents[1] = FVertexStreamComponent(
-				&Params.RenderData->VertexBuffer,
-				STRUCT_OFFSET(FStaticMeshFullVertex,TangentZ),
-				Params.RenderData->VertexBuffer.GetStride(),
-				VET_PackedNormal
-				);
-
-			// Use the "override" color vertex buffer if one was supplied.  Otherwise, the color vertex stream
-			// associated with the static mesh is used.
-			FColorVertexBuffer* ColorVertexBuffer = &Params.RenderData->ColorVertexBuffer;
-			if( Params.OverrideColorVertexBuffer != NULL )
-			{
-				ColorVertexBuffer = Params.OverrideColorVertexBuffer;
-			}
-			if( ColorVertexBuffer->GetNumVertices() > 0 )
-			{
-				Data.ColorComponent = FVertexStreamComponent(
-					ColorVertexBuffer,
-					0,	// Struct offset to color
-					ColorVertexBuffer->GetStride(),
-					VET_Color
-					);
-			}
-
-			Data.TextureCoordinates.Empty();
-
-			if( !Params.RenderData->VertexBuffer.GetUseFullPrecisionUVs() )
-			{
-				for(UINT UVIndex = 0;UVIndex < Params.RenderData->VertexBuffer.GetNumTexCoords();UVIndex++)
-				{
-					Data.TextureCoordinates.AddItem(FVertexStreamComponent(
-						&Params.RenderData->VertexBuffer,
-						STRUCT_OFFSET(TStaticMeshFullVertexFloat16UVs<MAX_TEXCOORDS>,UVs) + sizeof(FVector2DHalf) * UVIndex,
-						Params.RenderData->VertexBuffer.GetStride(),
-						VET_Half2
-						));
-				}
-				if(	Params.Parent->LightMapCoordinateIndex >= 0 && (UINT)Params.Parent->LightMapCoordinateIndex < Params.RenderData->VertexBuffer.GetNumTexCoords())
-				{
-					Data.ShadowMapCoordinateComponent = FVertexStreamComponent(
-						&Params.RenderData->VertexBuffer,
-						STRUCT_OFFSET(TStaticMeshFullVertexFloat16UVs<MAX_TEXCOORDS>,UVs) + sizeof(FVector2DHalf) * Params.Parent->LightMapCoordinateIndex,
-						Params.RenderData->VertexBuffer.GetStride(),
-						VET_Half2
-						);
-				}
-			}
-			else
-			{
-				for(UINT UVIndex = 0;UVIndex < Params.RenderData->VertexBuffer.GetNumTexCoords();UVIndex++)
-				{
-					Data.TextureCoordinates.AddItem(FVertexStreamComponent(
-						&Params.RenderData->VertexBuffer,
-						STRUCT_OFFSET(TStaticMeshFullVertexFloat32UVs<MAX_TEXCOORDS>,UVs) + sizeof(FVector2D) * UVIndex,
-						Params.RenderData->VertexBuffer.GetStride(),
-						VET_Float2
-						));
-				}
-
-				if(	Params.Parent->LightMapCoordinateIndex >= 0 && (UINT)Params.Parent->LightMapCoordinateIndex < Params.RenderData->VertexBuffer.GetNumTexCoords())
-				{
-					Data.ShadowMapCoordinateComponent = FVertexStreamComponent(
-						&Params.RenderData->VertexBuffer,
-						STRUCT_OFFSET(TStaticMeshFullVertexFloat32UVs<MAX_TEXCOORDS>,UVs) + sizeof(FVector2D) * Params.Parent->LightMapCoordinateIndex,
-						Params.RenderData->VertexBuffer.GetStride(),
-						VET_Float2
-						);
-				}
-			}	
-			Params.VertexFactory->SetData(Data);
-		});
-}
-
-/**
- * Initializes the LOD's render resources.
- * @param Parent Parent mesh
- */
-void FStaticMeshRenderData::InitResources(UStaticMesh* Parent)
-{
-	if (Parent->bUsedForInstancing && 
-		VertexBuffer.GetNumVertices() &&
-		Elements.Num() == 1 // You really can't use hardware instancing on the consoles with multiple elements because they share the same index buffer. 
-		// The mesh emitter doesn't bother to enforce this; it will just render wrong, even on the PC.
-		)
-	{
-		if (IndexBuffer.Indices.Num())
-		{
-			IndexBuffer.SetupForInstancing(VertexBuffer.GetNumVertices(), Parent->ConsolePreallocateInstanceCount);
-		}
-
-		if (AdjacencyIndexBuffer.Indices.Num())
-		{
-			AdjacencyIndexBuffer.SetupForInstancing(VertexBuffer.GetNumVertices(), Parent->ConsolePreallocateInstanceCount);
-		}
-	}
-
-	// Initialize the vertex and index buffers.
-	BeginInitResource(&IndexBuffer);
-	if( WireframeIndexBuffer.Indices.Num() )
-	{
-		BeginInitResource(&WireframeIndexBuffer);
-	}	
-	BeginInitResource(&VertexBuffer);
-	BeginInitResource(&PositionVertexBuffer);
-	if( ColorVertexBuffer.GetNumVertices() > 0 )
-	{
-		BeginInitResource(&ColorVertexBuffer);
-	}
-
-#if WITH_D3D11_TESSELLATION
-	if( GRHIShaderPlatform == SP_PCD3D_SM5 ) 
-	{
-		BeginInitResource(&AdjacencyIndexBuffer);
-	}
-#endif
-
-	SetupVertexFactory( VertexFactory, Parent, NULL );
-	BeginInitResource(&VertexFactory);
-
-	const DWORD StaticMeshVertexMemory = 
-		VertexBuffer.GetStride() * VertexBuffer.GetNumVertices() + 
-		PositionVertexBuffer.GetStride() * PositionVertexBuffer.GetNumVertices();
-	const DWORD StaticMeshIndexMemory = (IndexBuffer.Indices.Num() + WireframeIndexBuffer.Indices.Num()) * 2 +
-#if WITH_D3D11_TESSELLATION
-		( (GRHIShaderPlatform == SP_PCD3D_SM5) ? (AdjacencyIndexBuffer.Indices.Num() * 2) : (0) );
-#else // #if WITH_D3D11_TESSELLATION
-		0;
-#endif // #if WITH_D3D11_TESSELLATION
-	const DWORD ResourceVertexColorMemory = ColorVertexBuffer.GetStride() * ColorVertexBuffer.GetNumVertices();
-
-#if PS3
-	INC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_StaticMeshVideoMemory : STAT_StaticMeshVertexMemory, StaticMeshVertexMemory );
-	INC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_ResourceVertexColorVideoMemory : STAT_ResourceVertexColorMemory, ResourceVertexColorMemory );
-	INC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_StaticMeshIndexVideoMemory : STAT_StaticMeshIndexMemory, StaticMeshIndexMemory );
-#else
-	INC_DWORD_STAT_BY( STAT_StaticMeshVertexMemory, StaticMeshVertexMemory );
-	INC_DWORD_STAT_BY( STAT_ResourceVertexColorMemory, ResourceVertexColorMemory );
-	INC_DWORD_STAT_BY( STAT_StaticMeshIndexMemory, StaticMeshIndexMemory );
-#endif // PS3
-}
-
-/**
- * Releases the LOD's render resources.
- */
-void FStaticMeshRenderData::ReleaseResources()
-{
-	const DWORD StaticMeshVertexMemory = 
-		VertexBuffer.GetStride() * VertexBuffer.GetNumVertices() + 
-		PositionVertexBuffer.GetStride() * PositionVertexBuffer.GetNumVertices();
-	const DWORD StaticMeshIndexMemory = (IndexBuffer.Indices.Num() + WireframeIndexBuffer.Indices.Num()) * 2 +
-#if WITH_D3D11_TESSELLATION
-		( (GRHIShaderPlatform == SP_PCD3D_SM5) ? (AdjacencyIndexBuffer.Indices.Num() * 2) : (0) );
-#else // #if WITH_D3D11_TESSELLATION
-		0;
-#endif // #if WITH_D3D11_TESSELLATION
-	const DWORD ResourceVertexColorMemory = ColorVertexBuffer.GetStride() * ColorVertexBuffer.GetNumVertices();
-
-#if PS3
-	DEC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_StaticMeshVideoMemory : STAT_StaticMeshVertexMemory, StaticMeshVertexMemory );
-	DEC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_ResourceVertexColorVideoMemory : STAT_ResourceVertexColorMemory, ResourceVertexColorMemory );
-	DEC_DWORD_STAT_BY( bNeedsCPUAccess == FALSE ? STAT_StaticMeshIndexVideoMemory : STAT_StaticMeshIndexMemory, StaticMeshIndexMemory );
-#else
-	DEC_DWORD_STAT_BY( STAT_StaticMeshVertexMemory, StaticMeshVertexMemory );
-	DEC_DWORD_STAT_BY( STAT_ResourceVertexColorMemory, ResourceVertexColorMemory );
-	DEC_DWORD_STAT_BY( STAT_StaticMeshIndexMemory, StaticMeshIndexMemory );
-#endif // PS3
-
-	// Release the vertex and index buffers.
-#if WITH_D3D11_TESSELLATION
-	if( GRHIShaderPlatform == SP_PCD3D_SM5 ) 
-	{
-		BeginReleaseResource(&AdjacencyIndexBuffer);
-	}
-#endif
-
-	BeginReleaseResource(&IndexBuffer);
-	BeginReleaseResource(&WireframeIndexBuffer);
-	BeginReleaseResource(&VertexBuffer);
-	BeginReleaseResource(&PositionVertexBuffer);
-	BeginReleaseResource(&ColorVertexBuffer);
-
-	// Release the vertex factories.
-	BeginReleaseResource(&VertexFactory);
-}
-
 /*-----------------------------------------------------------------------------
 FStaticMeshSourceData
 -----------------------------------------------------------------------------*/
@@ -1622,7 +128,9 @@ void FStaticMeshSourceData::Init( FStaticMeshRenderData& InRenderData )
 	RenderData = new FStaticMeshRenderData();
 	RenderData->VertexBuffer.Init( InRenderData.VertexBuffer );
 	RenderData->PositionVertexBuffer.Init( InRenderData.PositionVertexBuffer );
+#if !UE3_RETAIL_TD
 	RenderData->ColorVertexBuffer.Init( InRenderData.ColorVertexBuffer );
+#endif
 	RenderData->NumVertices = InRenderData.NumVertices;
 	RenderData->IndexBuffer.Indices = InRenderData.IndexBuffer.Indices;
 	RenderData->WireframeIndexBuffer.Indices = InRenderData.WireframeIndexBuffer.Indices;
@@ -1703,6 +211,8 @@ UStaticMesh
 TMap<FString, FString> UStaticMesh::PropertyToolTipMap;
 
 
+#endif
+
 /**
  * Initializes the static mesh's render resources.
  */
@@ -1713,13 +223,31 @@ void UStaticMesh::InitResources()
 		LODModels(LODIndex).InitResources(this);
 	}
 
-#if STATS
+#if UE3_RETAIL_TD
+	if (bDeferredProcessing)
+	{
+		ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
+			EndStaticMeshDeferredProcessing,
+			UStaticMesh*, Mesh, this,
+			{
+				Mesh->EndDeferredProcessing();
+			});
+	}
+#elif STATS
 	DWORD StaticMeshResourceSize = GetResourceSize();
 	INC_DWORD_STAT_BY( STAT_StaticMeshTotalMemory, StaticMeshResourceSize );
 	INC_DWORD_STAT_BY( STAT_StaticMeshTotalMemory2, StaticMeshResourceSize );
 	INC_DWORD_STAT_BY( STAT_StaticMeshkDOPMemory, GetkDOPTreeSize() );
 #endif
 }
+
+#if UE3_RETAIL_TD
+void UStaticMesh::EndDeferredProcessing()
+{
+	RemoveFromRoot();
+	bDeferredProcessing = FALSE;
+}
+#endif
 
 /**
  * Returns the size of the object/ resource for display to artists/ LDs in the Editor.
@@ -1728,6 +256,10 @@ void UStaticMesh::InitResources()
  */
 INT UStaticMesh::GetResourceSize()
 {
+#if UE3_RETAIL_TD
+	FArchiveCountMem CountBytesSize(this);
+	return CountBytesSize.GetNum();
+#else
 	if (GExclusiveResourceSizeMode)
 	{
 		return 0;
@@ -1738,6 +270,7 @@ INT UStaticMesh::GetResourceSize()
 		INT ResourceSize = CountBytesSize.GetNum();
 		return ResourceSize;
 	}
+#endif
 }
 
 INT UStaticMesh::GetRendererResourceSize() const
@@ -1748,9 +281,13 @@ INT UStaticMesh::GetRendererResourceSize() const
 	{
 		const FStaticMeshRenderData& LODRenderData = LODModels(LODIndex);
 
-		const INT VBSize = LODRenderData.VertexBuffer.GetStride()	* LODRenderData.VertexBuffer.GetNumVertices() + 
-			LODRenderData.PositionVertexBuffer.GetStride()			* LODRenderData.PositionVertexBuffer.GetNumVertices() + 
-			LODRenderData.ColorVertexBuffer.GetStride()				* LODRenderData.ColorVertexBuffer.GetNumVertices();
+		INT VBSize = LODRenderData.VertexBuffer.GetStride() * LODRenderData.VertexBuffer.GetNumVertices()
+			+ LODRenderData.PositionVertexBuffer.GetStride() * LODRenderData.PositionVertexBuffer.GetNumVertices();
+#if UE3_RETAIL_TD
+		VBSize += LODRenderData.ShadowExtrusionVertexBuffer.GetStride() * LODRenderData.ShadowExtrusionVertexBuffer.GetNumVertices();
+#else
+		VBSize += LODRenderData.ColorVertexBuffer.GetStride() * LODRenderData.ColorVertexBuffer.GetNumVertices();
+#endif
 		const INT IBSize = (LODRenderData.IndexBuffer.Indices.Num() + LODRenderData.WireframeIndexBuffer.Indices.Num()) * 2;
 
 		StaticMeshResourceSize += VBSize + IBSize;
@@ -1770,7 +307,7 @@ INT UStaticMesh::GetkDOPTreeSize() const
  */
 void UStaticMesh::ReleaseResources()
 {
-#if STATS
+#if STATS && !UE3_RETAIL_TD
 	DWORD StaticMeshResourceSize = GetResourceSize();
 	DEC_DWORD_STAT_BY( STAT_StaticMeshTotalMemory, StaticMeshResourceSize );
 	DEC_DWORD_STAT_BY( STAT_StaticMeshTotalMemory2, StaticMeshResourceSize );
@@ -1795,6 +332,18 @@ void UStaticMesh::StaticConstructor()
 	new(GetClass()->HideCategories) FName(NAME_Object);
 #endif
 
+#if UE3_RETAIL_TD
+	new(GetClass(),TEXT("UseSimpleLineCollision"),RF_Public) UBoolProperty(CPP_PROPERTY(UseSimpleLineCollision),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("UseSimpleBoxCollision"),RF_Public) UBoolProperty(CPP_PROPERTY(UseSimpleBoxCollision),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("UseSimpleRigidBodyCollision"),RF_Public) UBoolProperty(CPP_PROPERTY(UseSimpleRigidBodyCollision),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("bNeedsCPUAccess"),RF_Public) UBoolProperty(CPP_PROPERTY(bNeedsCPUAccess),TEXT(""),CPF_Edit | CPF_EditConst);
+	new(GetClass(),TEXT("bDeferredProcessing"),RF_Public) UBoolProperty(CPP_PROPERTY(bDeferredProcessing),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("ForceDoubleSidedShadowVolumes"),RF_Public) UBoolProperty(CPP_PROPERTY(ForceDoubleSidedShadowVolumes),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("UseFullPrecisionUVs"),RF_Public) UBoolProperty(CPP_PROPERTY(UseFullPrecisionUVs),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("LightMapResolution"),RF_Public) UIntProperty(CPP_PROPERTY(LightMapResolution),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("LightMapCoordinateIndex"),RF_Public) UIntProperty(CPP_PROPERTY(LightMapCoordinateIndex),TEXT(""),CPF_Edit);
+	new(GetClass(),TEXT("LODDistanceRatio"),RF_Public) UFloatProperty(CPP_PROPERTY(LODDistanceRatio),TEXT(""),CPF_Edit);
+#else
 	UProperty* UseSimpleLineCollisionProp = new(GetClass(),TEXT("UseSimpleLineCollision"), RF_Public)		UBoolProperty( CPP_PROPERTY(UseSimpleLineCollision), TEXT(""), CPF_Edit );
 	UProperty* UseSimpleBoxCollisionProp = new(GetClass(),TEXT("UseSimpleBoxCollision"),RF_Public)			UBoolProperty(CPP_PROPERTY(UseSimpleBoxCollision),TEXT(""),CPF_Edit);
 	UProperty* UseSimpleRigidBodyCollisionProp = new(GetClass(),TEXT("UseSimpleRigidBodyCollision"),RF_Public)	UBoolProperty(CPP_PROPERTY(UseSimpleRigidBodyCollision),TEXT(""),CPF_Edit);
@@ -1813,6 +362,8 @@ void UStaticMesh::StaticConstructor()
 	UProperty* LODDistanceRatioProp = new(GetClass(),TEXT("LODDistanceRatio"),RF_Public)				UFloatProperty(CPP_PROPERTY(LODDistanceRatio),TEXT(""),CPF_Edit);
 	UProperty* LODMaxRangeRatioProp = new(GetClass(),TEXT("LODMaxRange"),RF_Public)				UFloatProperty(CPP_PROPERTY(LODMaxRange),TEXT(""),CPF_Edit);
 	UProperty* StreamingDistanceMultiplierProp = new(GetClass(),TEXT("StreamingDistanceMultiplier"),RF_Public)UFloatProperty(CPP_PROPERTY(StreamingDistanceMultiplier),TEXT(""),CPF_Edit);
+
+#endif
 
 	/**
 	 * The following code creates a dynamic array of structs, where the struct contains a dynamic array of MaterialInstances...In unrealscript, this declaration
@@ -1835,8 +386,9 @@ void UStaticMesh::StaticConstructor()
 	StructPropertyOffset += sizeof(UMaterialInterface*);
 	new(LODElementStruct,TEXT("bEnableShadowCasting"),RF_Public)	UBoolProperty(EC_CppProperty,StructPropertyOffset,TEXT(""),CPF_Edit | CPF_Native);
 	StructPropertyOffset += sizeof(UBOOL);
-//	new(LODElementStruct,TEXT("bSelected"),RF_Transient)			UBoolProperty(EC_CppProperty,StructPropertyOffset,TEXT(""),CPF_Edit | CPF_Native);
+#if !UE3_RETAIL_TD
 	StructPropertyOffset += sizeof(UBOOL);
+#endif
 	new(LODElementStruct,TEXT("bEnableCollision"),RF_Public)		UBoolProperty(EC_CppProperty,StructPropertyOffset,TEXT(""),CPF_Edit | CPF_Native);
 
 	// We're finished adding properties to the FStaticMeshLODElement struct - now we link the struct's properties (which sets the PropertiesSize for the struct) and initialize its defaults
@@ -1875,7 +427,7 @@ void UStaticMesh::StaticConstructor()
 	UClass* TheClass = GetClass();
 	TheClass->EmitObjectReference( STRUCT_OFFSET( UStaticMesh, BodySetup ) ); //@todo rtgc: is this needed seeing that BodySetup is exposed above?
 
-#if WITH_EDITORONLY_DATA
+#if WITH_EDITORONLY_DATA && !UE3_RETAIL_TD
 	new(GetClass(),TEXT("FoliageDefaultSettings"),RF_Public)	UObjectProperty(CPP_PROPERTY(FoliageDefaultSettings),TEXT(""),CPF_Edit | CPF_EditInline, UInstancedFoliageSettings::StaticClass());
 	new(GetClass(), TEXT("SourceFilePath"), RF_Public)	UStrProperty(CPP_PROPERTY(SourceFilePath),TEXT(""),CPF_Edit|CPF_EditorOnly|CPF_EditConst);
 	new(GetClass(), TEXT("SourceFileTimestamp"), RF_Public)	UStrProperty(CPP_PROPERTY(SourceFileTimestamp),TEXT(""),CPF_Edit|CPF_EditorOnly|CPF_EditConst);
@@ -1888,6 +440,15 @@ void UStaticMesh::StaticConstructor()
  */
 void UStaticMesh::InitializeIntrinsicPropertyValues()
 {
+#if UE3_RETAIL_TD
+	UseSimpleLineCollision = TRUE;
+	UseSimpleBoxCollision = TRUE;
+	UseSimpleRigidBodyCollision = TRUE;
+	UseFullPrecisionUVs = FALSE;
+	LODDistanceRatio = 1.0f;
+	LODMaxRange = 2000.0f;
+	ElementToIgnoreForTexFactor = INDEX_NONE;
+#else
 	UseSimpleLineCollision		= TRUE;
 	UseSimpleBoxCollision		= TRUE;
 	UseSimpleRigidBodyCollision = TRUE;
@@ -1913,6 +474,7 @@ void UStaticMesh::InitializeIntrinsicPropertyValues()
 	StreamingDistanceMultiplier = 1.0f;
 	VertexPositionVersionNumber = 0;
 	bRemoveDegenerates			= TRUE;
+#endif
 }
 
 /**
@@ -1923,7 +485,9 @@ void UStaticMesh::InitializeIntrinsicPropertyValues()
  */
 void UStaticMesh::AddReferencedObjects( TArray<UObject*>& ObjectArray )
 {
+#if !UE3_RETAIL_TD
 	Super::AddReferencedObjects( ObjectArray );
+#endif
 	for( INT LODIndex=0; LODIndex<LODModels.Num(); LODIndex++ )
 	{
 		const FStaticMeshRenderData& LODRenderData = LODModels(LODIndex);
@@ -1948,6 +512,54 @@ void UStaticMesh::PreEditChange(UProperty* PropertyAboutToChange)
 
 void UStaticMesh::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
+#if UE3_RETAIL_TD
+	LightMapResolution = LightMapResolution > 0 ? appRoundUpToPowerOfTwo(LightMapResolution) : 0;
+	UBOOL bNeedsRebuild = FALSE;
+	if (!(GetOutermost()->PackageFlags & PKG_Cooked))
+	{
+		for (INT LODIndex = 0; LODIndex < LODModels.Num(); ++LODIndex)
+		{
+			FStaticMeshRenderData& LOD = LODModels(LODIndex);
+			for (INT ElementIndex = 0; ElementIndex < LOD.Elements.Num(); ++ElementIndex)
+			{
+				FStaticMeshLODElement& Settings = LODInfo(LODIndex).Elements(ElementIndex);
+				FStaticMeshElement& Element = LOD.Elements(ElementIndex);
+				if (Settings.Material && Settings.Material->IsA(UDecalMaterial::StaticClass()))
+				{
+					Settings.Material = NULL;
+				}
+				Element.Material = Settings.Material;
+				Element.bEnableShadowCasting = Settings.bEnableShadowCasting;
+				Element.EnableCollision = Settings.bEnableCollision;
+				if (Element.OldEnableCollision != Element.EnableCollision)
+				{
+					bNeedsRebuild = TRUE;
+					Element.OldEnableCollision = Element.EnableCollision;
+				}
+			}
+		}
+
+		UProperty* Property = PropertyChangedEvent.Property;
+		if (Property && Property->GetFName() == FName(TEXT("UseFullPrecisionUVs")))
+		{
+			if (!UseFullPrecisionUVs && !GVertexElementTypeSupport.IsSupported(VET_Half2))
+			{
+				UseFullPrecisionUVs = TRUE;
+			}
+			bNeedsRebuild |= LODModels.Num() > 0 && UseFullPrecisionUVs != LODModels(0).VertexBuffer.GetUseFullPrecisionUVs();
+		}
+	}
+	if (bNeedsRebuild)
+	{
+		BuildEditableRenderData(NULL, TRUE);
+	}
+	else
+	{
+		InitResources();
+		FStaticMeshComponentReattachContext Reattach(this, TRUE);
+	}
+	Super::PostEditChangeProperty(PropertyChangedEvent);
+#else
 	UProperty* PropertyThatChanged = PropertyChangedEvent.Property;
 
 	LightMapResolution = Max(LightMapResolution, 0);
@@ -2060,6 +672,7 @@ void UStaticMesh::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedE
 	SetLightingGuid();
 
 	Super::PostEditChangeProperty(PropertyChangedEvent);
+#endif
 }
 
 
@@ -2072,6 +685,7 @@ void UStaticMesh::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedE
  *
  * @return	TRUE if the property can be modified in the editor, otherwise FALSE
  */
+#if !UE3_RETAIL_TD
 UBOOL UStaticMesh::CanEditChange( const UProperty* InProperty ) const
 {
 	UBOOL bIsMutable = Super::CanEditChange( InProperty );
@@ -2096,14 +710,46 @@ UBOOL UStaticMesh::CanEditChange( const UProperty* InProperty ) const
 }
 
 
+#endif
+
+void UStaticMesh::ClearPhysMeshCache()
+{
+#if UE3_GENERIC_EDITOR
+	for(INT Index = 0; Index < EditorCollisionMeshes.Num(); ++Index)
+	{
+		UE3RetireCollisionGeometry(EditorCollisionMeshes(Index).Geometry);
+	}
+	EditorCollisionMeshes.Empty();
+#elif WITH_NOVODEX
+	// When we destroy the StaticMesh, add any Novodex meshes that were created for it to the 'pending destroy' list.
+	// They should not be being used by anything if the StaticMesh is being GC'd
+
+	for(INT i=0; i<PhysMesh.Num(); i++)
+	{
+		NxTriangleMesh* nTriMesh = (NxTriangleMesh*)PhysMesh(i);
+		// Don't add if NULL.
+		if(nTriMesh)
+		{
+			GNovodexPendingKillTriMesh.AddItem(nTriMesh);
+		}
+	}
+	PhysMesh.Empty();
+	PhysMeshScale3D.Empty();
+#endif
+}
+
 void UStaticMesh::BeginDestroy()
 {
 	Super::BeginDestroy();
 
+#if UE3_RETAIL_TD
+	ReleaseResources();
+#else
 	if( !GIsUCC && !HasAnyFlags(RF_ClassDefaultObject) )
 	{
 	ReleaseResources();
 	}
+#endif
 
 	// Free any physics-engine per-poly meshes.
 	ClearPhysMeshCache();
@@ -2114,6 +760,7 @@ UBOOL UStaticMesh::IsReadyForFinishDestroy()
 	return ReleaseResourcesFence.GetNumPendingFences() == 0;
 }
 
+#if !UE3_RETAIL_TD
 //
 //	UStaticMesh::Rename
 //
@@ -2133,161 +780,6 @@ void UStaticMesh::PostDuplicate()
 {
 	Super::PostDuplicate();
 }
-
-/**
- *	UStaticMesh::Serialize
- */
-void UStaticMesh::Serialize(FArchive& Ar)
-{
-	Super::Serialize(Ar);
-
-	Ar << Bounds;
-	Ar << BodySetup;
-	if( !Ar.IsLoading() || Ar.Ver() >= VER_COMPACTKDOPSTATICMESH )
-	{
-		Ar << kDOPTree;
-	}
-	else if (Ar.IsLoading())
-	{
-		LegacykDOPTree = new LegacykDOPTreeType();
-		Ar << *LegacykDOPTree; // load the old tree for conversion in postload
-	}
-
-	if( Ar.IsLoading() )
-	{
-		Ar << InternalVersion;
-	}
-	else if( Ar.IsSaving() )
-	{
-		InternalVersion = STATICMESH_VERSION;
-		Ar << InternalVersion;
-	}
-
-	// NOTE: The following can be removed after we resave everything and deprecate backwards compatibility
-	const INT STATICMESH_VERSION_CONTENT_TAGS = 17;	// Content tags were introduced in SM version 17
-	if( InternalVersion >= STATICMESH_VERSION_CONTENT_TAGS &&
-		Ar.Ver() < VER_REMOVED_LEGACY_CONTENT_TAGS )
-	{
-		TArray<FName> IgnoredLegacyContentTags;
-		Ar << IgnoredLegacyContentTags;
-	}
-
-	if ( Ar.Ver() >= VER_STATIC_MESH_SOURCE_DATA_COPY )
-	{
-		Ar << SourceData;
-		if ( Ar.Ver() >= VER_STORE_MESH_OPTIMIZATION_SETTINGS )
-		{
-			Ar << OptimizationSettings;
-		}
-		else if ( Ar.IsLoading() )
-		{
-			TArray<FLOAT> MaxDeviations;
-			Ar << MaxDeviations;
-			for ( INT LODIndex = 0; LODIndex < MaxDeviations.Num(); ++LODIndex )
-			{
-				check( OptimizationSettings.Num() == LODIndex );
-				FStaticMeshOptimizationSettings Settings;
-				const FLOAT MaxDeviation = MaxDeviations( LODIndex );
-				Settings.MaxDeviationPercentage = MaxDeviation / Bounds.SphereRadius;
-				OptimizationSettings.AddItem( Settings );
-			}
-		}
-		Ar << bHasBeenSimplified;
-	}
-	else
-	{
-		check( Ar.IsLoading() );
-		OptimizationSettings.Empty();
-		bHasBeenSimplified = FALSE;
-	}
-
-	if (Ar.Ver() >= VER_TAG_MESH_PROXIES)
-	{
-		Ar << bIsMeshProxy;
-	}
-	else
-	{
-		check(Ar.IsLoading());
-		bIsMeshProxy = FALSE;
-	}
-
-	LODModels.Serialize( Ar, this );
-	
-	Ar << LODInfo;
-	
-	Ar << ThumbnailAngle;
-
-	Ar << ThumbnailDistance;
-	
-	if( Ar.IsCountingMemory() )
-	{
-		Ar << PhysMeshScale3D;
-
-		// Include collision as part of memory used
-		if ( BodySetup )
-		{
-			BodySetup->Serialize( Ar );
-		}
-
-		//TODO: Count these members when calculating memory used
-		//Ar << kDOPTreeType;
-		//Ar << PhysMesh;
-		//Ar << ReleaseResourcesFence;
-	}
-
-	if( !Ar.IsLoading() || Ar.Ver() >= VER_STATICMESH_VERSION_18 )
-	{
-		Ar << HighResSourceMeshName;
-		Ar << HighResSourceMeshCRC;
-	}
-
-	// serialize the lighting guid if it's there
-	if (Ar.Ver() < VER_INTEGRATED_LIGHTMASS)
-	{
-		SetLightingGuid();
-	}
-	else
-	{
-		Ar << LightingGuid;
-	}
-
-	// Serialize the vertex position version number if it's there
-	if ( Ar.Ver() >= VER_PRESERVE_SMC_VERT_COLORS )
-	{
-		Ar << VertexPositionVersionNumber;
-	}
-	else
-	{
-		VertexPositionVersionNumber = 0;
-	}
-
-	if ( Ar.Ver() >= VER_DYNAMICTEXTUREINSTANCES )
-	{
-		Ar << CachedStreamingTextureFactors;
-	}
-	
-	if( Ar.Ver() >= VER_KEEP_STATIC_MESH_DEGENERATES )
-	{
-		Ar << bRemoveDegenerates;
-	}
-	else
-	{
-		bRemoveDegenerates = TRUE;
-	}
-
-	if( Ar.Ver() >= VER_INSTANCED_STATIC_MESH_PER_LOD_STATIC_LIGHTING )
-	{
-		Ar << bPerLODStaticLightingForInstancing;
-		Ar << ConsolePreallocateInstanceCount;
-	}
-	else
-	{
-		bPerLODStaticLightingForInstancing = FALSE;
-		ConsolePreallocateInstanceCount = 0;
-}
-}
-
-
 
 //
 //	UStaticMesh::PostLoad
@@ -2617,7 +1109,7 @@ void UStaticMesh::PostLoad()
 		kDOPTree.Build(kDOPBuildTriangles);
 	}
 	// we are done with the old tree
-	delete LegacykDOPTree; 
+	delete LegacykDOPTree;
 	LegacykDOPTree = 0;
 
 
@@ -2655,14 +1147,118 @@ void UStaticMesh::PostLoad()
 	}
 }
 
+#else
+void UStaticMesh::PostLoad()
+{
+	Super::PostLoad();
+	if (InternalVersion < STATICMESH_VERSION &&
+		(GStaticMeshPackageNameToRebuild == NAME_None || GStaticMeshPackageNameToRebuild == GetOutermost()->GetFName()))
+	{
+		Build();
+	}
+
+	StripShadowVolumeData();
+	if (!GIsUCC && !HasAnyFlags(RF_ClassDefaultObject))
+	{
+		InitResources();
+	}
+}
+#endif
+
 /**
  * Used by various commandlets to purge editor only and platform-specific data from various objects
  * 
  * @param PlatformsToKeep Platforms for which to keep platform-specific data
  * @param bStripLargeEditorData If TRUE, data used in the editor, but large enough to bloat download sizes, will be removed
  */
+#if UE3_RETAIL_TD
+IMPLEMENT_COMPARE_CONSTREF(FLOAT, RetailStaticMeshTexelRatio, { return A > B ? -1 : B > A ? 1 : 0; });
+
+FLOAT UStaticMesh::GetStreamingTextureFactor(INT RequestedUVIndex)
+{
+	const INT StreamingUVCount = 4;
+	const DOUBLE MinUVLengthProduct = 1.0e-16;
+	check(RequestedUVIndex >= 0 && RequestedUVIndex < StreamingUVCount);
+	CachedStreamingTextureFactors.Empty(StreamingUVCount);
+	CachedStreamingTextureFactors.AddZeroed(StreamingUVCount);
+
+	FStaticMeshTriangleBulkData& Source = LODModels(0).RawTriangles;
+	const INT TriangleCount = Source.GetElementCount();
+	const FStaticMeshTriangle* Triangles = (const FStaticMeshTriangle*)Source.Lock(LOCK_READ_ONLY);
+	if (TriangleCount > 0)
+	{
+		TArray<FLOAT> Ratios[StreamingUVCount];
+		for (INT UVIndex = 0; UVIndex < StreamingUVCount; ++UVIndex)
+		{
+			Ratios[UVIndex].Reserve(TriangleCount);
+		}
+
+		for (INT TriangleIndex = 0; TriangleIndex < TriangleCount; ++TriangleIndex)
+		{
+			const FStaticMeshTriangle& Triangle = Triangles[TriangleIndex];
+			if (Triangle.MaterialIndex == ElementToIgnoreForTexFactor)
+			{
+				continue;
+			}
+
+			const FLOAT Length1 = (Triangle.Vertices[0] - Triangle.Vertices[1]).Size();
+			const FLOAT Length2 = (Triangle.Vertices[0] - Triangle.Vertices[2]).Size();
+			for (INT UVIndex = 0; UVIndex < Min(Triangle.NumUVs, StreamingUVCount); ++UVIndex)
+			{
+				const FLOAT UVLength1 = (Triangle.UVs[0][UVIndex] - Triangle.UVs[1][UVIndex]).Size();
+				const FLOAT UVLength2 = (Triangle.UVs[0][UVIndex] - Triangle.UVs[2][UVIndex]).Size();
+				if (Abs(DOUBLE(UVLength1) * UVLength2) > MinUVLengthProduct)
+				{
+					Ratios[UVIndex].AddItem(Max(Length1 / UVLength1, Length2 / UVLength2));
+				}
+			}
+		}
+
+		for (INT UVIndex = 0; UVIndex < StreamingUVCount; ++UVIndex)
+		{
+			TArray<FLOAT>& UVRatios = Ratios[UVIndex];
+			if (UVRatios.Num() > 0)
+			{
+				Sort<USE_COMPARE_CONSTREF(FLOAT, RetailStaticMeshTexelRatio)>(UVRatios.GetData(), UVRatios.Num());
+				CachedStreamingTextureFactors(UVIndex) = UVRatios(UVRatios.Num() / 2);
+			}
+		}
+	}
+	Source.Unlock();
+	const FLOAT Ratio = CachedStreamingTextureFactors(RequestedUVIndex);
+	return Ratio == 0.0f ? CachedStreamingTextureFactors(0) : Ratio;
+}
+
+void UStaticMesh::StripShadowVolumeData()
+{
+	if (ShouldUseShadowVolumes())
+	{
+		return;
+	}
+
+	for (INT LODIndex = 0; LODIndex < LODModels.Num(); ++LODIndex)
+	{
+		FStaticMeshRenderData& LOD = LODModels(LODIndex);
+		LOD.Edges.Empty();
+		LOD.ShadowTriangleDoubleSided.Empty();
+		LOD.VertexBuffer.RemoveLegacyShadowVolumeVertices(LOD.NumVertices);
+		LOD.ShadowExtrusionVertexBuffer.DiscardVertices();
+		LOD.PositionVertexBuffer.RemoveLegacyShadowVolumeVertices(LOD.NumVertices);
+	}
+}
+#endif
+
 void UStaticMesh::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLargeEditorData)
 {
+#if UE3_RETAIL_TD
+	for (INT LODIndex = 0; LODIndex < LODModels.Num(); ++LODIndex)
+	{
+		FStaticMeshRenderData& LOD = LODModels(LODIndex);
+		LOD.RawTriangles.RemoveBulkData();
+		LOD.WireframeIndexBuffer.Indices.Empty();
+	}
+	StripShadowVolumeData();
+#else
 	Super::StripData(PlatformsToKeep, bStripLargeEditorData); 
 
 #if WITH_EDITORONLY_DATA
@@ -2684,6 +1280,7 @@ void UStaticMesh::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLarg
 		OptimizationSettings.Empty();
 	}
 
+#if !UE3_RETAIL_TD
 	// Only Windows needs the adjacency index buffer. If D3D11 tessellation is disabled, always strip it.
 #if WITH_D3D11_TESSELLATION
 	if( !(PlatformsToKeep & (UE3::PLATFORM_Windows | UE3::PLATFORM_WindowsConsole)) )
@@ -2695,6 +1292,7 @@ void UStaticMesh::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLarg
 			LODModel.AdjacencyIndexBuffer.Indices.Empty();
 		}
 	}
+#endif
 
 	// Dedicated servers don't need vertex/index buffer data, so
 	// toss if the only platform to keep is WindowsServer
@@ -2711,9 +1309,11 @@ void UStaticMesh::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLarg
 				// We'll strip this in PostLoad()
 				LODModel.IndexBuffer.Indices.Empty();
 			}
-			LODModel.AdjacencyIndexBuffer.Indices.Empty();
 			LODModel.VertexBuffer.CleanUp();
+#if !UE3_RETAIL_TD
+			LODModel.AdjacencyIndexBuffer.Indices.Empty();
 			LODModel.ColorVertexBuffer.CleanUp();
+#endif
 		}
 	}
 #endif // WITH_EDITORONLY_DATA
@@ -2724,6 +1324,7 @@ void UStaticMesh::StripData(UE3::EPlatformType PlatformsToKeep, UBOOL bStripLarg
 		kDOPTree.Nodes.Empty();
 		kDOPTree.Triangles.Empty();
 	}
+#endif
 }
 
 /**
@@ -2820,6 +1421,112 @@ FString UStaticMesh::GetDesc()
 	return FString::Printf( TEXT("%d Tris, %d Verts"), LODModels(0).IndexBuffer.Indices.Num() / 3, LODModels(0).NumVertices );
 }
 
+#if UE3_RETAIL_TD
+static_assert(sizeof(AStaticMeshActorBase) == 0x1c0);
+static_assert(sizeof(AStaticMeshActor) == 0x204);
+static_assert(offsetof(AStaticMeshActor, StaticMeshComponent) == 0x1c0);
+static_assert(offsetof(AStaticMeshActor, LOIProximityDelay) == 0x1c4);
+static_assert(offsetof(AStaticMeshActor, LOILookAtDelay) == 0x1c8);
+static_assert(offsetof(AStaticMeshActor, LOIMinDuration) == 0x1cc);
+static_assert(offsetof(AStaticMeshActor, LOIDistance) == 0x1d0);
+static_assert(offsetof(AStaticMeshActor, LOIDirection) == 0x1d4);
+static_assert(offsetof(AStaticMeshActor, LOIAngle) == 0x1e0);
+static_assert(offsetof(AStaticMeshActor, LOIOffset) == 0x1e4);
+static_assert(offsetof(AStaticMeshActor, LOIGroups) == 0x1f4);
+static_assert(offsetof(AStaticMeshActor, TdLOIAddOn) == 0x200);
+
+void AStaticMeshActor::EditorApplyTranslation(const FVector& DeltaTranslation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
+{
+	if (!bLOIObject)
+	{
+		Super::EditorApplyTranslation(DeltaTranslation, bAltDown, bShiftDown, bCtrlDown);
+		return;
+	}
+
+	LOIOffset += DeltaTranslation;
+	GCallbackEvent->Send(CALLBACK_UpdateUI);
+}
+
+void AStaticMeshActor::EditorApplyRotation(const FRotator& DeltaRotation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
+{
+	if (!bLOIObject)
+	{
+		Super::EditorApplyRotation(DeltaRotation, bAltDown, bShiftDown, bCtrlDown);
+		return;
+	}
+
+	LOIDirection = DeltaRotation.Quaternion().RotateVector(LOIDirection);
+	GCallbackEvent->Send(CALLBACK_UpdateUI);
+}
+
+void AStaticMeshActor::EditorApplyScale(const FVector& DeltaScale, const FMatrix& ScaleMatrix, const FVector* PivotLocation, UBOOL bAltDown, UBOOL bShiftDown, UBOOL bCtrlDown)
+{
+	if (!bLOIObject)
+	{
+		Super::EditorApplyScale(DeltaScale, ScaleMatrix, PivotLocation, bAltDown, bShiftDown, bCtrlDown);
+		return;
+	}
+
+	const FLOAT LOIScaleSpeed = 200.0f;
+	const FVector Delta = DeltaScale * LOIScaleSpeed;
+	if (Delta.X != 0.0f)
+	{
+		LOIDistance += Delta.X;
+	}
+	else if (Delta.Y != 0.0f)
+	{
+		LOIDistance += Delta.Y;
+	}
+	else
+	{
+		LOIAngle += Delta.Z;
+	}
+	GCallbackEvent->Send(CALLBACK_UpdateUI);
+}
+
+void AStaticMeshCollectionActor::Serialize(FArchive& Ar)
+{
+	Super::Serialize(Ar);
+
+	if (HasAnyFlags(RF_ClassDefaultObject) || !Ar.GetLinker() ||
+		(!Ar.IsLoading() && !Ar.IsSaving()))
+	{
+		return;
+	}
+
+	FMatrix UnusedTransform = FMatrix::Identity;
+	for (INT Index = 0; Index < StaticMeshComponents.Num(); ++Index)
+	{
+		UStaticMeshComponent* Component = StaticMeshComponents(Index);
+		Ar << (Component ? Component->CachedParentToWorld : UnusedTransform);
+	}
+
+	if (Ar.IsLoading())
+	{
+		Components.Empty(StaticMeshComponents.Num());
+		for (INT Index = 0; Index < StaticMeshComponents.Num(); ++Index)
+		{
+			Components.AddItem(StaticMeshComponents(Index));
+		}
+		StaticMeshComponents.Empty();
+	}
+}
+
+void AStaticMeshCollectionActor::UpdateComponentsInternal(UBOOL bCollisionUpdate)
+{
+	const FMatrix ActorToWorld = LocalToWorld();
+	for (INT Index = 0; Index < Components.Num(); ++Index)
+	{
+		if (UActorComponent* Component = Components(Index))
+		{
+			const UStaticMeshComponent* MeshComponent = Cast<UStaticMeshComponent>(Component);
+			Component->UpdateComponent(GWorld->Scene, this,
+				MeshComponent ? MeshComponent->CachedParentToWorld : ActorToWorld);
+		}
+	}
+}
+
+#else
 /** 
  * Returns detailed info to populate listview columns
  */
@@ -2950,7 +1657,6 @@ FString AStaticMeshActor::GetDetailedInfoInternal() const
 	return Result;  
 }
 
-/** Code here to handle special case */
 void AStaticMeshActor::SetBase(AActor *NewBase, FVector NewFloor, INT bNotifyActor, USkeletalMeshComponent* SkelComp, FName BoneName )
 {
 	Super::SetBase(NewBase, NewFloor, bNotifyActor, SkelComp, BoneName);
@@ -3168,6 +1874,7 @@ DWORD UStaticMesh::ComputeSimplifiedCRCForMesh() const
 			appMemcpy( DestPtr, PosVertexBufferDataPtr, PosVertexBufferDataSize );
 		}
 
+#if !UE3_RETAIL_TD
 		// Color vertex data
 		{
 			if( LOD.ColorVertexBuffer.GetNumVertices() > 0 )
@@ -3184,6 +1891,7 @@ DWORD UStaticMesh::ComputeSimplifiedCRCForMesh() const
 				appMemcpy( DestPtr, ColorVertexBufferDataPtr, ColorVertexBufferDataSize );
 			}
 		}
+#endif
 
 		// Other vertex data
 		{
@@ -3372,19 +2080,25 @@ void UStaticMesh::GetVertexColorData(TMap<FVector, FColor>& VertexColorData)
 	const UINT PaintingMeshLODIndex = 0;
 	const FStaticMeshRenderData& RenderData = LODModels(PaintingMeshLODIndex);
 
+#if UE3_RETAIL_TD
+	const FStaticMeshVertexBuffer& ColorData = RenderData.VertexBuffer;
+#else
+	const FColorVertexBuffer& ColorData = RenderData.ColorVertexBuffer;
+#endif
+
 	// Nothing to copy if there are no colors stored.
-	if (RenderData.ColorVertexBuffer.GetNumVertices() > 0)
+	if (ColorData.GetNumVertices() > 0)
 	{
 		// Build a mapping of vertex positions to vertex colors.  Using a TMap will allow for fast lookups so we can match new static mesh vertices with existing colors 
 		const FPositionVertexBuffer& ExistingPositionVertexBuffer = RenderData.PositionVertexBuffer;
-		for (UINT PosIdx = 0; PosIdx < ExistingPositionVertexBuffer.GetNumVertices(); ++PosIdx)
+		for (UINT PosIdx = 0; PosIdx < ColorData.GetNumVertices(); ++PosIdx)
 		{
 			const FVector& VertexPos = ExistingPositionVertexBuffer.VertexPosition(PosIdx);
 
 			// Make sure this vertex doesn't already have an assigned color.  
 			if (NULL == VertexColorData.Find(VertexPos))
 			{
-				VertexColorData.Set(VertexPos, RenderData.ColorVertexBuffer.VertexColor(PosIdx));
+				VertexColorData.Set(VertexPos, ColorData.VertexColor(PosIdx));
 			}
 		}
 	}	
@@ -4195,7 +2909,7 @@ void UStaticMeshComponent::InitResources()
 		}
 
 		// Create the light-map resources.
-		if(LODData(LODIndex).LightMap != NULL)
+		if(IsValidRef(LODData(LODIndex).LightMap))
 		{
 			LODData(LODIndex).LightMap->InitResources();
 		}
@@ -4405,9 +3119,11 @@ UBOOL UStaticMeshComponent::SetStaticMesh(UStaticMesh* NewMesh, UBOOL bForce)
 			InitComponentRBPhys(bFixed);
 		}
 
+#if !UE3_RETAIL_TD
 		// Notify the streaming system. Don't use Update(), because this may be the first time the mesh has been set
 		// and the component may have to be added to the streaming system for the first time.
 		GStreamingManager->NotifyPrimitiveAttached( this, DPT_Spawned );
+#endif
 		return TRUE;
 	}
 	return FALSE;
@@ -4837,21 +3553,6 @@ UMaterialInterface* UStaticMeshComponent::GetMaterial(INT MaterialIndex, INT LOD
 	}
 }
 
-void UStaticMeshComponent::GetUsedMaterials(TArray<UMaterialInterface*>& OutMaterials) const
-{
-	if( StaticMesh )
-	{
-		for (INT LODIndex = 0; LODIndex < StaticMesh->LODModels.Num(); LODIndex++)
-		{
-			for (INT ElementIndex = 0; ElementIndex < StaticMesh->LODModels(LODIndex).Elements.Num(); ElementIndex++)
-			{
-				// Get the material for each element at the current lod index
-				OutMaterials.AddItem(GetMaterial(ElementIndex, LODIndex));
-			}
-		}
-	}
-}
-
 UStaticMeshComponent::UStaticMeshComponent()
 {
 }
@@ -4861,7 +3562,7 @@ void UStaticMeshComponent::AddReferencedObjects( TArray<UObject*>& ObjectArray )
 	Super::AddReferencedObjects(ObjectArray);
 	for(INT LODIndex = 0;LODIndex < LODData.Num();LODIndex++)
 	{
-		if(LODData(LODIndex).LightMap != NULL)
+		if(IsValidRef(LODData(LODIndex).LightMap))
 		{
 			LODData(LODIndex).LightMap->AddReferencedObjects(ObjectArray);
 		}
@@ -5148,48 +3849,6 @@ void UStaticMeshComponent::CheckForErrors()
 }
 #endif
 
-void UStaticMeshComponent::UpdateBounds()
-{
-	if(StaticMesh)
-	{
-		// Graphics bounds.
-		FBoxSphereBounds OriginalBounds = Bounds;
-		Bounds = StaticMesh->Bounds.TransformBy(LocalToWorld);
-		
-		// Add bounds of collision geometry (if present).
-		if(StaticMesh->BodySetup)
-		{
-			FMatrix Transform;
-			FVector Scale3D;
-			GetTransformAndScale(Transform, Scale3D);
-
-			FBox AggGeomBox = StaticMesh->BodySetup->AggGeom.CalcAABB(Transform, Scale3D);
-			if (AggGeomBox.IsValid)
-			{
-				Bounds = LegacyUnion(Bounds,FBoxSphereBounds(AggGeomBox));
-			}
-		}
-
-		// Takes into account that the static mesh collision code nudges collisions out by up to 1 unit.
-		Bounds.BoxExtent += FVector(1,1,1);
-		Bounds.SphereRadius += 1.0f;
-		Bounds.BoxExtent *= BoundsScale;
-		Bounds.SphereRadius *= BoundsScale;
-
-#if !CONSOLE
-		if ( !GIsGame && Scene->GetWorld() == GWorld &&
-			(OriginalBounds.Origin.Equals(Bounds.Origin) == FALSE || OriginalBounds.BoxExtent.Equals(Bounds.BoxExtent) == FALSE) )
-		{
-			ULevel::TriggerStreamingDataRebuild();
-		}
-#endif
-	}
-	else
-	{
-		Super::UpdateBounds();
-	}
-}
-
 UBOOL UStaticMeshComponent::IsValidComponent() const
 {
 	return StaticMesh != NULL && StaticMesh->LODModels.Num() && StaticMesh->LODModels(0).NumVertices > 0 && Super::IsValidComponent();
@@ -5223,46 +3882,6 @@ void UStaticMeshComponent::Attach()
 	TickGroup = TickGroup < TG_PostAsyncWork ? (BlockActors ? TG_PreAsyncWork : TG_DuringAsyncWork) : TG_PostAsyncWork;
 
 	Super::Attach();
-}
-
-void UStaticMeshComponent::GetStaticTriangles(FPrimitiveTriangleDefinitionInterface* PTDI) const
-{
-	if(StaticMesh && StaticMesh->LODModels.Num() > 0)
-	{
-		const INT LODIndex = 0;
-		const FStaticMeshRenderData& LODRenderData = StaticMesh->LODModels(LODIndex);
-
-		// Compute the primitive transform's inverse transpose, for transforming normals.
-		const FMatrix LocalToWorldInverseTranspose = LocalToWorld.Inverse().Transpose();
-
-		// Reverse triangle vertex windings if the primitive is negatively scaled.
-		const UBOOL bReverseWinding = LocalToWorldDeterminant < 0.0f;
-
-		// Iterate over the static mesh's triangles.
-		const INT NumTriangles = LODRenderData.GetTriangleCount();
-		for(INT TriangleIndex = 0;TriangleIndex < NumTriangles;TriangleIndex++)
-		{
-			// Lookup the triangle's vertices;
-			FPrimitiveTriangleVertex Vertices[3];
-			for(INT TriangleVertexIndex = 0;TriangleVertexIndex < 3;TriangleVertexIndex++)
-			{
-				const WORD VertexIndex = LODRenderData.IndexBuffer.Indices(TriangleIndex * 3 + TriangleVertexIndex);
-				FPrimitiveTriangleVertex& Vertex = Vertices[bReverseWinding ? 2 - TriangleVertexIndex : TriangleVertexIndex];
-
-				Vertex.WorldPosition = LocalToWorld.TransformFVector(LODRenderData.PositionVertexBuffer.VertexPosition(VertexIndex));
-				Vertex.WorldTangentX = LocalToWorld.TransformNormal(LODRenderData.VertexBuffer.VertexTangentX(VertexIndex)).SafeNormal();
-				Vertex.WorldTangentY = LocalToWorld.TransformNormal(LODRenderData.VertexBuffer.VertexTangentY(VertexIndex)).SafeNormal();
-				Vertex.WorldTangentZ = LocalToWorldInverseTranspose.TransformNormal(LODRenderData.VertexBuffer.VertexTangentZ(VertexIndex)).SafeNormal();
-			}
-
-			// Pass the triangle to the caller's interface.
-			PTDI->DefineTriangle(
-				Vertices[0],
-				Vertices[1],
-				Vertices[2]
-				);
-		}
-	}
 }
 
 void UStaticMeshComponent::GetStreamingTextureInfo(TArray<FStreamingTexturePrimitiveInfo>& OutStreamingTextures) const
@@ -5393,6 +4012,4 @@ UBOOL AStaticMeshCollectionActor::ForceReturnComponent(UPrimitiveComponent* Test
 
 // EOF
 
-
-
-
+#endif

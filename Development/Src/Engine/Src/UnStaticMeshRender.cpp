@@ -11,6 +11,776 @@
 
 #include "ScenePrivate.h"
 
+#if UE3_RETAIL_TD
+#include "ShadowVolumeRendering.h"
+
+void UStaticMeshComponent::GenerateDecalRenderData(FDecalState* Decal, TArray<FDecalRenderData*>& OutDecalRenderDatas) const
+{
+	OutDecalRenderDatas.Reset();
+	if (!Decal->bProjectOnStaticMeshes)
+	{
+		return;
+	}
+
+	typedef TkDOPFrustumQuery<FStaticMeshCollisionDataProvider, WORD, UStaticMesh::kDOPTreeType> FDecalFrustumQuery;
+	const FStaticMeshCollisionDataProvider MeshData(this, LocalToWorld, LocalToWorld.Determinant());
+	TArray<FDecalFrustumQuery::FTriangleRun> Runs;
+	FDecalFrustumQuery Query(Decal->Planes.GetData(), Decal->Planes.Num(), Runs, MeshData);
+	const UStaticMesh::kDOPTreeType& Tree = StaticMesh->kDOPTree;
+	if (!Tree.FrustumQuery(Query))
+	{
+		return;
+	}
+
+	const FDecalLocalSpaceInfoClip DecalInfo(Decal, LocalToWorld, LocalToWorld.Inverse());
+	const FStaticMeshRenderData& LOD = StaticMesh->LODModels(0);
+	INT LightMapWidth = 0;
+	INT LightMapHeight = 0;
+	if (Decal->MaterialViewRelevance.bLit)
+	{
+		GetLightMapResolution(LightMapWidth, LightMapHeight);
+	}
+	const UBOOL bHasLightMap = Decal->MaterialViewRelevance.bLit && LODData.Num() && LODData(0).LightMap;
+	const INT LightMapUV = StaticMesh->LightMapCoordinateIndex;
+	const UBOOL bTextureLighting = bHasLightMap && LightMapWidth > 0 && LightMapHeight > 0 &&
+		LightMapUV >= 0 && static_cast<UINT>(LightMapUV) < LOD.VertexBuffer.GetNumTexCoords();
+	const UBOOL bVertexLighting = bHasLightMap && !bTextureLighting;
+	const UBOOL bClip = !bVertexLighting && !Decal->bNoClip;
+	const UBOOL bUseIndexBuffer = bClip || bVertexLighting;
+	Decal->SampleRemapping.Empty();
+
+	TArray<WORD> VertexIndices;
+	VertexIndices.Reserve(Query.ReturnNumTris * 3);
+	for (INT RunIndex = 0; RunIndex < Runs.Num(); ++RunIndex)
+	{
+		const FDecalFrustumQuery::FTriangleRun& Run = Runs(RunIndex);
+		const INT End = Run.FirstTriangle + Run.NumTriangles;
+		for (INT Index = Run.FirstTriangle; Index < End; ++Index)
+		{
+			const FkDOPCollisionTriangle<WORD>& Triangle = Tree.Triangles(Index);
+			const FVector& V1 = MeshData.GetVertex(Triangle.v1);
+			const FVector& V2 = MeshData.GetVertex(Triangle.v2);
+			const FVector& V3 = MeshData.GetVertex(Triangle.v3);
+			FVector FaceNormal = (V2 - V1) ^ (V3 - V1);
+			if (FaceNormal.Normalize(KINDA_SMALL_NUMBER))
+			{
+				const FLOAT Dot = DecalInfo.LocalLookVector | FaceNormal;
+				const FLOAT BackfaceAngle = Decal->DecalComponent->BackfaceAngle;
+				if ((Decal->bFlipBackfaceDirection ? -Dot : Dot) > BackfaceAngle ||
+					(Decal->bProjectOnBackfaces && Abs(Dot) > BackfaceAngle))
+				{
+					VertexIndices.AddItem(Triangle.v1);
+					VertexIndices.AddItem(Triangle.v2);
+					VertexIndices.AddItem(Triangle.v3);
+				}
+			}
+		}
+	}
+	if (!VertexIndices.Num())
+	{
+		return;
+	}
+
+	FDecalRenderData* Data = new FDecalRenderData(NULL, TRUE, bUseIndexBuffer);
+	Data->Vertices.Reserve(VertexIndices.Num());
+	if (bUseIndexBuffer)
+	{
+		Data->IndexBuffer.Indices.Reserve(VertexIndices.Num());
+	}
+
+	FDecalPoly Poly;
+	for (INT TriangleIndex = 0; TriangleIndex < VertexIndices.Num(); TriangleIndex += 3)
+	{
+		Poly.Init();
+		for (INT Corner = 0; Corner < 3; ++Corner)
+		{
+			const WORD VertexIndex = VertexIndices(TriangleIndex + Corner);
+			Poly.Vertices.AddItem(MeshData.GetVertex(VertexIndex));
+			Poly.Indices.AddItem(VertexIndex);
+			Poly.ShadowTexCoords.AddItem(bTextureLighting ? MeshData.GetVertexUV(VertexIndex, LightMapUV) : FVector2D(0.f, 0.f));
+		}
+		if (bClip && !Poly.ClipAgainstConvex(DecalInfo.Convex))
+		{
+			continue;
+		}
+		if (bVertexLighting)
+		{
+			Decal->SampleRemapping.Append(Poly.Indices);
+		}
+
+		const INT FirstVertex = Data->Vertices.Num();
+		for (INT Corner = 0; Corner < Poly.Vertices.Num(); ++Corner)
+		{
+			const INT VertexIndex = Poly.Indices(Corner);
+			const FPackedNormal& PackedX = LOD.VertexBuffer.VertexTangentX(VertexIndex);
+			const FPackedNormal& PackedZ = LOD.VertexBuffer.VertexTangentZ(VertexIndex);
+			FDecalVertex& Vertex = *new(Data->Vertices) FDecalVertex(Poly.Vertices(Corner), PackedX, PackedZ, Poly.ShadowTexCoords(Corner));
+			DecalInfo.ComputeTextureCoordinates(Vertex.Position, Vertex.ProjectedTexCoord);
+
+			const FVector TangentX(PackedX);
+			const FVector TangentZ(PackedZ);
+			const FVector TangentY = LOD.VertexBuffer.VertexTangentY(VertexIndex);
+			const FVector ProjectedBinormal = DecalInfo.LocalBinormal - TangentZ * (TangentZ | DecalInfo.LocalBinormal);
+			const FVector ProjectedTangent = TangentZ ^ ProjectedBinormal;
+			Vertex.NormalTransform[0] = FVector2D(ProjectedTangent | TangentX, -ProjectedBinormal | TangentX);
+			Vertex.NormalTransform[1] = FVector2D(ProjectedTangent | TangentY, -ProjectedBinormal | TangentY);
+		}
+		if (bUseIndexBuffer)
+		{
+			for (INT FanIndex = 1; FanIndex + 1 < Poly.Vertices.Num(); ++FanIndex)
+			{
+				Data->AddIndex(FirstVertex);
+				Data->AddIndex(FirstVertex + FanIndex);
+				Data->AddIndex(FirstVertex + FanIndex + 1);
+			}
+		}
+	}
+
+	Data->NumTriangles = (bUseIndexBuffer ? Data->GetNumIndices() : VertexIndices.Num()) / 3;
+	OutDecalRenderDatas.AddItem(Data);
+}
+
+FStaticMeshSceneProxy::FLODInfo::FLODInfo(const UStaticMeshComponent* InComponent,INT InLODIndex)
+	: Component(InComponent)
+	, LODIndex(InLODIndex)
+{
+#if PLATFORM_32BITS
+	static_assert(sizeof(FLODInfo) == 0x18, "Retail static mesh scene LOD");
+#endif
+	const FStaticMeshComponentLODInfo* InstanceData = GetInstanceData();
+	const UBOOL bHasStaticLighting = InstanceData &&
+		(InstanceData->LightMap || InstanceData->ShadowMaps.Num() || InstanceData->ShadowVertexBuffers.Num());
+
+	const TArray<FStaticMeshElement>& Elements = Component->StaticMesh->LODModels(LODIndex).Elements;
+	Materials.Reserve(Elements.Num());
+	static const FString TraceMesh = []() {
+		FString Selection;
+		Parse(appCmdLine(), TEXT("RetailTraceMesh="), Selection, FALSE);
+		return Selection;
+	}();
+	const FString TracePath = TraceMesh.Len() ? Component->GetPathName() : FString();
+	const UBOOL bTraceMesh = TraceMesh.Len() && TracePath.InStr(*TraceMesh, FALSE, TRUE) != INDEX_NONE;
+	for (INT ElementIndex = 0; ElementIndex < Elements.Num(); ++ElementIndex)
+	{
+		UMaterialInterface* Material = Component->GetMaterial(Elements(ElementIndex).MaterialIndex, LODIndex);
+		const TCHAR* Fallback = !Material ? TEXT("missing-section-material") :
+			(bHasStaticLighting && !Material->CheckMaterialUsage(MATUSAGE_StaticLighting)) ? TEXT("static-lighting-usage") : NULL;
+		if (bTraceMesh)
+		{
+			const FLightMapInteraction LightMap = GetLightMapInteraction();
+			debugf(TEXT("RetailTraceMesh: %s mesh=%s lod=%d section=%d triangles=%d material=%s selected=%s fallback=%s lightmap=%d authoredDirectional=%d"),
+				*TracePath, *Component->StaticMesh->GetPathName(), LODIndex, ElementIndex, Elements(ElementIndex).NumTriangles,
+				Material ? *Material->GetPathName() : TEXT("None"),
+				Fallback ? *GEngine->DefaultMaterial->GetPathName() : *Material->GetPathName(), Fallback ? Fallback : TEXT("none"),
+				INT(LightMap.GetType()), LightMap.GetType() == LMIT_Texture && LightMap.AllowsDirectionalLightmaps());
+		}
+		Materials.AddItem(Fallback ? GEngine->DefaultMaterial : Material);
+	}
+}
+
+const FStaticMeshComponentLODInfo* FStaticMeshSceneProxy::FLODInfo::GetInstanceData() const
+{
+	return LODIndex < Component->LODData.Num() ? &Component->LODData(LODIndex) : NULL;
+}
+
+FLightMap* FStaticMeshSceneProxy::FLODInfo::GetLightMap() const
+{
+	const FStaticMeshComponentLODInfo* InstanceData = GetInstanceData();
+	return InstanceData ? InstanceData->LightMap.GetReference() : NULL;
+}
+
+FLightMapInteraction FStaticMeshSceneProxy::FLODInfo::GetLightMapInteraction() const
+{
+	const FLightMap* LightMap = GetLightMap();
+	return LightMap ? LightMap->GetInteraction() : FLightMapInteraction::None();
+}
+
+FLightInteraction FStaticMeshSceneProxy::FLODInfo::GetInteraction(const FLightSceneInfo* Light) const
+{
+	if (Light->bStaticShadowing)
+	{
+		if (const FStaticMeshComponentLODInfo* InstanceData = GetInstanceData())
+		{
+			if (InstanceData->LightMap)
+			{
+				return FLightInteraction::LightMap();
+			}
+			for (INT Index = 0; Index < InstanceData->ShadowVertexBuffers.Num(); ++Index)
+			{
+				const UShadowMap1D* Shadow = InstanceData->ShadowVertexBuffers(Index);
+				if (Shadow && Shadow->GetLightGuid() == Light->LightGuid)
+				{
+					return FLightInteraction::ShadowMap1D(Shadow);
+				}
+			}
+			for (INT Index = 0; Index < InstanceData->ShadowMaps.Num(); ++Index)
+			{
+				const UShadowMap2D* Shadow = InstanceData->ShadowMaps(Index);
+				if (Shadow && Shadow->IsValid() && Shadow->GetLightGuid() == Light->LightGuid)
+				{
+					return Shadow->GetInteraction();
+				}
+			}
+		}
+		if (Component->IrrelevantLights.ContainsItem(Light->LightGuid))
+		{
+			return FLightInteraction::Irrelevant();
+		}
+	}
+	return FLightInteraction::Uncached();
+}
+
+FStaticMeshSceneProxy::FDecalLightCache::FDecalLightCache(const FDecalInteraction& Interaction, const FStaticMeshSceneProxy& Proxy)
+	: DecalComponent(Interaction.Decal)
+	, LightMap(NULL)
+{
+	const TArray<FGuid>& IrrelevantLights = Proxy.StaticMeshComponent->IrrelevantLights;
+	for (INT Index = 0; Index < IrrelevantLights.Num(); ++Index)
+	{
+		LightInteractions.Set(IrrelevantLights(Index), FLightInteraction::Irrelevant());
+	}
+
+	FDecalRenderData& Data = *Interaction.RenderData;
+	FLightMap* ReceiverLightMap = Proxy.LODs(0).GetLightMap();
+	if (!Data.LightMap1D && Interaction.DecalState.SampleRemapping.Num() && ReceiverLightMap)
+	{
+		if (FLightMap1D* VertexLightMap = ReceiverLightMap->GetLightMap1D())
+		{
+			Data.LightMap1D = VertexLightMap->DuplicateWithRemappedVerts(Interaction.DecalState.SampleRemapping);
+		}
+	}
+	LightMap = Data.LightMap1D ? Data.LightMap1D.GetReference() : ReceiverLightMap;
+	if (LightMap)
+	{
+		for (INT Index = 0; Index < LightMap->LightGuids.Num(); ++Index)
+		{
+			LightInteractions.Set(LightMap->LightGuids(Index), FLightInteraction::LightMap());
+		}
+	}
+}
+
+FLightInteraction FStaticMeshSceneProxy::FDecalLightCache::GetInteraction(const FLightSceneInfo* Light) const
+{
+	if (Light->bStaticLighting)
+	{
+		return FLightInteraction::LightMap();
+	}
+	const FLightInteraction* Interaction = LightInteractions.Find(Light->LightmapGuid);
+	if (!Interaction)
+	{
+		Interaction = LightInteractions.Find(Light->LightGuid);
+	}
+	return Interaction ? *Interaction : FLightInteraction::Uncached();
+}
+
+FLightMapInteraction FStaticMeshSceneProxy::FDecalLightCache::GetLightMapInteraction() const
+{
+	return LightMap ? LightMap->GetInteraction() : FLightMapInteraction::None();
+}
+
+void FStaticMeshSceneProxy::CreateDecalLightCache(const FDecalInteraction& Interaction)
+{
+	if (Interaction.DecalState.MaterialViewRelevance.bLit)
+	{
+		new(DecalLightCaches) FDecalLightCache(Interaction, *this);
+	}
+}
+
+void FStaticMeshSceneProxy::AddDecalInteraction_RenderingThread(const FDecalInteraction& Interaction)
+{
+	FPrimitiveSceneProxy::AddDecalInteraction_RenderingThread(Interaction);
+	FDecalInteraction& AttachedDecal = *Decals.Last();
+	AttachedDecal.DecalState.TransformFrustumVerts(LocalToWorld.Inverse());
+	CreateDecalLightCache(AttachedDecal);
+}
+
+void FStaticMeshSceneProxy::RemoveDecalInteraction_RenderingThread(UDecalComponent* DecalComponent)
+{
+	FPrimitiveSceneProxy::RemoveDecalInteraction_RenderingThread(DecalComponent);
+	const INT Index = FindDecalLightCacheIndex(DecalComponent);
+	if (Index != INDEX_NONE)
+	{
+		DecalLightCaches.Remove(Index);
+	}
+}
+
+INT FStaticMeshSceneProxy::FindDecalLightCacheIndex(const UDecalComponent* DecalComponent) const
+{
+	for (INT Index = 0; Index < DecalLightCaches.Num(); ++Index)
+	{
+		if (DecalLightCaches(Index).DecalComponent == DecalComponent)
+		{
+			return Index;
+		}
+	}
+	return INDEX_NONE;
+}
+
+FStaticMeshSceneProxy::FStaticMeshSceneProxy(const UStaticMeshComponent* Component)
+	: FPrimitiveSceneProxy(Component)
+	, StaticMeshComponent(Component)
+	, StaticMesh(Component->StaticMesh)
+	, ForcedLodModel(Component->ForcedLodModel)
+	, LevelColor(255, 255, 255)
+	, PropertyColor(255, 255, 255)
+	, bCastShadow(Component->CastShadow)
+	, bUseSelectedMaterial(Component->ShouldRenderSelected())
+	, bShouldCollide(Component->ShouldCollide())
+	, bBlockZeroExtent(Component->BlockZeroExtent)
+	, bBlockNonZeroExtent(Component->BlockNonZeroExtent)
+	, bBlockRigidBody(Component->BlockRigidBody)
+	, bHasOwner(Component->GetOwner() != NULL)
+	, MaterialViewRelevance(Component->GetMaterialViewRelevance())
+	, WireframeColor(Component->WireframeColor)
+	, ShadowVolumeLOD(INDEX_NONE)
+{
+	LODs.Empty(StaticMesh->LODModels.Num());
+	for (INT LODIndex = 0; LODIndex < StaticMesh->LODModels.Num(); ++LODIndex)
+	{
+		new(LODs) FLODInfo(Component, LODIndex);
+	}
+
+	if (Component->bAcceptsDecals)
+	{
+		const FMatrix WorldToLocal = Component->LocalToWorld.Inverse();
+		for (INT DecalIndex = 0; DecalIndex < Decals.Num(); ++DecalIndex)
+		{
+			CreateDecalLightCache(*Decals(DecalIndex));
+			Decals(DecalIndex)->DecalState.TransformFrustumVerts(WorldToLocal);
+		}
+	}
+}
+
+IMPLEMENT_COMPARE_CONSTPOINTER(FDecalInteraction, RetailStaticMeshDecal,
+{
+	return A->DecalState.SortOrder <= B->DecalState.SortOrder ? -1 : 1;
+})
+
+void FStaticMeshSceneProxy::DrawDecalSurface(FPrimitiveDrawInterface* PDI, const FDecalInteraction& Decal,
+	UINT DPGIndex, const FLightCacheInterface* LightCache) const
+{
+	const FDecalState& State = Decal.DecalState;
+	const FDecalRenderData& Data = *Decal.RenderData;
+	FMeshBatch Mesh;
+	FMeshBatchElement& Element = Mesh.Elements(0);
+	Element.IndexBuffer = Data.bUsesIndexResources ? &Data.IndexBuffer : NULL;
+	Mesh.VertexFactory = &Data.VertexFactory;
+	Mesh.MaterialRenderProxy = State.DecalMaterial->GetRenderProxy(FALSE);
+	Mesh.LCI = LightCache;
+	Element.LocalToWorld = LocalToWorld;
+	Element.WorldToLocal = LocalToWorld.Inverse();
+	Element.FirstIndex = 0;
+	Element.NumPrimitives = Data.NumTriangles;
+	Element.MinVertexIndex = 0;
+	Element.MaxVertexIndex = Data.DecalVertexBuffer.GetNumVertices() - 1;
+	Mesh.ReverseCulling = LocalToWorldDeterminant < 0.0f;
+	Mesh.CastShadow = FALSE;
+	Mesh.DepthBias = State.DepthBias;
+	Mesh.SlopeScaleDepthBias = State.SlopeScaleDepthBias;
+	Mesh.Type = PT_TriangleList;
+	Mesh.DepthPriorityGroup = DPGIndex;
+	Mesh.bIsDecal = TRUE;
+	Mesh.DecalState = &State;
+
+	const FLinearColor WireColor(0.5f, 1.0f, 0.5f);
+	const INT NumPasses = DrawRichMesh(PDI, Mesh, WireColor, LevelColor, PropertyColor, PrimitiveSceneInfo, FALSE);
+	INC_DWORD_STAT_BY(STAT_DecalTriangles, Mesh.GetNumPrimitives() * NumPasses);
+	INC_DWORD_STAT(STAT_DecalDrawCalls);
+}
+
+void FStaticMeshSceneProxy::DrawLitDecalElements(FPrimitiveDrawInterface* PDI, const FSceneView* View,
+	UINT DPGIndex, UBOOL bKeepLightScissor)
+{
+	FMemMark Mark(GRenderingThreadMemStack);
+	TArray<FDecalInteraction*, TMemStackAllocator<GRenderingThreadMemStack> > DrawDecals;
+	for (INT Index = 0; Index < Decals.Num(); ++Index)
+	{
+		FDecalInteraction* Decal = Decals(Index);
+		if (Decal->DecalState.DepthPriorityGroup == DPGIndex && Decal->DecalState.MaterialViewRelevance.bLit)
+		{
+			DrawDecals.AddItem(Decal);
+		}
+	}
+	Sort<USE_COMPARE_CONSTPOINTER(FDecalInteraction,RetailStaticMeshDecal)>(DrawDecals.GetData(), DrawDecals.Num());
+
+	for (INT Index = 0; Index < DrawDecals.Num(); ++Index)
+	{
+		const FDecalInteraction& Decal = *DrawDecals(Index);
+		const FDecalState& State = Decal.DecalState;
+		FVector2D RectMin, RectMax;
+		if (!Decal.RenderData->NumTriangles || !State.QuadToClippedScreenSpaceAABB(View, RectMin, RectMax, LocalToWorld))
+		{
+			continue;
+		}
+		if (!bKeepLightScissor)
+		{
+			RHISetScissorRect(TRUE, appTrunc(RectMin.X), appTrunc(RectMin.Y), appTrunc(RectMax.X), appTrunc(RectMax.Y));
+		}
+		const INT CacheIndex = FindDecalLightCacheIndex(Decal.Decal);
+		DrawDecalSurface(PDI, Decal, DPGIndex, CacheIndex == INDEX_NONE ? NULL : &DecalLightCaches(CacheIndex));
+	}
+	if (!bKeepLightScissor)
+	{
+		RHISetScissorRect(FALSE, 0, 0, 0, 0);
+	}
+	Mark.Pop();
+}
+
+void FStaticMeshSceneProxy::DrawDecalElements(
+	FPrimitiveDrawInterface* BasePassPDI, FPrimitiveDrawInterface* TranslucencyPDI,
+	const FSceneView* View, UINT DPGIndex, UBOOL bTranslucentReceiver)
+{
+	if (MaterialViewRelevance.bTranslucency != bTranslucentReceiver)
+	{
+		return;
+	}
+
+	FMemMark Mark(GRenderingThreadMemStack);
+	TArray<FDecalInteraction*,TMemStackAllocator<GRenderingThreadMemStack> > DrawDecals;
+	for (INT Index = 0; Index < Decals.Num(); ++Index)
+	{
+		FDecalInteraction* Decal = Decals(Index);
+		if (DPGIndex == Decal->DecalState.DepthPriorityGroup && !Decal->DecalState.MaterialViewRelevance.bLit && !Decal->bViewCulled)
+		{
+			DrawDecals.AddItem(Decal);
+		}
+	}
+	Sort<USE_COMPARE_CONSTPOINTER(FDecalInteraction,RetailStaticMeshDecal)>(DrawDecals.GetData(), DrawDecals.Num());
+
+	for (INT Index = 0; Index < DrawDecals.Num(); ++Index)
+	{
+		const FDecalInteraction& Decal = *DrawDecals(Index);
+		const FDecalState& State = Decal.DecalState;
+		const FDecalRenderData& Data = *Decal.RenderData;
+		FVector2D RectMin, RectMax;
+		if (!Data.NumTriangles || !State.QuadToClippedScreenSpaceAABB(View, RectMin, RectMax, LocalToWorld) ||
+			(Data.bUsesIndexResources && !Data.NumIndicesInitialized))
+		{
+			continue;
+		}
+
+		FPrimitiveDrawInterface* PDI = TranslucencyPDI;
+		if (!State.MaterialViewRelevance.bTranslucency)
+		{
+			RHISetBlendState(TStaticBlendState<>::GetRHI());
+			PDI = BasePassPDI;
+		}
+		RHISetScissorRect(TRUE, appTrunc(RectMin.X), appTrunc(RectMin.Y), appTrunc(RectMax.X), appTrunc(RectMax.Y));
+		DrawDecalSurface(PDI, Decal, DPGIndex, Data.LCI);
+	}
+	RHISetScissorRect(FALSE, 0, 0, 0, 0);
+	Mark.Pop();
+}
+
+INT FStaticMeshSceneProxy::GetLOD(FLOAT Distance) const
+{
+	if (ForcedLodModel > 0)
+	{
+		return ForcedLodModel - 1;
+	}
+
+	const INT NumLODs = StaticMesh->LODModels.Num();
+	const FLOAT LODsPerUnit = static_cast<FLOAT>(NumLODs) / (StaticMesh->LODMaxRange * StaticMesh->LODDistanceRatio);
+	return Clamp(appTrunc(LODsPerUnit * Distance), 0, NumLODs - 1);
+}
+
+void FStaticMeshSceneProxy::DrawShadowVolume(FShadowVolumeDrawInterface& DrawInterface, const FSceneView& View,
+	const FLightSceneInfo& Light, UINT DPGIndex)
+{
+	if (!GetViewRelevance(&View).GetDPG(DPGIndex) || IsCollisionView(&View))
+	{
+		return;
+	}
+
+	const INT LODIndex = GetLOD((FVector(View.ViewOrigin) - PrimitiveSceneInfo->Bounds.Origin).Size());
+	const FStaticMeshRenderData& LOD = StaticMesh->LODModels(LODIndex);
+	const FCachedShadowVolume* Volume = ShadowVolumeCache.Volumes.Find(&Light);
+	if (Volume && ShadowVolumeLOD != LODIndex)
+	{
+		DiscardShadowVolume(Light);
+		ShadowVolumeLOD = LODIndex;
+		Volume = NULL;
+	}
+
+	if (!Volume)
+	{
+		const INT NumTriangleIndices = LOD.IndexBuffer.Indices.Num();
+		ShadowVolumeCache.InitResource();
+		FCachedShadowVolume& NewVolume = ShadowVolumeCache.Volumes.Set(&Light, FCachedShadowVolume());
+		if (NumTriangleIndices)
+		{
+			const FVector4 LocalLightPosition = LocalToWorld.Inverse().TransformFVector4(Light.GetPosition());
+			TArray<FLOAT> PlaneDots;
+			PlaneDots.Add(NumTriangleIndices / 3);
+			CalcStaticShadowVolumePlaneDots(PlaneDots.GetTypedData(), LOD.IndexBuffer.Indices.GetTypedData(), NumTriangleIndices,
+				LocalLightPosition, &LOD.PositionVertexBuffer.VertexPosition(0), LOD.PositionVertexBuffer.GetStride());
+			TArray<WORD> VolumeIndices;
+			BuildShadowVolumeIndices(VolumeIndices, LOD.IndexBuffer.Indices.GetTypedData(), NumTriangleIndices,
+				LOD.Edges, LOD.NumVertices, PlaneDots.GetTypedData());
+			NewVolume.NumTriangles = VolumeIndices.Num() / 3;
+			if (NewVolume.NumTriangles)
+			{
+				NewVolume.IndexBuffer = CreateShadowVolumeIndexBuffer(VolumeIndices);
+			}
+		}
+		Volume = &NewVolume;
+	}
+
+	if (Volume->NumTriangles)
+	{
+		DrawInterface.DrawVolume(LOD.ShadowVertexFactory, Volume->IndexBuffer,
+			LocalToWorld, LOD.NumVertices * 2 - 1, Volume->NumTriangles);
+	}
+}
+
+void FStaticMeshSceneProxy::DiscardShadowVolume(const FLightSceneInfo& Light)
+{
+	ShadowVolumeCache.Volumes.Remove(&Light);
+}
+
+void FStaticMeshSceneProxy::OnDetachLight(const FLightSceneInfo* Light)
+{
+	DiscardShadowVolume(*Light);
+}
+
+FPrimitiveSceneProxy* UStaticMeshComponent::CreateSceneProxy()
+{
+	return new FStaticMeshSceneProxy(this);
+}
+
+UBOOL UStaticMeshComponent::ShouldRecreateProxyOnUpdateTransform() const
+{
+	return !Owner || Owner->IsStatic() || !Owner->bMovable;
+}
+
+void FStaticMeshSceneProxy::SetIndexSource(INT LODIndex,INT ElementIndex,FMeshBatch& Mesh) const
+{
+	const FStaticMeshRenderData& LOD = StaticMesh->LODModels(LODIndex);
+	const FStaticMeshElement& Element = LOD.Elements(ElementIndex);
+	FMeshBatchElement& Batch = Mesh.Elements(0);
+	Batch.IndexBuffer = &LOD.IndexBuffer;
+	Batch.FirstIndex = Element.FirstIndex;
+	Batch.NumPrimitives = Element.NumTriangles;
+}
+
+UBOOL FStaticMeshSceneProxy::GetMeshElement(INT LODIndex,INT ElementIndex,BYTE DPG,FMeshBatch& Mesh) const
+{
+	SetIndexSource(LODIndex, ElementIndex, Mesh);
+	FMeshBatchElement& Batch = Mesh.Elements(0);
+	if (!Batch.NumPrimitives)
+	{
+		return FALSE;
+	}
+
+	const FStaticMeshRenderData& LOD = StaticMesh->LODModels(LODIndex);
+	const FStaticMeshElement& Element = LOD.Elements(ElementIndex);
+	const FLODInfo& LCI = LODs(LODIndex);
+	Mesh.VertexFactory = &LOD.VertexFactory;
+	Mesh.DynamicVertexData = NULL;
+	Mesh.MaterialRenderProxy = LCI.Materials(ElementIndex)->GetRenderProxy(bUseSelectedMaterial);
+	Mesh.LCI = &LCI;
+	Batch.LocalToWorld = LocalToWorld;
+	Batch.WorldToLocal = LocalToWorld.Inverse();
+	Batch.MinVertexIndex = Element.MinVertexIndex;
+	Batch.MaxVertexIndex = Element.MaxVertexIndex;
+	Mesh.Type = PT_TriangleList;
+	Mesh.UseDynamicData = FALSE;
+	Mesh.ReverseCulling = LocalToWorldDeterminant < 0.0f;
+	Mesh.CastShadow = bCastShadow && Element.bEnableShadowCasting;
+	Mesh.DepthPriorityGroup = static_cast<ESceneDepthPriorityGroup>(DPG);
+	Mesh.bUseAsOccluder = TRUE;
+	return TRUE;
+}
+
+void FStaticMeshSceneProxy::DrawStaticElements(FStaticPrimitiveDrawInterface* PDI)
+{
+	if (HasViewDependentDPG() || IsMovable())
+	{
+		return;
+	}
+
+	const BYTE DPG = GetStaticDepthPriorityGroup();
+	const INT NumLODs = StaticMesh->LODModels.Num();
+	const INT FirstLOD = ForcedLodModel > 0 ? ForcedLodModel - 1 : 0;
+	const INT LastLOD = ForcedLodModel > 0 ? ForcedLodModel : NumLODs;
+	const FLOAT Range = StaticMesh->LODMaxRange * StaticMesh->LODDistanceRatio;
+	for (INT LODIndex = FirstLOD; LODIndex < LastLOD; ++LODIndex)
+	{
+		const FLOAT MinDist = ForcedLodModel > 0 ? 0.0f : LODIndex * Range / NumLODs;
+		const FLOAT MaxDist = ForcedLodModel > 0 || LODIndex + 1 == NumLODs
+			? WORLD_MAX : (LODIndex + 1) * Range / NumLODs;
+		const FStaticMeshRenderData& LOD = StaticMesh->LODModels(LODIndex);
+		for (INT ElementIndex = 0; ElementIndex < LOD.Elements.Num(); ++ElementIndex)
+		{
+			FMeshBatch Mesh;
+			if (GetMeshElement(LODIndex, ElementIndex, DPG, Mesh))
+			{
+				PDI->DrawMesh(Mesh, MinDist, MaxDist);
+			}
+		}
+	}
+}
+
+void FStaticMeshSceneProxy::OnTransformChanged()
+{
+	TotalScale3D = FVector(LocalToWorld.GetAxis(0).Size(), LocalToWorld.GetAxis(1).Size(), LocalToWorld.GetAxis(2).Size());
+}
+
+UBOOL FStaticMeshSceneProxy::ShouldDrawCollision(const FSceneView* View) const
+{
+	const EShowFlags ShowFlags = View->Family->ShowFlags;
+	return (bShouldCollide &&
+		((bBlockNonZeroExtent && (ShowFlags & SHOW_CollisionNonZeroExtent)) ||
+		 (bBlockZeroExtent && (ShowFlags & SHOW_CollisionZeroExtent)))) ||
+		(bBlockRigidBody && (ShowFlags & SHOW_CollisionRigidBody));
+}
+
+UBOOL FStaticMeshSceneProxy::ShouldDrawSimpleCollision(const FSceneView* View) const
+{
+	const EShowFlags ShowFlags = View->Family->ShowFlags;
+	return (StaticMesh->UseSimpleBoxCollision && (ShowFlags & SHOW_CollisionNonZeroExtent)) ||
+		(StaticMesh->UseSimpleLineCollision && (ShowFlags & SHOW_CollisionZeroExtent)) ||
+		(StaticMesh->UseSimpleRigidBodyCollision && (ShowFlags & SHOW_CollisionRigidBody));
+}
+
+void FStaticMeshSceneProxy::DrawDynamicElements(FPrimitiveDrawInterface* PDI, const FSceneView* View, UINT DPGIndex, DWORD)
+{
+	const EShowFlags ShowFlags = View->Family->ShowFlags;
+	const UBOOL bCollisionView = IsCollisionView(View);
+	const UBOOL bCollisionVisible = bCollisionView && ShouldDrawCollision(View);
+	const UBOOL bSimpleCollision = ShouldDrawSimpleCollision(View);
+	const UBOOL bDrawComplexCollision = bCollisionVisible && !bSimpleCollision;
+	const UBOOL bDrawSimpleCollision = bCollisionVisible && bSimpleCollision;
+	const UBOOL bDrawMesh = bCollisionView ? bDrawComplexCollision : IsRichView(View) || HasViewDependentDPG() || IsMovable();
+
+	if (GetDepthPriorityGroup(View) == DPGIndex && (ShowFlags & SHOW_StaticMeshes) && bDrawMesh)
+	{
+		const INT LODIndex = GetLOD((FVector(View->ViewOrigin) - PrimitiveSceneInfo->Bounds.Origin).Size());
+		const FStaticMeshRenderData& LOD = StaticMesh->LODModels(LODIndex);
+		if ((ShowFlags & SHOW_Wireframe) && !(ShowFlags & SHOW_Materials))
+		{
+			FLinearColor BaseColor = (ShowFlags & SHOW_LevelColoration) ? FLinearColor(LevelColor) : WireframeColor;
+			if (ShowFlags & SHOW_PropertyColoration)
+			{
+				BaseColor = FLinearColor(PropertyColor);
+			}
+			else if (bDrawComplexCollision)
+			{
+				BaseColor = FLinearColor(GEngine->C_ScaleBoxHi);
+			}
+			const FColoredMaterialRenderProxy WireframeMaterial(
+				GEngine->WireframeMaterial->GetRenderProxy(FALSE),
+				GetSelectionColor(BaseColor, !(ShowFlags & SHOW_Selection) || bUseSelectedMaterial, FALSE));
+
+			FMeshBatch Mesh;
+			FMeshBatchElement& Element = Mesh.Elements(0);
+			Mesh.VertexFactory = &LOD.VertexFactory;
+			Mesh.MaterialRenderProxy = &WireframeMaterial;
+			Mesh.DepthPriorityGroup = DPGIndex;
+			Mesh.ReverseCulling = LocalToWorldDeterminant < 0.f;
+			Mesh.CastShadow = bCastShadow;
+			Element.LocalToWorld = LocalToWorld;
+			Element.WorldToLocal = LocalToWorld.Inverse();
+			Element.FirstIndex = 0;
+			Element.MinVertexIndex = 0;
+			Element.MaxVertexIndex = LOD.NumVertices - 1;
+			if (LOD.WireframeIndexBuffer.IsInitialized())
+			{
+				Mesh.Type = PT_LineList;
+				Element.IndexBuffer = &LOD.WireframeIndexBuffer;
+				Element.NumPrimitives = LOD.WireframeIndexBuffer.Indices.Num() / 2;
+			}
+			else
+			{
+				Mesh.Type = PT_TriangleList;
+				Mesh.bWireframe = TRUE;
+				Element.IndexBuffer = &LOD.IndexBuffer;
+				Element.NumPrimitives = LOD.IndexBuffer.Indices.Num() / 3;
+			}
+			const INT NumPasses = PDI->DrawMesh(Mesh);
+			INC_DWORD_STAT_BY(STAT_StaticMeshTriangles, Mesh.GetNumPrimitives() * NumPasses);
+		}
+		else
+		{
+			const FLinearColor ViewLevelColor(bCollisionView ? GEngine->C_ScaleBoxHi : LevelColor);
+			for (INT ElementIndex = 0; ElementIndex < LOD.Elements.Num(); ++ElementIndex)
+			{
+				FMeshBatch Mesh;
+				if (GetMeshElement(LODIndex, ElementIndex, DPGIndex, Mesh))
+				{
+					const INT NumPasses = DrawRichMesh(PDI, Mesh, WireframeColor, ViewLevelColor, PropertyColor,
+						PrimitiveSceneInfo, bUseSelectedMaterial);
+					INC_DWORD_STAT_BY(STAT_StaticMeshTriangles, Mesh.GetNumPrimitives() * NumPasses);
+				}
+			}
+		}
+	}
+
+	if (((DPGIndex == SDPG_World && (ShowFlags & SHOW_Collision) && bShouldCollide) || bDrawSimpleCollision) && StaticMesh->BodySetup)
+	{
+		const UMaterial* Material = (ShowFlags & SHOW_Lighting) ? GEngine->LevelColorationLitMaterial : GEngine->LevelColorationUnlitMaterial;
+		const FLinearColor BaseColor(GEngine->C_ScaleBoxHi);
+		const FColoredMaterialRenderProxy CollisionMaterial(Material->GetRenderProxy(bUseSelectedMaterial), BaseColor);
+		FMatrix GeomToWorld = LocalToWorld;
+		GeomToWorld.SetAxis(0, GeomToWorld.GetAxis(0) / TotalScale3D.X);
+		GeomToWorld.SetAxis(1, GeomToWorld.GetAxis(1) / TotalScale3D.Y);
+		GeomToWorld.SetAxis(2, GeomToWorld.GetAxis(2) / TotalScale3D.Z);
+
+		const UBOOL bHighlighted = (ShowFlags & SHOW_Collision) || bUseSelectedMaterial;
+		const UBOOL bDrawSolid = bDrawSimpleCollision && !(ShowFlags & SHOW_Wireframe);
+		StaticMesh->BodySetup->AggGeom.DrawAggGeom(PDI, GeomToWorld, TotalScale3D,
+			GetSelectionColor(BaseColor, bHighlighted, FALSE), &CollisionMaterial, !bHasOwner, bDrawSolid);
+	}
+
+	if (DPGIndex == SDPG_UnrealEdForeground && (ShowFlags & SHOW_Bounds) && (ShowFlags & SHOW_StaticMeshes) &&
+		(GIsGame || !bHasOwner || bUseSelectedMaterial))
+	{
+		const FBoxSphereBounds& Bounds = PrimitiveSceneInfo->Bounds;
+		const FColor SphereColor(255, 255, 0);
+		const INT NumSides = 32;
+		DrawWireBox(PDI, Bounds.GetBox(), FColor(72, 72, 255), DPGIndex);
+		DrawWireSphere(PDI, Bounds.Origin, SphereColor, Bounds.SphereRadius, NumSides, DPGIndex);
+	}
+}
+
+FPrimitiveViewRelevance FStaticMeshSceneProxy::GetViewRelevance(const FSceneView* View)
+{
+	FPrimitiveViewRelevance Result;
+	if (View->Family->ShowFlags & SHOW_StaticMeshes)
+	{
+		if (IsShown(View))
+		{
+			Result.bDynamicRelevance = HasViewDependentDPG() || IsMovable();
+			Result.bStaticRelevance = !Result.bDynamicRelevance;
+			Result.SetDPG(GetDepthPriorityGroup(View), TRUE);
+		}
+		Result.bShadowRelevance = IsShadowCast(View);
+		MaterialViewRelevance.SetPrimitiveViewRelevance(Result);
+		Result.bDecalRelevance = HasRelevantDecals(View);
+	}
+	return Result;
+}
+
+void FStaticMeshSceneProxy::GetLightRelevance(const FLightSceneInfo* Light,UBOOL& bDynamic,UBOOL& bRelevant,UBOOL& bLightMapped) const
+{
+	bDynamic = TRUE;
+	bRelevant = FALSE;
+	bLightMapped = TRUE;
+	for (INT LODIndex = 0; LODIndex < LODs.Num(); ++LODIndex)
+	{
+		const ELightInteractionType Type = LODs(LODIndex).GetInteraction(Light).GetType();
+		bRelevant |= Type != LIT_CachedIrrelevant;
+		bLightMapped &= Type == LIT_CachedLightMap || Type == LIT_CachedIrrelevant;
+		bDynamic &= Type == LIT_Uncached;
+	}
+	if (!LODs.Num())
+	{
+		bRelevant = TRUE;
+		bLightMapped = FALSE;
+	}
+}
+
+#else
 #if XBOX
 // Contains the optimized plane dots function
 #include "UnStaticMeshRenderXe.h"
@@ -1417,7 +2187,7 @@ FStaticMeshSceneProxy::FLODInfo::FLODInfo(const UStaticMeshComponent* InComponen
 		const FStaticMeshComponentLODInfo& ComponentLODInfo = Component->LODData(LODIndex);
 
 		// Determine if the LOD has static lighting.
-		bHasStaticLighting = ComponentLODInfo.LightMap != NULL || ComponentLODInfo.ShadowMaps.Num() || ComponentLODInfo.ShadowVertexBuffers.Num();
+		bHasStaticLighting = ComponentLODInfo.LightMap.GetReference() != NULL || ComponentLODInfo.ShadowMaps.Num() || ComponentLODInfo.ShadowVertexBuffers.Num();
 
 		// Initialize this LOD's overridden vertex colors, if it has any
 		if( ComponentLODInfo.OverrideVertexColors )
@@ -1574,7 +2344,7 @@ FStaticMeshSceneProxy::FDecalLightCache::FDecalLightCache(const FDecalInteractio
 
 	// If a custom vertex lightmap was specified with the decal, use it.
 	// Otherwise, use the mesh's lightmap texture.
-	if (DecalInteraction.RenderData->LightMap1D != NULL
+	if (DecalInteraction.RenderData->LightMap1D.GetReference() != NULL
 		&& DecalInteraction.RenderData->LightMap1D->GetLightMap1D() != NULL
 		// Only use the custom vertex lightmap if it contains samples!
 		&& DecalInteraction.RenderData->LightMap1D->GetLightMap1D()->NumSamples() > 0)
@@ -1754,3 +2524,5 @@ UBOOL UStaticMeshComponent::ShouldRecreateProxyOnUpdateTransform() const
 
 	return bMovable==FALSE;
 }
+
+#endif

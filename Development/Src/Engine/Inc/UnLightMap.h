@@ -237,7 +237,9 @@ class ULightMapTexture2D: public UTexture2D
 	DECLARE_CLASS_INTRINSIC(ULightMapTexture2D,UTexture2D,0,Engine)
 
 	// UObject interface.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	virtual void InitializeIntrinsicPropertyValues();
+#endif
 	virtual void Serialize( FArchive& Ar );
 
 	/** 
@@ -250,6 +252,7 @@ class ULightMapTexture2D: public UTexture2D
 	 */
 	virtual FString GetDetailedDescription( INT InIndex );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Returns whether this is a simple lightmap or not (directional coefficient). */
 	UBOOL IsSimpleLightmap() const
 	{
@@ -323,6 +326,8 @@ class ULightMapTexture2D: public UTexture2D
 
 	/** Bit-field with lightmap flags. */
 	ELightMapFlags LightmapFlags;
+#endif
+
 };
 
 /**
@@ -353,6 +358,14 @@ public:
 
 	const FVector2D& GetCoordinateScale() const { return CoordinateScale; }
 	const FVector2D& GetCoordinateBias() const { return CoordinateBias; }
+
+#if UE3_RETAIL_TD
+	void SetBakedScaleVector(INT BasisIndex, const FVector4& Scale)
+	{
+		check(BasisIndex >= 0 && BasisIndex < NUM_STORED_LIGHTMAP_COEF);
+		ScaleVectors[BasisIndex] = Scale;
+	}
+#endif
 
 	/**
 	 * Finalizes the lightmap after encoding, including setting the UV scale/bias for this lightmap 
@@ -833,7 +846,7 @@ struct FLightMapCoefficients
 	UBOOL operator==( const FLightMapCoefficients& RHS ) const
 	{
 		return Coverage == RHS.Coverage &&
-			   Coefficients == RHS.Coefficients;
+			   appMemcmp(Coefficients, RHS.Coefficients, sizeof(Coefficients)) == 0;
 	}
 };
 

@@ -4,15 +4,21 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "BSPOps.h"
+#endif
 #include "EngineDecalClasses.h"
 #include "LevelUtils.h"
 #include "HModel.h"
-#include "BSPOps.h"
 
 /*
  * ScenePrivate.h is needed by callbacks from the rendering thread
  */
 #include "ScenePrivate.h"
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "ShadowVolumeCache.h"
+#include "ShadowVolumeRendering.h"
+#endif
 
 
 /*-----------------------------------------------------------------------------
@@ -35,16 +41,133 @@ void FModelVertexBuffer::InitRHI()
 	}
 }
 
-/**
-* Serializer for this class
-* @param Ar - archive to serialize to
-* @param B - data to serialize
-*/
-FArchive& operator<<(FArchive& Ar,FModelVertexBuffer& B)
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace
 {
-   B.Vertices.BulkSerialize(Ar);
-   return Ar;
+	struct FModelShadowVertex
+	{
+		FVector Position;
+		FLOAT Extrusion;
+	};
+
+	static_assert(sizeof(FModelShadowVertex) == 16, "BSP shadow vertex stride");
+	static_assert(offsetof(FModelShadowVertex, Extrusion) == 12, "BSP shadow extrusion offset");
 }
+
+void FModelShadowVertexBuffer::InitResource()
+{
+	FVertexBuffer::InitResource();
+
+	FLocalShadowVertexFactory::DataType Data;
+	Data.PositionComponent = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(this, FModelShadowVertex, Position, VET_Float3);
+	Data.ExtrusionComponent = STRUCTMEMBER_VERTEXSTREAMCOMPONENT(this, FModelShadowVertex, Extrusion, VET_Float1);
+	VertexFactory.SetData(Data);
+	VertexFactory.InitResource();
+}
+
+void FModelShadowVertexBuffer::ReleaseResource()
+{
+	VertexFactory.ReleaseResource();
+	FVertexBuffer::ReleaseResource();
+}
+
+void FModelShadowVertexBuffer::InitRHI()
+{
+	const INT NumPoints = Model->Points.Num();
+	if (NumPoints > 0)
+	{
+		VertexFactory.SetBaseExtrusion(0.0f);
+		const UINT Size = 2 * NumPoints * sizeof(FModelShadowVertex);
+		VertexBufferRHI = RHICreateVertexBuffer(Size, NULL, RUF_Static);
+		FModelShadowVertex* Vertices = static_cast<FModelShadowVertex*>(RHILockVertexBuffer(VertexBufferRHI, 0, Size, FALSE));
+		for (INT PointIndex = 0; PointIndex < NumPoints; ++PointIndex)
+		{
+			const FVector& Point = Model->Points(PointIndex);
+			Vertices[PointIndex].Position = Point;
+			Vertices[PointIndex].Extrusion = 0.0f;
+			Vertices[PointIndex + NumPoints].Position = Point;
+			Vertices[PointIndex + NumPoints].Extrusion = 1.0f;
+		}
+		RHIUnlockVertexBuffer(VertexBufferRHI);
+	}
+}
+
+void UModelComponent::BuildShadowVolume(TArray<WORD>& OutIndices, const FVector4& WorldLightPosition) const
+{
+	const FMatrix WorldToLocal = LocalToWorld.Inverse();
+	const auto TransformLightComponent = [&](INT Column) -> FLOAT
+	{
+		return ((WorldToLocal.M[3][Column] * WorldLightPosition.W
+			+ WorldToLocal.M[1][Column] * WorldLightPosition.Y)
+			+ WorldToLocal.M[2][Column] * WorldLightPosition.Z)
+			+ WorldToLocal.M[0][Column] * WorldLightPosition.X;
+	};
+	const FVector4 Light(TransformLightComponent(0), TransformLightComponent(1),
+		TransformLightComponent(2), TransformLightComponent(3));
+	const FLOAT NegativeLightW = -0.0f - Light.W;
+	const WORD ExtrudedOffset = WORD(Model->Points.Num());
+
+	OutIndices.Empty();
+	TArray<UBOOL> Facing;
+	Facing.Add(Nodes.Num());
+	for (INT NodeIndex = 0; NodeIndex < Nodes.Num(); ++NodeIndex)
+	{
+		const FPlane& Plane = Model->Nodes(Nodes(NodeIndex)).Plane;
+		const FLOAT Dot = ((Plane.W * NegativeLightW + Plane.Y * Light.Y) + Plane.Z * Light.Z) + Plane.X * Light.X;
+		// Retail classifies the sign bit, including a plane result of negative zero.
+		DWORD DotBits;
+		appMemcpy(&DotBits, &Dot, sizeof(DotBits));
+		Facing(NodeIndex) = DotBits >> 31;
+	}
+
+	for (INT NodeIndex = 0; NodeIndex < Nodes.Num(); ++NodeIndex)
+	{
+		const FBspNode& Node = Model->Nodes(Nodes(NodeIndex));
+		if (!Facing(NodeIndex) || (Model->Surfs(Node.iSurf).PolyFlags & PF_TwoSided) || Node.NumVertices <= 2)
+		{
+			continue;
+		}
+
+		const WORD First = WORD(Model->Verts(Node.iVertPool).pVertex);
+		for (INT VertexIndex = 2; VertexIndex < Node.NumVertices; ++VertexIndex)
+		{
+			const WORD Previous = WORD(Model->Verts(Node.iVertPool + VertexIndex - 1).pVertex);
+			const WORD Current = WORD(Model->Verts(Node.iVertPool + VertexIndex).pVertex);
+			const INT Index = OutIndices.Add(6);
+			OutIndices(Index + 0) = First;
+			OutIndices(Index + 1) = Previous;
+			OutIndices(Index + 2) = Current;
+			OutIndices(Index + 3) = WORD(First + ExtrudedOffset);
+			OutIndices(Index + 4) = WORD(Current + ExtrudedOffset);
+			OutIndices(Index + 5) = WORD(Previous + ExtrudedOffset);
+		}
+	}
+
+	for (INT EdgeIndex = 0; EdgeIndex < Edges.Num(); ++EdgeIndex)
+	{
+		const FMeshEdge& Edge = Model->Edges(Edges(EdgeIndex));
+		const FBspNode& FirstFace = Model->Nodes(Edge.Faces[0]);
+		const FBspNode* SecondFace = Edge.Faces[1] != INDEX_NONE ? &Model->Nodes(Edge.Faces[1]) : NULL;
+		const UBOOL bFirst = FirstFace.ComponentIndex == ComponentIndex && Facing(FirstFace.ComponentNodeIndex);
+		const UBOOL bSecond = SecondFace && SecondFace->ComponentIndex == ComponentIndex && Facing(SecondFace->ComponentNodeIndex);
+		if (bFirst == bSecond)
+		{
+			continue;
+		}
+
+		const WORD Start = WORD(Edge.Vertices[bFirst ? 0 : 1]);
+		const WORD End = WORD(Edge.Vertices[bFirst ? 1 : 0]);
+		const INT Index = OutIndices.Add(6);
+		OutIndices(Index + 0) = Start;
+		OutIndices(Index + 1) = WORD(Start + ExtrudedOffset);
+		OutIndices(Index + 2) = WORD(End + ExtrudedOffset);
+		OutIndices(Index + 3) = WORD(End + ExtrudedOffset);
+		OutIndices(Index + 4) = End;
+		OutIndices(Index + 5) = Start;
+	}
+	OutIndices.Shrink();
+}
+#endif
 
 /*-----------------------------------------------------------------------------
 UModelComponent
@@ -61,11 +184,24 @@ void UModelComponent::BuildRenderData()
 	for(INT ElementIndex = 0;ElementIndex < Elements.Num();ElementIndex++)
 	{
 		FModelElement& Element = Elements(ElementIndex);
-		if(Element.LightMap != NULL)
+		if(IsValidRef(Element.LightMap))
 		{
 			Element.LightMap->InitResources();
 		}
 	}
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	Edges.Empty();
+	for (INT EdgeIndex = 0; EdgeIndex < TheModel->Edges.Num(); ++EdgeIndex)
+	{
+		const FMeshEdge& Edge = TheModel->Edges(EdgeIndex);
+		if (TheModel->Nodes(Edge.Faces[0]).ComponentIndex == ComponentIndex ||
+			(Edge.Faces[1] != INDEX_NONE && TheModel->Nodes(Edge.Faces[1]).ComponentIndex == ComponentIndex))
+		{
+			Edges.AddItem(EdgeIndex);
+		}
+	}
+#endif
 
 	// Build the component's index buffer and compute each element's bounding box.
 	for(INT ElementIndex = 0;ElementIndex < Elements.Num();ElementIndex++)
@@ -104,7 +240,19 @@ void UModelComponent::BuildRenderData()
 					{
 						Element.BoundingBox += TheModel->Points(TheModel->Verts(Node.iVertPool + VertexIndex).pVertex);
 					}
-					NodePolys* polys = NodePolys::create(TheModel, &Node);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					const UINT BaseIndex = Node.iVertexIndex + Node.NumVertices * BackFace;
+					for (UINT VertexIndex = 2; VertexIndex < Node.NumVertices; ++VertexIndex)
+					{
+						IndexBuffer->Indices.AddItem(BaseIndex);
+						IndexBuffer->Indices.AddItem(BaseIndex + VertexIndex);
+						IndexBuffer->Indices.AddItem(BaseIndex + VertexIndex - 1);
+						++Element.NumTriangles;
+					}
+					Element.MinVertexIndex = Min(BaseIndex, Element.MinVertexIndex);
+					Element.MaxVertexIndex = Max(BaseIndex + Node.NumVertices - 1, Element.MaxVertexIndex);
+#else
+					TScopedPointer<NodePolys> polys(NodePolys::create(TheModel, &Node));
 					for(INT PolyIndex = 0; PolyIndex < polys->Polys.Num(); PolyIndex++)
 					{
 						IndexPoly& Poly = polys->Polys(PolyIndex);
@@ -119,6 +267,7 @@ void UModelComponent::BuildRenderData()
 							Element.MaxVertexIndex = Max(Node.iVertexIndex + Poly.Indices(VertexIndex) + polys->Vertices.Num() * BackFace, Element.MaxVertexIndex);
 						}
 					}
+#endif
 				}
 			}
 		}
@@ -272,6 +421,49 @@ public:
 		GEngine->GetPropertyColorationColor( (UObject*)InComponent, PropertyColor );
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	virtual void DrawShadowVolume(FShadowVolumeDrawInterface& DrawInterface, const FSceneView& View,
+		const FLightSceneInfo& Light, UINT DPGIndex)
+	{
+		if (!GetViewRelevance(&View).GetDPG(DPGIndex))
+		{
+			return;
+		}
+
+		const FCachedShadowVolume* Volume = ShadowVolumeCache.Volumes.Find(&Light);
+		if (!Volume)
+		{
+			TArray<WORD> Indices;
+			Component->BuildShadowVolume(Indices, Light.GetPosition());
+			ShadowVolumeCache.InitResource();
+			FCachedShadowVolume& NewVolume = ShadowVolumeCache.Volumes.Set(&Light, FCachedShadowVolume());
+			NewVolume.NumTriangles = Indices.Num() / 3;
+			if (NewVolume.NumTriangles)
+			{
+				NewVolume.IndexBuffer = CreateShadowVolumeIndexBuffer(Indices);
+			}
+			Volume = &NewVolume;
+		}
+
+		if (Volume->NumTriangles)
+		{
+			const UModel* Model = Component->GetModel();
+			DrawInterface.DrawVolume(Model->ShadowVertexBuffer.GetVertexFactory(), Volume->IndexBuffer,
+				Component->LocalToWorld, 2 * Model->Points.Num() - 1, Volume->NumTriangles);
+		}
+	}
+
+	virtual void DiscardShadowVolume(const FLightSceneInfo& Light)
+	{
+		ShadowVolumeCache.Volumes.Remove(&Light);
+	}
+
+	virtual void OnDetachLight(const FLightSceneInfo* Light)
+	{
+		DiscardShadowVolume(*Light);
+	}
+#endif
+
 	virtual HHitProxy* CreateHitProxies(const UPrimitiveComponent*,TArray<TRefCountPtr<HHitProxy> >& OutHitProxies)
 	{
 		HHitProxy* ModelHitProxy = new HModel(CastChecked<UModelComponent>(Component), Component->GetModel());
@@ -279,6 +471,115 @@ public:
 		return ModelHitProxy;
 	}
 
+#if UE3_RETAIL_TD
+	void DrawDecalSurface(FPrimitiveDrawInterface* PDI, const FDecalInteraction& Decal,
+		UINT DPGIndex, FLightCacheInterface* LCI, FLOAT DepthBias)
+	{
+		const FDecalState& State = Decal.DecalState;
+		const FDecalRenderData& Data = *Decal.RenderData;
+		FMeshBatch Mesh;
+		FMeshBatchElement& Element = Mesh.Elements(0);
+		Element.IndexBuffer = &Data.IndexBuffer;
+		Mesh.VertexFactory = &Data.VertexFactory;
+		Mesh.MaterialRenderProxy = State.DecalMaterial->GetRenderProxy(FALSE);
+		Mesh.LCI = LCI;
+		Element.LocalToWorld = State.DecalLocalToWorld;
+		Element.WorldToLocal = State.DecalWorldToLocal;
+		Element.FirstIndex = 0;
+		Element.NumPrimitives = Data.NumTriangles;
+		Element.MinVertexIndex = 0;
+		Element.MaxVertexIndex = Data.Vertices.Num() - 1;
+		Mesh.CastShadow = FALSE;
+		Mesh.DepthBias = DepthBias;
+		Mesh.SlopeScaleDepthBias = State.SlopeScaleDepthBias;
+		Mesh.Type = PT_TriangleList;
+		Mesh.DepthPriorityGroup = DPGIndex;
+		Mesh.bIsDecal = TRUE;
+
+		const FLinearColor WireColor(0.5f, 1.0f, 0.5f);
+		const INT NumPasses = DrawRichMesh(PDI, Mesh, WireColor, LevelColor, PropertyColor, PrimitiveSceneInfo, FALSE);
+		INC_DWORD_STAT_BY(STAT_DecalTriangles, Mesh.GetNumPrimitives() * NumPasses);
+		INC_DWORD_STAT(STAT_DecalDrawCalls);
+	}
+
+	virtual void DrawLitDecalElements(FPrimitiveDrawInterface* PDI, const FSceneView* View,
+		UINT DPGIndex, UBOOL bKeepLightScissor)
+	{
+		FMemMark Mark(GRenderingThreadMemStack);
+		TArray<FDecalInteraction*,TMemStackAllocator<GRenderingThreadMemStack> > DrawDecals;
+		for (INT Index = 0; Index < Decals.Num(); ++Index)
+		{
+			FDecalInteraction* Decal = Decals(Index);
+			if (Decal->DecalState.DepthPriorityGroup == DPGIndex && Decal->DecalState.MaterialViewRelevance.bLit)
+			{
+				DrawDecals.AddItem(Decal);
+			}
+		}
+		Sort<USE_COMPARE_CONSTPOINTER(FDecalInteraction,UnModelRender)>(DrawDecals.GetData(), DrawDecals.Num());
+		for (INT Index = 0; Index < DrawDecals.Num(); ++Index)
+		{
+			const FDecalInteraction& Decal = *DrawDecals(Index);
+			const FDecalState& State = Decal.DecalState;
+			FVector2D RectMin, RectMax;
+			if (State.QuadToClippedScreenSpaceAABB(View, RectMin, RectMax))
+			{
+				if (!bKeepLightScissor)
+				{
+					RHISetScissorRect(TRUE, appTrunc(RectMin.X), appTrunc(RectMin.Y), appTrunc(RectMax.X), appTrunc(RectMax.Y));
+				}
+				const INT ElementIndex = Decal.RenderData->Data;
+				DrawDecalSurface(PDI, Decal, DPGIndex, Elements.IsValidIndex(ElementIndex) ? &Elements(ElementIndex) : NULL, State.DepthBias);
+			}
+		}
+		if (!bKeepLightScissor)
+		{
+			RHISetScissorRect(FALSE, 0, 0, 0, 0);
+		}
+		Mark.Pop();
+	}
+
+	virtual void DrawDecalElements(FPrimitiveDrawInterface* BasePassPDI, FPrimitiveDrawInterface* TranslucencyPDI,
+		const FSceneView* View, UINT DPGIndex, UBOOL bTranslucentReceiver)
+	{
+		if (MaterialViewRelevance.bTranslucency != bTranslucentReceiver || !GetViewRelevance(View).GetDPG(DPGIndex))
+		{
+			return;
+		}
+
+		FMemMark Mark(GRenderingThreadMemStack);
+		TArray<FDecalInteraction*,TMemStackAllocator<GRenderingThreadMemStack> > DrawDecals;
+		for (INT Index = 0; Index < Decals.Num(); ++Index)
+		{
+			FDecalInteraction* Decal = Decals(Index);
+			if (Decal->DecalState.DepthPriorityGroup == DPGIndex && !Decal->DecalState.MaterialViewRelevance.bLit)
+			{
+				DrawDecals.AddItem(Decal);
+			}
+		}
+		Sort<USE_COMPARE_CONSTPOINTER(FDecalInteraction,UnModelRender)>(DrawDecals.GetData(), DrawDecals.Num());
+		for (INT Index = 0; Index < DrawDecals.Num(); ++Index)
+		{
+			const FDecalInteraction& Decal = *DrawDecals(Index);
+			const FDecalState& State = Decal.DecalState;
+			FVector2D RectMin, RectMax;
+			if (State.QuadToClippedScreenSpaceAABB(View, RectMin, RectMax))
+			{
+				RHISetScissorRect(TRUE, appTrunc(RectMin.X), appTrunc(RectMin.Y), appTrunc(RectMax.X), appTrunc(RectMax.Y));
+				if (State.MaterialViewRelevance.bTranslucency)
+				{
+					DrawDecalSurface(TranslucencyPDI, Decal, DPGIndex, Decal.RenderData->LCI, 0.0f);
+				}
+				else
+				{
+					RHISetBlendState(TStaticBlendState<>::GetRHI());
+					DrawDecalSurface(BasePassPDI, Decal, DPGIndex, Decal.RenderData->LCI, 0.0f);
+				}
+			}
+		}
+		RHISetScissorRect(FALSE, 0, 0, 0, 0);
+		Mark.Pop();
+	}
+#else
 	/**
 	* Draws the primitive's dynamic decal elements.  This is called from the rendering thread for each frame of each view.
 	* The dynamic elements will only be rendered if GetViewRelevance declares dynamic relevance.
@@ -319,9 +620,10 @@ public:
 		TArray<FDecalInteraction*,TMemStackAllocator<GRenderingThreadMemStack> > DPGDecals;
 		for (INT DecalType = StartDecalType; DecalType < NUM_DECAL_TYPES; ++ DecalType)
 		{
-			for ( INT DecalIndex = 0 ; DecalIndex < Decals[DecalType].Num() ; ++DecalIndex )
+			const TArray<FDecalInteraction*>& ReceiverDecals = Decals[DecalType];
+			for ( INT DecalIndex = 0 ; DecalIndex < ReceiverDecals.Num() ; ++DecalIndex )
 			{
-				FDecalInteraction* Interaction = Decals[DecalType](DecalIndex);
+				FDecalInteraction* Interaction = ReceiverDecals(DecalIndex);
 				if( 
 					// match current DPG
 					InDepthPriorityGroup == Interaction->DecalState.DepthPriorityGroup &&
@@ -523,6 +825,7 @@ public:
 		FDecalInteraction* NewInteraction = new FDecalInteraction(DecalInteraction);
 		FPrimitiveSceneProxy::AddDecalInteraction_Internal_RenderingThread( NewInteraction, DecalType );
 	}
+#endif
 
 	/** 
 	* Draw the scene proxy as a dynamic element
@@ -591,8 +894,11 @@ public:
 									FBspNode& Node = Component->GetModel()->Nodes(ModelElement.Nodes(NodeIndex));
 									FBspSurf& Surf = Component->GetModel()->Surfs(Node.iSurf);
 
-									// Don't draw portal polygons or those hidden within the editor.
-									if((Surf.PolyFlags & PF_Portal) || Surf.IsHiddenEd())
+									if ((Surf.PolyFlags & PF_Portal)
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+										|| Surf.IsHiddenEd()
+#endif
+										)
 										continue;
 
 									const UBOOL bSelected = (Surf.PolyFlags & PF_Selected) == PF_Selected;
@@ -699,8 +1005,12 @@ public:
 					Result.bStaticRelevance = TRUE;
 				}
 				Result.SetDPG(GetDepthPriorityGroup(View),TRUE);
+#if UE3_RETAIL_TD
+				Result.bDecalRelevance = HasRelevantDecals(View);
+#else
 				Result.bDecalStaticRelevance = HasRelevantStaticDecals(View);
 				Result.bDecalDynamicRelevance = HasRelevantDynamicDecals(View);
+#endif
 			}
 			if (IsShadowCast(View))
 			{
@@ -761,6 +1071,9 @@ public:
 		DWORD AdditionalSize = FPrimitiveSceneProxy::GetAllocatedSize();
 
 		AdditionalSize += Elements.GetAllocatedSize();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		AdditionalSize += ShadowVolumeCache.Volumes.GetAllocatedSize();
+#endif
 
 		return( AdditionalSize ); 
 	}
@@ -768,6 +1081,9 @@ public:
 private:
 
 	const UModelComponent* Component;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	FShadowVolumeCache ShadowVolumeCache;
+#endif
 
 	class FElementInfo: public FLightCacheInterface
 	{
@@ -778,7 +1094,7 @@ private:
 		:	ModelElement(InModelElement)
 		,	Bounds(ModelElement.BoundingBox)
 		{
-			const UBOOL bHasStaticLighting = ModelElement.LightMap != NULL || ModelElement.ShadowMaps.Num();
+			const UBOOL bHasStaticLighting = IsValidRef(ModelElement.LightMap) || ModelElement.ShadowMaps.Num();
 
 			// Determine the material applied to the model element.
 			Material = ModelElement.Material;
@@ -797,33 +1113,37 @@ private:
 		{
 			if( LightSceneInfo->bStaticShadowing )
 			{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				if (LightMap)
+				{
+					return FLightInteraction::LightMap();
+				}
+#endif
 				if( ModelElement.IrrelevantLights.ContainsItem( LightSceneInfo->LightGuid ) )
 				{
 					return FLightInteraction::Irrelevant();
 				}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				if( LightMap && LightMap->ContainsLight( LightSceneInfo->LightmapGuid ) )
 				{
 					return FLightInteraction::LightMap();
 				}
+#endif
 
 				for( INT LightIndex=0; LightIndex<ModelElement.ShadowMaps.Num(); LightIndex++ )
 				{
 					UShadowMap2D* ShadowMap = ModelElement.ShadowMaps(LightIndex);
 					if( ShadowMap && ShadowMap->IsValid() && ShadowMap->GetLightGuid() == LightSceneInfo->LightGuid )
 					{
-#if MOBILE || ( !CONSOLE && !FINAL_RELEASE )
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP) && (MOBILE || (!CONSOLE && !FINAL_RELEASE))
 						// On mobile platforms, shadow map lights are baked into simple lightmaps
 						if( GUsingMobileRHI || GEmulateMobileRendering )
 						{
 							return FLightInteraction::LightMap();
 						}
 #endif
-						return	FLightInteraction::ShadowMap2D(
-									ShadowMap->GetTexture(),
-									ShadowMap->GetCoordinateScale(),
-									ShadowMap->GetCoordinateBias(),
-									ShadowMap->IsShadowFactorTexture());
+						return ShadowMap->GetInteraction();
 					}
 				}
 			}
@@ -980,6 +1300,9 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 	// Temporaries. Moved out of loop to avoid reallocations for Poly case and costly recomputation.
 	FDecalPoly Poly;
 	const FDecalLocalSpaceInfoClip DecalInfo( Decal, LocalToWorld, LocalToWorld.Inverse() );
+#if UE3_RETAIL_TD
+	const FMatrix ModelToDecal = LocalToWorld * Decal->DecalWorldToLocal;
+#endif
 
 	// Iterate over all potential nodes.
 	for( INT HitNodeIndexIndex=0; HitNodeIndexIndex<Decal->HitNodeIndices.Num(); HitNodeIndexIndex++ )
@@ -997,7 +1320,11 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 
 		// Don't attach to invisible or portal surfaces.
 		const FBspSurf& Surf = Model->Surfs( Node.iSurf );
-		if ( (Surf.PolyFlags & PF_Portal) || (Surf.PolyFlags & PF_Invisible) || Node.NumVertices <= 0)
+		if ( (Surf.PolyFlags & (PF_Portal | PF_Invisible))
+#if !UE3_RETAIL_TD
+			|| Node.NumVertices <= 0
+#endif
+			)
 		{
 			continue;
 		}
@@ -1005,7 +1332,11 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 		INT ComponentElementIndex = Node.ComponentElementIndex;
 
 		// BSP built before the addition of ComponentElementIndex needs some fixups.
+#if UE3_RETAIL_TD
+		if( ComponentElementIndex == INDEX_NONE )
+#else
 		if( !Elements.IsValidIndex(ComponentElementIndex) )
+#endif
 		{
 			for( INT ElementIndex=0; ElementIndex<Elements.Num(); ElementIndex++ )
 			{
@@ -1016,7 +1347,9 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 				}
 			}
 		}
+#if !UE3_RETAIL_TD
 		check( ComponentElementIndex != INDEX_NONE );
+#endif
 	
 		// Don't perform software clipping for dynamic decals or when requested.
 		const UBOOL bNoClip = Decal->bNoClip; //!Decal->DecalComponent->bStaticDecal || Decal->bNoClip;
@@ -1066,11 +1399,20 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 				checkSlow( Poly.Vertices.Num() == Poly.ShadowTexCoords.Num() );
 				for ( INT i = 0 ; i < Poly.Vertices.Num() ; ++i )
 				{
+#if UE3_RETAIL_TD
+					FDecalVertex& Vertex = *new(DecalRenderData->Vertices) FDecalVertex(
+						ModelToDecal.TransformFVector(Poly.Vertices(i)), DecalPackedTangentX,
+						DecalPackedTangentZ, Poly.ShadowTexCoords(i));
+					DecalInfo.ComputeTextureCoordinates(Poly.Vertices(i), Vertex.ProjectedTexCoord);
+					Vertex.NormalTransform[0] = FVector2D(1.0f, 0.0f);
+					Vertex.NormalTransform[1] = FVector2D(0.0f, 1.0f);
+#else
 					// Store the decal vertex.
 					new(DecalRenderData->Vertices) FDecalVertex(Poly.Vertices(i),
 																DecalPackedTangentX,
 																DecalPackedTangentZ,
 																Poly.ShadowTexCoords( i ));
+#endif
 				}
 
 				// Triangulate the polygon and add indices to the index buffer				
@@ -1088,8 +1430,10 @@ void UModelComponent::GenerateDecalRenderData(FDecalState* Decal, TArray< FDecal
 	if( DecalRenderData )
 	{
 		DecalRenderData->NumTriangles = DecalRenderData->GetNumIndices()/3;
+#if !UE3_RETAIL_TD
 		// set the blending interval - clamp to 
 		DecalRenderData->DecalBlendRange = Decal->DecalComponent->CalcDecalDotProductBlendRange();
+#endif
 
 		OutDecalRenderDatas.AddItem( DecalRenderData );
 	}

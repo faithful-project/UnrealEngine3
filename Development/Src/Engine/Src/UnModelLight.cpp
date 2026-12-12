@@ -19,9 +19,6 @@ TMap<UModelComponent*, TIndirectArray<FModelElement> > UModelComponent::TempBSPE
 //	Definitions.
 //
 
-#define SHADOWMAP_MAX_WIDTH			1024
-#define SHADOWMAP_MAX_HEIGHT		1024
-
 #define SHADOWMAP_TEXTURE_WIDTH		512
 #define SHADOWMAP_TEXTURE_HEIGHT	512
 
@@ -455,7 +452,11 @@ public:
 	{
 		if(MaxLightMapBrightness > DELTA)
 		{
+#if UE3_RETAIL_TD
+			const FLOAT BrightnessScale = 1.0f;
+#else
 			const FLOAT BrightnessScale = GWorld->GetWorldInfo()->bMinimizeBSPSections ? .25f : 1.0f;
+#endif
 			return appRoundUpToPowerOfTwo(appCeil(MaxLightMapBrightness * BrightnessScale));
 		}
 		else
@@ -465,167 +466,6 @@ public:
 	}
 };
 #endif //!CONSOLE && !UE3_LEAN_AND_MEAN
-
-void UModelComponent::InvalidateLightingCache()
-{
-	UBOOL bHasStaticLightingData = FALSE;
-	for(INT ElementIndex = 0; ElementIndex < Elements.Num() && !bHasStaticLightingData; ElementIndex++)
-	{
-		FModelElement& Element = Elements(ElementIndex);
-		bHasStaticLightingData = bHasStaticLightingData || Element.ShadowMaps.Num() > 0;
-		bHasStaticLightingData = bHasStaticLightingData || Element.IrrelevantLights.Num() > 0;
-		bHasStaticLightingData = bHasStaticLightingData || Element.LightMap != NULL;
-	}
-	if(bHasStaticLightingData)
-	{
-		// Save the model state for transactions.
-		Modify();
-
-		// Mark lighting as requiring a rebuilt.
-		MarkLightingRequiringRebuild();
-
-		FComponentReattachContext ReattachContext(this);
-		Super::InvalidateLightingCache();
-
-		// Clear all statically cached shadowing data.
-		for(INT ElementIndex = 0;ElementIndex < Elements.Num();ElementIndex++)
-		{
-			FModelElement& Element = Elements(ElementIndex);
-			Element.ShadowMaps.Empty();
-			Element.IrrelevantLights.Empty();
-			Element.LightMap = NULL;
-		}
-	}
-}
-
-/** Calculates the lightmap resolution to be used by the given surface. */
-void UModelComponent::GetSurfaceLightMapResolution( INT SurfaceIndex, INT QualityScale, INT& Width, INT& Height, FMatrix& WorldToMap, TArray<INT>* GatheredNodes ) const
-{
-	FBspSurf& Surf = Model->Surfs(SurfaceIndex);
-
-	// Find a plane parallel to the surface.
-	FVector MapX;
-	FVector MapY;
-	Surf.Plane.FindBestAxisVectors(MapX,MapY);
-
-	// Find the surface's nodes and the part of the plane they map to.
-	UBOOL bFoundNode = FALSE;
-	FVector2D MinUV(WORLD_MAX,WORLD_MAX);
-	FVector2D MaxUV(-WORLD_MAX,-WORLD_MAX);
-
-	// if the nodes weren't already gathered, then find the ones in this component
-	for(INT NodeIndex = 0; NodeIndex < (GatheredNodes ? GatheredNodes->Num() : Nodes.Num()); NodeIndex++)
-	{
-		FBspNode& Node = Model->Nodes(GatheredNodes ? (*GatheredNodes)(NodeIndex) : Nodes(NodeIndex));
-
-		// if they are already gathered, don't check the surface index
-		if (GatheredNodes || Node.iSurf == SurfaceIndex)
-		{
-			// Compute the bounds of the node's vertices on the surface plane.
-			for(UINT VertexIndex = 0;VertexIndex < Node.NumVertices;VertexIndex++)
-			{
-				bFoundNode = TRUE;
-
-				FVector	Position = Model->Points(Model->Verts(Node.iVertPool + VertexIndex).pVertex);
-				FLOAT	X = MapX | Position,
-					Y = MapY | Position;
-				MinUV.X = Min(X,MinUV.X);
-				MinUV.Y = Min(Y,MinUV.Y);
-				MaxUV.X = Max(X,MaxUV.X);
-				MaxUV.Y = Max(Y,MaxUV.Y);
-			}
-		}
-	}
-
-	if (bFoundNode)
-	{
-		FLOAT Scale = Surf.ShadowMapScale * QualityScale;
-		MinUV.X = (FLOAT)appFloor(MinUV.X / Scale) * Scale;
-		MinUV.Y = (FLOAT)appFloor(MinUV.Y / Scale) * Scale;
-		MaxUV.X = (FLOAT)appCeil(MaxUV.X / Scale) * Scale;
-		MaxUV.Y = (FLOAT)appCeil(MaxUV.Y / Scale) * Scale;
-
-		Width = Clamp(appCeil((MaxUV.X - MinUV.X) / (Surf.ShadowMapScale * QualityScale)),4,SHADOWMAP_MAX_WIDTH);
-		Height = Clamp(appCeil((MaxUV.Y - MinUV.Y) / (Surf.ShadowMapScale * QualityScale)),4,SHADOWMAP_MAX_HEIGHT);
-		WorldToMap = FMatrix(
-			FPlane(MapX.X / (MaxUV.X - MinUV.X),	MapY.X / (MaxUV.Y - MinUV.Y),	Surf.Plane.X,	0),
-			FPlane(MapX.Y / (MaxUV.X - MinUV.X),	MapY.Y / (MaxUV.Y - MinUV.Y),	Surf.Plane.Y,	0),
-			FPlane(MapX.Z / (MaxUV.X - MinUV.X),	MapY.Z / (MaxUV.Y - MinUV.Y),	Surf.Plane.Z,	0),
-			FPlane(-MinUV.X / (MaxUV.X - MinUV.X),	-MinUV.Y / (MaxUV.Y - MinUV.Y),	-Surf.Plane.W,	1)
-			);
-	}
-	else
-	{
-		Width = 0;
-		Height = 0;
-		WorldToMap = FMatrix::Identity;
-	}
-}
-
-/**
- * Returns the lightmap resolution used for this primivite instnace in the case of it supporting texture light/ shadow maps.
- * 0 if not supported or no static shadowing.
- *
- * @param	Width	[out]	Width of light/shadow map
- * @param	Height	[out]	Height of light/shadow map
- *
- * @return	UBOOL			TRUE if LightMap values are padded, FALSE if not
- */
-UBOOL UModelComponent::GetLightMapResolution( INT& Width, INT& Height ) const
-{
-	INT LightMapArea = 0;
-	for(INT SurfaceIndex = 0;SurfaceIndex < Model->Surfs.Num();SurfaceIndex++)
-	{
-		INT SizeX;
-		INT SizeY;
-		FMatrix WorldToMap;
-		GetSurfaceLightMapResolution(SurfaceIndex, 1, SizeX, SizeY, WorldToMap);
-		LightMapArea += SizeX * SizeY;
-	}
-
-	Width = appTrunc( appSqrt( LightMapArea ) );
-	Height = Width;
-	return FALSE;
-}
-
-/**
- *	Returns the static lightmap resolution used for this primitive.
- *	0 if not supported or no static shadowing.
- *
- * @return	INT		The StaticLightmapResolution for the component
- */
-INT UModelComponent::GetStaticLightMapResolution() const
-{
-	INT Width;
-	INT Height;
-	GetLightMapResolution(Width, Height);
-
-	return Max<INT>(Width, Height);
-}
-
-/**
- * Returns the light and shadow map memory for this primite in its out variables.
- *
- * Shadow map memory usage is per light whereof lightmap data is independent of number of lights, assuming at least one.
- *
- * @param [out] LightMapMemoryUsage		Memory usage in bytes for light map (either texel or vertex) data
- * @param [out]	ShadowMapMemoryUsage	Memory usage in bytes for shadow map (either texel or vertex) data
- */
-void UModelComponent::GetLightAndShadowMapMemoryUsage( INT& LightMapMemoryUsage, INT& ShadowMapMemoryUsage ) const
-{
-	INT LightMapWidth	= 0;
-	INT LightMapHeight	= 0;
-	GetLightMapResolution( LightMapWidth, LightMapHeight );
-	
-	// Stored in texture.
-	const FLOAT MIP_FACTOR = 1.33f;
-	ShadowMapMemoryUsage	= appTrunc( MIP_FACTOR * LightMapWidth * LightMapHeight ); // G8
-	const UINT NumLightMapCoefficients = GSystemSettings.bAllowDirectionalLightMaps ? NUM_DIRECTIONAL_LIGHTMAP_COEF : NUM_SIMPLE_LIGHTMAP_COEF;
-	LightMapMemoryUsage		= appTrunc( NumLightMapCoefficients * MIP_FACTOR * LightMapWidth * LightMapHeight / 2 ); // DXT1
-	return;
-}
-
-
 
 /**
  * Groups all nodes in the model into NodeGroups (cached in the NodeGroups object)
@@ -697,7 +537,9 @@ void UModel::GroupAllNodes(const ULevel* Level, const TArray<ULightComponent*>& 
 			continue;
 		}
 
+#if !UE3_RETAIL_TD
 		FLightmassPrimitiveSettings Surf1LightmassSettings = LightmassSettings(Surf1.iLightmassIndex);
+#endif
 
 		// look through rest of nodes looking for "child" nodes
 		for (INT NodeIndex2 = NodeIndex1 + 1; NodeIndex2 < Nodes.Num(); NodeIndex2++)
@@ -728,7 +570,9 @@ void UModel::GroupAllNodes(const ULevel* Level, const TArray<ULightComponent*>& 
  				continue;
  			}
 
+#if !UE3_RETAIL_TD
 			FLightmassPrimitiveSettings Surf2LightmassSettings = LightmassSettings(Surf2.iLightmassIndex);
+#endif
 
 			// variable to see check if the 2 nodes are conodes
 			UBOOL bNodesAreConodes = FALSE;
@@ -741,7 +585,9 @@ void UModel::GroupAllNodes(const ULevel* Level, const TArray<ULightComponent*>& 
 				{
 					if (Comp1->bForceDirectLightMap == Comp2->bForceDirectLightMap)
 					{
-						if (Surf1LightmassSettings == Surf2LightmassSettings)	// Do they have the same Lightmass settings?
+#if !UE3_RETAIL_TD
+						if (Surf1LightmassSettings == Surf2LightmassSettings)
+#endif
 						{
 							if (/*(Node1.iSurf == Node2.iSurf) ||*/ 
 								Surf1.Plane.Equals(Surf2.Plane, GLightmassDebugOptions.CoplanarTolerance)
@@ -1004,6 +850,7 @@ void UModel::ApplyStaticLighting()
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	for (INT ComponentIndex = 0; ComponentIndex < LightingLevel->ModelComponents.Num(); ComponentIndex++)
 	{
 		UModelComponent* Component = LightingLevel->ModelComponents(ComponentIndex);
@@ -1041,6 +888,7 @@ void UModel::ApplyStaticLighting()
 		const FLOAT AverageShadowFactor = NumPreviewEnvironmentShadowFactors ? AccumulatedPreviewEnvironmentShadowFactors / NumPreviewEnvironmentShadowFactors : .5f;
 		Component->PreviewEnvironmentShadowing = (BYTE)Clamp<INT>(appTrunc(appSqrt(AverageShadowFactor) * 255.0f), 0, 255);
 	}
+#endif
 
 	// Create an element for each surface group.
 	for(INT GroupIndex = 0;GroupIndex < SurfaceGroups.Num();GroupIndex++)
@@ -1285,6 +1133,10 @@ void UModel::ApplyStaticLighting()
 		TArray<UShadowMap2D*> ShadowMaps;
 		for(TMap<ULightComponent*,FShadowMapData2D*>::TConstIterator ShadowMapDataIt(GroupShadowMapData);ShadowMapDataIt;++ShadowMapDataIt)
 		{
+#if UE3_RETAIL_TD
+			ShadowMaps.AddItem(new(this) UShadowMap2D(
+				*ShadowMapDataIt.Value(), ShadowMapDataIt.Key()->LightGuid, NULL, Bounds));
+#else
 			ShadowMaps.AddItem(new(this) UShadowMap2D(
 				this,
 				*ShadowMapDataIt.Value(),
@@ -1294,6 +1146,7 @@ void UModel::ApplyStaticLighting()
 				PaddingType,
 				SMF_None
 				));
+#endif
 		}
 
 		// Apply the surface's static lighting mapping to its vertices.
