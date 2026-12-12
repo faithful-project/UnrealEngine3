@@ -79,7 +79,7 @@ defaultproperties
 	TickGroup=TG_DuringAsyncWork
 
 	Begin Object Class=SpriteComponent Name=Sprite
-		Sprite=Texture2D'EditorResources.S_Emitter'
+		Sprite=Texture2D'EngineResources.S_Emitter'
 		HiddenGame=True
 		AlwaysLoadOnClient=False
 		AlwaysLoadOnServer=False
