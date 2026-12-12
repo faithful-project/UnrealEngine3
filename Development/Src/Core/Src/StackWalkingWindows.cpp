@@ -8,7 +8,7 @@
 
 #if _WINDOWS && !CONSOLE
 
-#include "Platform/Windows/WindowsStructuredException.h"
+#include "WindowsStructuredException.h"
 
 #pragma pack(push,8)
 #include <DbgHelp.h>				

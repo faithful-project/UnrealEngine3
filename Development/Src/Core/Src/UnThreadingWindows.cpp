@@ -12,7 +12,7 @@
 
 #include "UnThreadingWindows.h"
 #if !XBOX
-#include "Platform/Windows/WindowsStructuredException.h"
+#include "WindowsStructuredException.h"
 #endif
 
 /** The global synchonization object factory.	*/

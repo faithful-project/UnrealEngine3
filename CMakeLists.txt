@@ -17,9 +17,9 @@ set(ue3_source "${CMAKE_CURRENT_SOURCE_DIR}/Development/Src")
 set(ue3_core "${ue3_source}/Core")
 set(ue3_engine "${ue3_source}/Engine")
 set(stock_ue3 "${ue3_source}")
-if(NOT DEFINED UE3_DEPENDENCIES_DIR)
-    set(UE3_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/dependencies")
-endif()
+set(UE3_DEPENDENCIES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/out/dependencies" CACHE PATH
+    "Directory containing the engine's downloaded dependencies")
+cmake_path(CONVERT "${UE3_DEPENDENCIES_DIR}" TO_CMAKE_PATH_LIST UE3_DEPENDENCIES_DIR NORMALIZE)
 
 include(Toolchains/RetailPhysXWin32.cmake)
 ue3_find_retail_physx()

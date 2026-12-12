@@ -15,7 +15,7 @@ From a Windows command prompt at the repository root:
 
 ```bat
 call Toolchains\Win32Env.cmd
-cmake -S . -B out\td-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc "-DUE3_TD_PHYSX_REDISTRIBUTABLE=C:\path\to\PhysX\bin"
+cmake -S . -B out\td-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-cl -DCMAKE_C_COMPILER_TARGET=i686-pc-windows-msvc -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc "-DUE3_TD_PHYSX_REDISTRIBUTABLE=C:\path\to\PhysX\bin"
 cmake --build out\td-sdk --target UE3Win32RuntimeSDK
 ```
 
