@@ -5,6 +5,19 @@
 
 #include "CorePrivate.h"
 #include "CrossLevelReferences.h"
+#include "PackageSaveRoots.h"
+
+TArray<UObject*>*& UE3::Package::AdditionalSaveRoots()
+{
+	static thread_local TArray<UObject*>* Roots = NULL;
+	return Roots;
+}
+
+UBOOL& UE3::Package::SavingUnpublishedPackage()
+{
+	static thread_local UBOOL Staging = FALSE;
+	return Staging;
+}
 
 #if WITH_EDITOR
 #include "SourceControl.h"
@@ -390,7 +403,11 @@ private:
 	/** Comparison function used by Sort */
 	static INT Compare( const FName& A, const FName& B )
 	{
-		return A.Compare(B);
+		if (A.GetIndex() == B.GetIndex())
+			return (A.GetNumber() > B.GetNumber()) - (A.GetNumber() < B.GetNumber());
+		const FString BareA = FName(A.GetIndex(), UE3::Core::NAME_NO_NUMBER_INTERNAL).ToString();
+		const FString BareB = FName(B.GetIndex(), UE3::Core::NAME_NO_NUMBER_INTERNAL).ToString();
+		return appStricmp(*BareA, *BareB);
 	}
 
 public:
@@ -1550,13 +1567,26 @@ struct FPackageExportTagger
 			ExportTagger.ProcessBaseObject(Base);
 		}
 
-		// Serialize objects to tag them as RF_TagExp.
-		for( FObjectIterator It; It; ++It )
+		if (const TArray<UObject*>* Roots = UE3::Package::AdditionalSaveRoots())
 		{
-			UObject* Obj = *It;
-			if( Obj->HasAnyFlags(TopLevelFlags) && Obj->IsIn(Outer) )
+			for (INT I = 0; I < Roots->Num(); ++I)
 			{
-				ExportTagger.ProcessBaseObject(Obj);
+				UObject* Obj = (*Roots)(I);
+				if (!Obj->HasAnyFlags(RF_TagExp | RF_Transient | RF_PendingKill) && Obj->IsIn(Outer))
+					ExportTagger.ProcessBaseObject(Obj);
+			}
+		}
+
+		if (TopLevelFlags)
+		{
+			// Serialize objects to tag them as RF_TagExp.
+			for( FObjectIterator It; It; ++It )
+			{
+				UObject* Obj = *It;
+				if( Obj->HasAnyFlags(TopLevelFlags) && Obj->IsIn(Outer) )
+				{
+					ExportTagger.ProcessBaseObject(Obj);
+				}
 			}
 		}
 
@@ -1924,7 +1954,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 			UPackage* OtherLevel = FindObject<UPackage>(NULL, *Level.LevelName.ToString());
 			if (OtherLevel && OtherLevel->ContainsMap())
 			{
-				debugf(NAME_DevCrossLevel, TEXT("Clearing out ImportGuids for level %s, as it is loaded and can be reset"), *Level.LevelName.ToString());
+				debugf(NAME_Dev, TEXT("Clearing out ImportGuids for level %s, as it is loaded and can be reset"), *Level.LevelName.ToString());
 				InOuter->ImportGuids.Remove(OtherLevelIndex);
 			}
 		}
@@ -2086,12 +2116,11 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 		}
 	}
 
-	for( INT i=0; i<FName::GetMaxNames(); i++ )
+	auto& Names = UE3::Core::GetWindowsProcessNamePool();
+	for (INT Index = 0; Index < static_cast<INT>(Names.EntryCount()); ++Index)
 	{
-		if( FName::GetEntry(i) )
-		{
-			FName::GetEntry(i)->ClearFlags( RF_TagImp | RF_TagExp | RF_LoadForEdit | RF_LoadForClient | RF_LoadForServer );
-		}
+		if (Names.GetEntry(Index))
+			Names.ClearEntryFlags(Index, RF_TagImp | RF_TagExp | RF_LoadContextFlags);
 	}
 
 	DWORD ComparisonFlags = 0;
@@ -2261,6 +2290,16 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 					ImportTagger << Class;
 
+					if ( Linker->Ver() < VER_REMOVED_COMPONENT_MAP )
+					{
+						UComponent* Component = Cast<UComponent>(Obj);
+						if ( Component != NULL && !Component->HasAnyFlags(RF_ClassDefaultObject) )
+						{
+							FName ComponentName = Component->GetInstanceMapName();
+							ImportTagger << ComponentName;
+						}
+					}
+
 					UObject* Template = Obj->GetArchetype();
 					if ( Template && Template != Class->GetDefaultObject() )
 					{
@@ -2273,7 +2312,8 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 					}
 
 					// add the list of dependencies to the dependency map
-					ObjectDependencies.Set(*It, ImportTagger.Dependencies);
+					if (!GIsCooking)
+						Exchange(ObjectDependencies.FindOrAdd(Obj), ImportTagger.Dependencies);
 				}
 			}
 
@@ -2315,7 +2355,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 				// now, add the guid to the appropriate level
 				InOuter->ImportGuids(LevelIndex).Guids.AddUniqueItem(*ObjectGuid);
-				debugf(NAME_DevCrossLevel, TEXT("Adding CrossLevelImport %s [%d]"), *ExternalObject->GetFullName(), *ObjectGuid->String());
+				debugf(NAME_Dev, TEXT("Adding CrossLevelImport %s [%d]"), *ExternalObject->GetFullName(), *ObjectGuid->String());
 			}
 		
 			TArray<UObject*> PrivateObjects;
@@ -2514,16 +2554,11 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 			// Build NameMap.
 			Linker->Summary.NameOffset = Linker->Tell();
-			for( INT i=0; i<FName::GetMaxNames(); i++ )
+			for (INT Index = 0; Index < static_cast<INT>(Names.EntryCount()); ++Index)
 			{
-				if( FName::GetEntry(i) )
-				{
-					FName Name( (EName)i );
-					if( Name.HasAnyFlags(RF_TagExp) )
-					{
-						Linker->NameMap.AddItem( Name );
-					}
-				}
+				const auto Entry = Names.GetEntry(Index);
+				if (Entry && (Entry->Flags & RF_TagExp))
+					Linker->NameMap.AddItem(FName(Index, UE3::Core::NAME_NO_NUMBER_INTERNAL));
 			}
 
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
@@ -2536,10 +2571,20 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 			// Save names.
 			Linker->Summary.NameCount = Linker->NameMap.Num();
-			for( INT i=0; i<Linker->NameMap.Num(); i++ )
+			const INT MissingNames = static_cast<INT>(Names.EntryCount()) - Linker->NameIndices.Num();
+			if (MissingNames > 0)
+				Linker->NameIndices.AddZeroed(MissingNames);
+			FArchive& Ar = *Linker;
+			for (INT LocalIndex = 0; LocalIndex < Linker->NameMap.Num(); ++LocalIndex)
 			{
-				*Linker << *FName::GetEntry( Linker->NameMap(i).GetIndex() );
-				Linker->NameIndices(Linker->NameMap(i).GetIndex()) = i;
+				const INT NameIndex = Linker->NameMap(LocalIndex).GetIndex();
+				const auto Entry = Names.GetEntry(NameIndex);
+				check(Entry.has_value());
+				const std::wstring Spelling(Entry->Text.begin(), Entry->Text.end());
+				FString Bare(Spelling.c_str());
+				QWORD Flags = Entry->Flags;
+				Ar << Bare << Flags;
+				Linker->NameIndices(NameIndex) = LocalIndex;
 			}
 
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
@@ -2582,77 +2627,9 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
 
 			// Sort exports for seek-free loading.
-			FObjectExportSeekFreeSorter SeekFreeSorter;
-			SeekFreeSorter.SortExports( Linker, Conform );
+			FObjectExportSeekFreeSorter().SortExports(Linker, Conform);
 
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
-
-			// Pre-size depends map.
-			Linker->DependsMap.AddZeroed( Linker->ExportMap.Num() );
-
-			// track import and export object linker index
-			TMap<UObject*, INT> ImportToIndexMap;
-			TMap<UObject*, INT> ExportToIndexMap;
-			for (INT ImpIndex = 0; ImpIndex < Linker->ImportMap.Num(); ImpIndex++)
-			{
-				ImportToIndexMap.Set(Linker->ImportMap(ImpIndex).XObject, -(ImpIndex + 1));
-			}
-
-			for (INT ExpIndex = 0; ExpIndex < Linker->ExportMap.Num(); ExpIndex++)
-			{
-				ExportToIndexMap.Set(Linker->ExportMap(ExpIndex)._Object, ExpIndex + 1);
-			}
-
-			// go back over the (now sorted) exports and fill out the DependsMap
-			for (INT ExpIndex = 0; ExpIndex < Linker->ExportMap.Num(); ExpIndex++)
-			{
-				UObject* Object = Linker->ExportMap(ExpIndex)._Object;
-				// sorting while conforming can create NULL export map entries, so skip those depends map
-				if (Object == NULL)
-				{
-					warnf(NAME_Log, TEXT("Object is missing for an export, unable to save dependency map. Most likely this is caused my conforming against a package that is missing this object. See log for more info"));
-					continue;
-				}
-
-				// add a dependency map entry also
-				TArray<INT>& DependIndices = Linker->DependsMap(ExpIndex);
-
-				// for now, we don't save out any dependencies in cooked packages, but we do add an entry to the DependsMap
-				// to keep the assertion that ExportMap.Num() == DependsMap.Num()
-				if ( !GIsCooking && Object != NULL )
-				{
-					// find all the objects needed by this export
-					TArray<UObject*>* SrcDepends = ObjectDependencies.Find(Object);
-					checkf(SrcDepends,TEXT("Couldn't find dependency map for %s"), *Object->GetFullName());
-
-					// go through each object and...
-					for (INT DependIndex = 0; DependIndex < SrcDepends->Num(); DependIndex++)
-					{
-						UObject* DependentObject = (*SrcDepends)(DependIndex);
-
-						INT DependencyIndex = 0;
-
-						// if the dependency is in the same pacakge, we need to save an index into our ExportMap
-						if (DependentObject->GetOutermost() == Linker->LinkerRoot)
-						{
-							// ... find the associated ExportIndex
-							DependencyIndex = ExportToIndexMap.FindRef(DependentObject);
-						}
-						// otherwise we need to save an index into the ImportMap
-						else
-						{
-							// ... find the associated ImportIndex
-							DependencyIndex = ImportToIndexMap.FindRef(DependentObject);
-						}
-					
-						// if we didn't find it (FindRef returns 0 on failure, which is good in this case), then we are in trouble, something went wrong somewhere
-						checkf(DependencyIndex != 0, TEXT("Failed to find dependency index for %s (%s)"), *DependentObject->GetFullName(), *Object->GetFullName());
-
-						// add the import as an import for this export
-						DependIndices.AddItem(DependencyIndex);
-					}
-				}
-			}
 
 			// now update the ExportGuids array (we don't remove anything from the map, because we can't 
 			// know if there are unloaded levels that need the entries)
@@ -2665,7 +2642,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 				// map the guid to the object for the ExportGuids
 				InOuter->ExportGuids.Set(*ObjectGuid, CrossLevelExports(ExportIndex));
-				debugf(NAME_DevCrossLevel, TEXT("Adding CrossLevelExport %s [%d]"), *CrossLevelExports(ExportIndex)->GetFullName(), *ObjectGuid->String());
+				debugf(NAME_Dev, TEXT("Adding CrossLevelExport %s [%d]"), *CrossLevelExports(ExportIndex)->GetFullName(), *ObjectGuid->String());
 			}
 
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
@@ -2712,23 +2689,65 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 			GWarn->UpdateProgress( ++CurSaveStep, TotalSaveSteps );
 
-			// Find components referenced by exports.
-			for( INT i=0; i<Linker->ExportMap.Num(); i++ )
+			Linker->DependsMap.AddZeroed(Linker->ExportMap.Num());
+			for (INT ExpIndex = 0; ExpIndex < Linker->ExportMap.Num(); ExpIndex++)
 			{
-				FObjectExport&	Export = Linker->ExportMap(i);
-
-				// if this export corresponds to a UComponent, add the ExportMap index to the component outer's ComponentMap array
-
-				// this is no longer necessary; this was necessary only because components weren't always serialized in cases where they should have been,
-				// due to incorrect logic in AreComponentsIdentical, which was sometimes incorrectly reporting that components were identical to their templates.
-				// so the FObjectExport::ComponentMap was the only place that was actually serializing these components...
-				//
-				// however, we'll leave it in for now as it makes debugging much easier
-				UComponent* TaggedComponent = Cast<UComponent>(Export._Object);
-				if ( TaggedComponent != NULL && !TaggedComponent->HasAnyFlags(RF_ClassDefaultObject) )
+				UObject* Object = Linker->ExportMap(ExpIndex)._Object;
+				// sorting while conforming can create NULL export map entries, so skip those depends map
+				if (Object == NULL)
 				{
-					PACKAGE_INDEX OuterMapIndex = Linker->ObjectIndices(TaggedComponent->GetOuter()->GetIndex());
-					check(!IS_IMPORT_INDEX(OuterMapIndex));
+					warnf(NAME_Log, TEXT("Object is missing for an export, unable to save dependency map. Most likely this is caused my conforming against a package that is missing this object. See log for more info"));
+					continue;
+				}
+
+				// add a dependency map entry also
+				TArray<INT>& DependIndices = Linker->DependsMap(ExpIndex);
+
+				// for now, we don't save out any dependencies in cooked packages, but we do add an entry to the DependsMap
+				// to keep the assertion that ExportMap.Num() == DependsMap.Num()
+				if (!GIsCooking)
+				{
+					// find all the objects needed by this export
+					TArray<UObject*>* SrcDepends = ObjectDependencies.Find(Object);
+					checkf(SrcDepends,TEXT("Couldn't find dependency map for %s"), *Object->GetFullName());
+
+					// go through each object and...
+					for (INT DependIndex = 0; DependIndex < SrcDepends->Num(); DependIndex++)
+					{
+						UObject* DependentObject = (*SrcDepends)(DependIndex);
+
+						const INT ObjectIndex = DependentObject->GetIndex();
+						const INT SignedIndex = Linker->ObjectIndices.IsValidIndex(ObjectIndex) ? Linker->MapObject(DependentObject) : 0;
+						// Preserve the dependency table's original partition: local exports
+						// are positive and dependencies outside this package are imports.
+						const INT DependencyIndex = DependentObject->GetOutermost() == Linker->LinkerRoot
+							? Max(SignedIndex, 0) : Min(SignedIndex, 0);
+
+						// if we didn't find it (FindRef returns 0 on failure, which is good in this case), then we are in trouble, something went wrong somewhere
+						checkf(DependencyIndex != 0, TEXT("Failed to find dependency index for %s (%s)"), *DependentObject->GetFullName(), *Object->GetFullName());
+
+						// add the import as an import for this export
+						DependIndices.AddItem(DependencyIndex);
+					}
+				}
+			}
+
+			ObjectDependencies.Empty();
+
+			if ( Linker->Ver() < VER_REMOVED_COMPONENT_MAP )
+			{
+				for ( INT ExportIndex = 0; ExportIndex < Linker->ExportMap.Num(); ++ExportIndex )
+				{
+					UComponent* Component = Cast<UComponent>(Linker->ExportMap(ExportIndex)._Object);
+					if ( Component && !Component->HasAnyFlags(RF_ClassDefaultObject) )
+					{
+						const PACKAGE_INDEX OuterIndex = Linker->ObjectIndices(Component->GetOuter()->GetIndex());
+						check(!IS_IMPORT_INDEX(OuterIndex));
+						if ( OuterIndex > ROOTPACKAGE_INDEX )
+						{
+							Linker->ExportMap(OuterIndex - 1).ComponentMap.Set(Component->GetInstanceMapName(), ExportIndex);
+						}
+					}
 				}
 			}
 
@@ -2778,17 +2797,16 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 				for (INT GuidIndex = 0; GuidIndex < LevelGuids.Guids.Num(); GuidIndex++)
 				{
-					warnf(NAME_DevCrossLevel, TEXT("Saving ImportGuid: %s / %d: %s"), *LevelName, GuidIndex, *LevelGuids.Guids(GuidIndex).String());
+					warnf(NAME_Dev, TEXT("Saving ImportGuid: %s / %d: %s"), *LevelName, GuidIndex, *LevelGuids.Guids(GuidIndex).String());
 				}
 			}
 
 			// save ExportGuids map
 			for (TMap<FGuid, UObject*>::TIterator It(InOuter->ExportGuids); It; ++It )
 			{
-				// save the ExportIndex of the object (into this linker's ExportMap)
-				INT ExportIndex = ExportToIndexMap.FindRef(It.Value());
-				// if the export wasn't found, that means the object no longer exists, so we don't need to export it
-				if (ExportIndex == 0)
+				// Only positive entries in the linker's signed index table are exports.
+				INT ExportIndex = Linker->MapObject(It.Value());
+				if (ExportIndex <= 0)
 				{
 					continue;
 				}
@@ -2798,7 +2816,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 
 				check(ExportIndex > 0);
 				*Linker << ExportIndex;
-				warnf(NAME_DevCrossLevel, TEXT("Saving ExportGuid: %s -> %s"), *It.Key().String(), *Linker->GetExportFullName(ExportIndex - 1));
+				warnf(NAME_Dev, TEXT("Saving ExportGuid: %s -> %s"), *It.Key().String(), *Linker->GetExportFullName(ExportIndex - 1));
 
 				// keep a count of how many we write out
 				Linker->Summary.ExportGuidsCount++;
@@ -2847,9 +2865,9 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 					if( Export._Object->IsA(UStruct::StaticClass()) )
 					{
 						UStruct* Struct = (UStruct*)Export._Object;
-						if (Struct->SuperStruct != NULL)
+						if (Struct->GetSuperStruct() != NULL)
 						{
-							Export.SuperIndex = Linker->ObjectIndices(Struct->SuperStruct->GetIndex());
+							Export.SuperIndex = Linker->ObjectIndices(Struct->GetSuperStruct()->GetIndex());
 							check(Export.SuperIndex!=NULLSUPER_INDEX);
 						}
 						else
@@ -3163,7 +3181,8 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 				}
 		
 				// Update package file cache
-				GPackageFileCache->CachePackage( Filename, 0, !GIsUCC );
+				if (!UE3::Package::SavingUnpublishedPackage())
+					GPackageFileCache->CachePackage( Filename, 0, !GIsUCC );
 
 #if HAVE_SCC && WITH_EDITOR
 				// If the package is a valid candidate for being automatically-added to source control, go ahead and add it
@@ -3219,8 +3238,10 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 	if( Success == TRUE )
 	{
 		// send a message that the package was saved
-		GCallbackEvent->Send(CALLBACK_PackageSaved, Filename, InOuter);
+		if (!UE3::Package::SavingUnpublishedPackage())
+			GCallbackEvent->Send(CALLBACK_PackageSaved, Filename, InOuter);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// In the Editor, warn about saving large packages.
 		if( GIsEditor && !GIsUCC && PackageSize > (GSys->PackageSizeSoftLimit * 1024 * 1024) )
 		{
@@ -3229,6 +3250,7 @@ UBOOL UObject::SavePackage( UPackage* InOuter, UObject* Base, EObjectFlags TopLe
 				PackageSize / 1024 / 1024, 
 				GSys->PackageSizeSoftLimit ) );
 		}
+#endif
 	}
 
 	// We're done!

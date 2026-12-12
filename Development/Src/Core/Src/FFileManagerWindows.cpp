@@ -62,9 +62,8 @@ UBOOL FArchiveFileReaderWindows::InternalPrecache( INT PrecacheOffset, INT Preca
 
 		if( Count!=BufferCount )
 		{
-			TCHAR ErrorBuffer[1024];
 			ArIsError = 1;
-			Error->Logf( TEXT("ReadFile failed: Count=%i BufferCount=%i Error=%s"), Count, BufferCount, appGetSystemErrorMessage(ErrorBuffer,1024) );
+			Error->Logf( TEXT("ReadFile failed: Count=%i BufferCount=%i Error=%s"), Count, BufferCount, appGetSystemErrorMessage() );
 		}
 	}
 	return TRUE;
@@ -76,9 +75,8 @@ void FArchiveFileReaderWindows::Seek( INT InPos )
 	check(InPos<=Size);
 	if( SetFilePointer( Handle, InPos, NULL, FILE_BEGIN )==INVALID_SET_FILE_POINTER )
 	{
-		TCHAR ErrorBuffer[1024];
 		ArIsError = 1;
-		Error->Logf( TEXT("SetFilePointer Failed %i/%i: %i %s"), InPos, Size, Pos, appGetSystemErrorMessage(ErrorBuffer,1024) );
+		Error->Logf( TEXT("SetFilePointer Failed %i/%i: %i %s"), InPos, Size, Pos, appGetSystemErrorMessage() );
 	}
 	Pos         = InPos;
 	BufferBase  = Pos;
@@ -122,10 +120,9 @@ void FArchiveFileReaderWindows::Serialize( void* V, INT Length )
 				}
 				if( Count!=Length )
 				{
-					TCHAR ErrorBuffer[1024];
 					ArIsError = 1;
 					Error->Logf( TEXT("ReadFile failed: Count=%i Length=%i Error=%s for file %s"), 
-						Count, Length, appGetSystemErrorMessage(ErrorBuffer,1024), *Filename );
+						Count, Length, appGetSystemErrorMessage(), *Filename );
 				}
 				Pos += Length;
 				BufferBase += Length;
@@ -152,6 +149,13 @@ void FArchiveFileReaderWindows::Serialize( void* V, INT Length )
 }
 
 
+
+void appOnFailSHAVerification(const TCHAR* FailedPathname, UBOOL bFailedDueToMissingHash)
+{
+	appErrorf(TEXT("SHA Verification failed for '%s'. Reason: %s"),
+		FailedPathname ? FailedPathname : TEXT("Unknown file"),
+		bFailedDueToMissingHash ? TEXT("Missing hash") : TEXT("Bad hash"));
+}
 
 /*-----------------------------------------------------------------------------
 	FArchiveFileWriterWindows implementation
@@ -270,50 +274,28 @@ void FArchiveFileWriterWindows::Flush()
  */
 FString FFileManagerWindows::ConvertToRelativePath( const TCHAR* Filename )
 {
-	//default to the full absolute path of this file
-	FString RelativePath = Filename;
-
-	// See whether it is a relative path.
+	const FString FullPath = Filename;
 	FString RootDir = appRootDir();
-	//the default relative directory it to the app root which is 2 directories up from the starting directory
-	//Drive:\Build\UnrealEngine3\ from Drive:\Build\UnrealEngine3\Binaries\Win32
-	INT NumberOfDirectoriesToGoUp = 2;
+	FString RelativeRoot = appRootDirRelative();
 
-	//temp holder for current position of the slash
-	INT CurrentSlashPosition;
-
-	//while we haven't run out of parent directories until we which a drive name
-	const UBOOL bStartFromEnd = TRUE;
-	const UBOOL bIgnoreCase = TRUE;
-	while ( (CurrentSlashPosition = RootDir.InStr(TEXT("\\"), bStartFromEnd)) != INDEX_NONE)
+	while (RootDir.Len())
 	{
-		if( RelativePath.StartsWith( RootDir ) )
+		if (FullPath.StartsWith(RootDir))
 		{
-			// And if that's the case append the base dir.
-			RelativePath = RelativePath.Right(RelativePath.Len() - RootDir.Len());
-			for (INT ParentDirectoryLoopIndex = 0; ParentDirectoryLoopIndex < NumberOfDirectoriesToGoUp; ParentDirectoryLoopIndex++)
-			{
-				RelativePath = 	FString::Printf( TEXT("..") PATH_SEPARATOR TEXT("%s"), *RelativePath);
-			}
+			return RelativeRoot + FullPath.Mid(RootDir.Len());
+		}
+
+		const INT ParentSlash = RootDir.InStr(PATH_SEPARATOR, TRUE, FALSE, RootDir.Len() - 1);
+		if (ParentSlash == INDEX_NONE)
+		{
 			break;
 		}
-		INT PositionOfNextSlash = RootDir.InStr(TEXT("\\"), bStartFromEnd, bIgnoreCase, CurrentSlashPosition);
-		//if there is another slash to find
-		if (PositionOfNextSlash != INDEX_NONE)
-		{
-			//move up a directory and on an extra .. PATH_SEPARATOR
-			// the +1 from "InStr" moves to include the "\" at the end of the directory name
-			NumberOfDirectoriesToGoUp++;
-			RootDir = RootDir.Left( PositionOfNextSlash + 1 );
-		}
-		else
-		{
-			RootDir.Empty();
-		}
+
+		RootDir = RootDir.Left(ParentSlash + 1);
+		RelativeRoot += TEXT("..") PATH_SEPARATOR;
 	}
 
-	
-	return RelativePath;
+	return FullPath;
 }
 
 /**
@@ -326,6 +308,7 @@ FString FFileManagerWindows::ConvertToRelativePath( const TCHAR* Filename )
 FString FFileManagerWindows::ConvertToAbsolutePath( const TCHAR* Filename )
 {
 	FString AbsolutePath = Filename;
+	FPackageFileCache::NormalizePathSeparators(AbsolutePath);
 
 	// See whether it is a relative path.
 	if( AbsolutePath.StartsWith( TEXT("..") ) )
@@ -464,10 +447,7 @@ void FFileManagerWindows::Init(UBOOL Startup)
 #endif
 							+ TEXT("\\");
 
-		// find out our executable path
-		WindowsRootDir = appBaseDir();
-		// strip off the Binaries directory
-		WindowsRootDir = WindowsRootDir.Left(WindowsRootDir.InStr(TEXT("\\Binaries\\"), TRUE, TRUE) + 1);
+		WindowsRootDir = appRootDir();
 
 		// Now that the root directory has been set, create directories at startup.
 		// Note this must come after the above because MakeDirectory calls
