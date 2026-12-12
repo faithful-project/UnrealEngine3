@@ -1,5 +1,6 @@
 class OnlineSubsystemCommonImpl extends OnlineSubsystem
 	native
+	abstract
 	config(Engine);
 
 var native const transient Pointer VoiceEngine;
