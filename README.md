@@ -1,38 +1,24 @@
-# Unreal Engine 3 (10897)
+# Takedown UE3
 
-## Windows
+The `td` branch builds the native Win32 engine SDK for Takedown. The
+game's source and content are separate. The engine uses package version
+536, licensee version 43, and cooked version 60.
 
-Install Visual Studio 2022 Build Tools with the MSVC 14.44 x86 C++ and C++/CLI
-toolset, Windows SDK 10.0.26100 and the .NET Framework 4.8 targeting pack.
-Install the [DirectX End-User Runtimes (June 2010)](https://www.microsoft.com/en-us/download/details.aspx?id=8109)
-for the Direct3D 9 runtime.
+## Build
 
-```cmd
-Setup.cmd
-BuildUnrealEd.cmd
-pushd Binaries\Win32
-UnrealEd.exe make -unattended -nopause
-popd
-RunUnrealEd.cmd
+Install Visual Studio 2022 Build Tools with the x86 Windows SDK and
+LLVM's `clang-cl`. Run `Setup.cmd` to initialize the pinned sources and
+general dependencies. Supply the licensed PhysX 2.8.0 FC7 Win32
+redistributable directory with `UE3_TD_PHYSX_REDISTRIBUTABLE`.
+
+From a Windows command prompt at the repository root:
+
+```bat
+call Toolchains\Win32Env.cmd
+cmake -S . -B out\td-sdk -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_CXX_COMPILER_TARGET=i686-pc-windows-msvc "-DUE3_TD_PHYSX_REDISTRIBUTABLE=C:\path\to\PhysX\bin"
+cmake --build out\td-sdk --target UE3Win32RuntimeSDK
 ```
 
-Setup prepares the pinned dependencies. The build produces UnrealEd and
-its shader worker. Make writes the stock material and audio packages from
-source, then compiles the editor's UnrealScript packages.
-
-## Example game
-
-```cmd
-pushd Binaries\Win32
-UnrealEd.exe make -project=ExampleGame -unattended -nopause
-popd
-RunExampleGame.cmd
-OpenExampleGame.cmd
-```
-
-The sample opens `Template_MidDay`. Project defaults and UnrealScript sources
-are in `ExampleGame`; build and shader outputs are generated locally.
-Use `BuildUnrealEd.cmd Debug` and append `Debug` to the launch commands for
-the Debug build.
-
-Pass `-exec=<file>` to the editor or game to run local console commands at startup.
+The game links through UnrealBuildTool's `TdGame Win32 Release` target
+using the SDK's `UE3Runtime.json`. Keep the game paths and generated
+packages outside this engine checkout.

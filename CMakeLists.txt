@@ -1038,6 +1038,10 @@ target_link_libraries(RetailColladaFactory PRIVATE
     RetailColladaStaticMesh RetailColladaSkeletalMesh UE3::WxWidgets)
 target_link_libraries(UE3RetailRuntime INTERFACE RetailColladaFactory)
 target_link_libraries(UE3RetailRuntime INTERFACE $<TARGET_OBJECTS:RetailCoreCompression>)
+set_property(TARGET UE3NativeCore UE3RetailRuntime RetailUnrealEdDesktop
+    RetailFbxExport RetailColladaFactory RetailColladaGeometry RetailColladaSkeletalMesh
+    RetailColladaStaticMesh RetailCoreCompression PROPERTY MSVC_DEBUG_INFORMATION_FORMAT Embedded)
+
 include(Toolchains/Win32RuntimeSDK.cmake)
 ue3_export_win32_runtime_sdk(UE3RetailRuntime RetailCoreCompression
     UE3TakedownAbi UE3::DirtySDK UE3::RetailFbxExport)

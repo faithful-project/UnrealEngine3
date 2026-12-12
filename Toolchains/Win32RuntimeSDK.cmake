@@ -87,7 +87,7 @@ function(ue3_export_win32_runtime_sdk runtime compression)
     if(CMAKE_CXX_COMPILER_TARGET)
         list(PREPEND compile_options "--target=${CMAKE_CXX_COMPILER_TARGET}")
     endif()
-    list(APPEND compile_options /std:c++20 /MD /EHsc /arch:SSE2 /Zi
+    list(APPEND compile_options /std:c++20 /MD /EHsc /arch:SSE2 /Z7
         "$<TARGET_PROPERTY:${runtime},COMPILE_OPTIONS>")
     separate_arguments(link_options WINDOWS_COMMAND "${CMAKE_EXE_LINKER_FLAGS} ${CMAKE_EXE_LINKER_FLAGS_RELEASE}")
     # Match the native Win32 UBT target: the binned allocator addresses the full 32-bit range.
