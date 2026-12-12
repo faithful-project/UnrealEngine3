@@ -18,7 +18,7 @@ UBOOL SaveWorldToFile(UWorld* World, const FFilename& Filename, UBOOL bAutosave)
 	}
 
 	const FString PackageName = Filename.GetBaseFilename();
-	const FString Path = Filename.GetPath() + PATH_SEPARATOR + Filename.GetCleanFilename();
+	const FString Path = Filename.GetPath() * Filename.GetCleanFilename();
 	if (!bAutosave && !Package->Rename(*PackageName, NULL, REN_Test))
 	{
 		appMsgf(AMT_OK, *LocalizeUnrealEd("Error_PackageNameExists"));
