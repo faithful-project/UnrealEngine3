@@ -12,10 +12,6 @@ struct native PropertyItemCustomProxy
 
 	structdefaultproperties
 	{
-		PropertyPathName=""
-		PropertyItemClassName=""
-		bReplaceArrayHeaders=false
-		bIgnoreArrayElements=false
 		PropertyItemClass=none
 	}
 };
@@ -31,11 +27,6 @@ struct native PropertyTypeCustomProxy
 
 	structdefaultproperties
 	{
-		PropertyName="None"
-		PropertyObjectClassPathName=""
-		PropertyItemClassName=""
-		bReplaceArrayHeaders=false
-		bIgnoreArrayElements=false
 		PropertyItemClass=none
 	}
 };
@@ -47,14 +38,6 @@ struct native PropertyItemCustomClass
 	var() config bool bReplaceArrayHeaders;
 	var() config bool bIgnoreArrayElements;
 	var native transient Pointer WxPropertyItemClass;
-
-	structdefaultproperties
-	{
-		PropertyPathName=""
-		PropertyItemClassName=""
-		bReplaceArrayHeaders=false
-		bIgnoreArrayElements=false
-	}
 };
 
 struct native PropertyTypeCustomClass
@@ -65,15 +48,6 @@ struct native PropertyTypeCustomClass
 	var() config bool bReplaceArrayHeaders;
 	var() config bool bIgnoreArrayElements;
 	var native transient Pointer WxPropertyItemClass;
-
-	structdefaultproperties
-	{
-		PropertyName="None"
-		PropertyObjectClassPathName=""
-		PropertyItemClassName=""
-		bReplaceArrayHeaders=false
-		bIgnoreArrayElements=false
-	}
 };
 
 var() config array<config PropertyItemCustomClass> CustomPropertyClasses;

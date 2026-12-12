@@ -17,22 +17,12 @@ struct native PlayerNickMetaData
 {
 	var const name PlayerNickName;
 	var const localized string PlayerNickColumnName;
-
-	structdefaultproperties
-	{
-		PlayerNickColumnName=""
-	}
 };
 
 struct native RankMetaData
 {
 	var const name RankName;
 	var const localized string RankColumnName;
-
-	structdefaultproperties
-	{
-		RankColumnName=""
-	}
 };
 
 var array<class<OnlineStatsRead> > StatsReadClasses;
@@ -141,8 +131,8 @@ native function SortResultsByRank();
 defaultproperties
 {
 	StatsReadName=StatsReadResults
-	PlayerNickData=(PlayerNickName="Player Nick",PlayerNickColumnName="Player Nick")
-	RankNameMetaData=(RankName=Rank,RankColumnName="Rank")
+	PlayerNickData=(PlayerNickName="Player Nick")
+	RankNameMetaData=(RankName=Rank)
 	TotalRowsName=TotalRows
 	Tag=OnlineStats
 }

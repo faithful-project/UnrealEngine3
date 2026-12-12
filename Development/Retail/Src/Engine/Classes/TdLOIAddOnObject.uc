@@ -113,7 +113,5 @@ event ActivateThisLOIObject()
 
 defaultproperties
 {
-	FadeInSpeed=1.0
-	FadeOutSpeed=4.0
 	MinDuration=0.5
 }

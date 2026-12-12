@@ -12,14 +12,6 @@ struct ViewportDimension
 	var config int Y;
 	var config int Width;
 	var config int Height;
-
-	structdefaultproperties
-	{
-		X=0
-		Y=0
-		Width=0
-		Height=0
-	}
 };
 
 var config ViewportDimension WindowPosition;

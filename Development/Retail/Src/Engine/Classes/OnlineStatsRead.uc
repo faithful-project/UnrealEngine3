@@ -27,11 +27,6 @@ struct native ColumnMetaData
 	var const int Id;
 	var const name Name;
 	var const localized string ColumnName;
-
-	structdefaultproperties
-	{
-		ColumnName=""
-	}
 };
 
 var const int ViewId;

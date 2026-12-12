@@ -10,14 +10,6 @@ struct native ClassMoveInfo
 	var config string PackageName;
 	var config string GroupName;
 	var config bool bActive;
-
-	structdefaultproperties
-	{
-		ClassName=""
-		PackageName=""
-		GroupName=""
-		bActive=false
-	}
 };
 
 var const noexport Pointer NotifyVtbl;

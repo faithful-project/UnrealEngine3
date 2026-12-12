@@ -39,12 +39,3 @@ native static function int OpenFile(string Filename, optional bool bOpenForWrite
 native static function CloseFile(int FileHandle);
 native static function WriteToFile(int FileHandle, string TextToWrite);
 native static function FlushFile(int FileHandle);
-
-defaultproperties
-{
-	ServerIP="10.21.160.195"
-	BackupServerIP="10.20.9.242"
-	FPSLowerThreshold=3.0
-	bRecordLevelStats=true
-	BuildName="PC_340430"
-}
