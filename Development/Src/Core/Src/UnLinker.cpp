@@ -13,12 +13,16 @@
 /** Map that keeps track of any precached full package reads															*/
 TMap<FString, ULinkerLoad::FPackagePrecacheInfo> ULinkerLoad::PackagePrecacheMap;
 
+#if UE3_RETAIL_TD
+const ULinkerLoad::FImportSource* ULinkerLoad::ImportSource = NULL;
+#endif
+
 /** A mapping of package name to generated script SHA keys */
 TMap<FString, TArray<BYTE> > ULinkerSave::PackagesToScriptSHAMap;
 
 
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 /**
  * Here is the format for the ClassRedirection:
@@ -278,8 +282,7 @@ FArchive& operator<<( FArchive& Ar, FObjectExport& E )
 
 	if( Ar.Ver() < VER_REMOVED_COMPONENT_MAP )
 	{
-		TMap<FName,INT>	LegacyComponentMap;
-		Ar << LegacyComponentMap;
+		Ar << E.ComponentMap;
 	}
 
 	Ar << E.ExportFlags;
@@ -366,9 +369,6 @@ void FGenerationInfo::Serialize(FArchive& Ar, const struct FPackageFileSummary& 
 	Ar << NetObjectCount;
 }
 
-FArchive& operator<<( FArchive& Ar, FTextureAllocations::FTextureType& TextureType );
-FArchive& operator<<( FArchive& Ar, FTextureAllocations& TextureAllocations );
-
 FPackageFileSummary::FPackageFileSummary()
 {
 	appMemzero( this, sizeof(*this) );
@@ -401,10 +401,12 @@ FArchive& operator<<( FArchive& Ar, FPackageFileSummary& Sum )
 		Ar << Sum.TotalHeaderSize;
 		Ar << Sum.FolderName;
 		Ar << Sum.PackageFlags;
-		if( Sum.PackageFlags & PKG_FilterEditorOnly )
+#if !UE3_RETAIL_NATIVE_LOOKUP
+		if (Sum.PackageFlags & PKG_FilterEditorOnly)
 		{
 			Ar.SetFilterEditorOnly(TRUE);
 		}
+#endif
 		Ar << Sum.NameCount     << Sum.NameOffset;
 		Ar << Sum.ExportCount   << Sum.ExportOffset;
 		Ar << Sum.ImportCount   << Sum.ImportOffset;
@@ -418,8 +420,7 @@ FArchive& operator<<( FArchive& Ar, FPackageFileSummary& Sum )
 		{
 			Sum.ImportExportGuidsOffset = INDEX_NONE;
 		}
-
-		if( Sum.GetFileVersion() >= VER_ASSET_THUMBNAILS_IN_PACKAGES )
+		if (Sum.GetFileVersion() >= VER_ASSET_THUMBNAILS_IN_PACKAGES)
 		{
 			Ar << Sum.ThumbnailTableOffset;
 		}
@@ -452,13 +453,11 @@ FArchive& operator<<( FArchive& Ar, FPackageFileSummary& Sum )
 		Ar << Sum.CompressedChunks;
 		Ar << Sum.PackageSource;
 
-		// serialize the array of additional packages to cook if the version is high enough
-		if (Sum.GetFileVersion() >= VER_ADDITIONAL_COOK_PACKAGE_SUMMARY)
+		if (Sum.HasAdditionalPackagesToCookField())
 		{
 			Ar << Sum.AdditionalPackagesToCook;
 		}
-
-		if (Sum.GetFileVersion() >= VER_TEXTURE_PREALLOCATION )
+		if (Sum.GetFileVersion() >= VER_TEXTURE_PREALLOCATION)
 		{
 			Ar << Sum.TextureAllocations;
 		}
@@ -694,7 +693,7 @@ FName ULinker::IndexToName( NAME_INDEX Index, INT Number ) const
 	FName Name;
 	if( !NameMap.IsValidIndex( Index ) )
 	{
-		appErrorf( TEXT( "BOOM" ) );// LocalizeError(TEXT("NameIndex"),TEXT("Core")), Index, ExportMap.Num() );
+		appErrorf(TEXT("Bad name index %i/%i"), Index, NameMap.Num());
 	}
 
 	if (NameMap(Index) == NAME_None)
@@ -705,7 +704,7 @@ FName ULinker::IndexToName( NAME_INDEX Index, INT Number ) const
 	else
 	{		
 		// simply create the name from the NameMap's name index and the serialized instance number
-		Name = FName((EName)NameMap(Index).GetIndex(), Number);
+		Name = FName(NameMap(Index).GetIndex(), Number);
 	}
 
 	return Name;
@@ -818,15 +817,15 @@ FScriptPatcher* ULinkerLoad::GetScriptPatcher()
 	return ScriptPatcher;
 }
 
-//@script patcher
+#if !UE3_RETAIL_TD
 /**
  * Returns a pointer to the shared script patcher object if it has already been created, NULL otherwise
  */
 FScriptPatcher* ULinkerLoad::GetExistingScriptPatcher()
 {
-	// return it if it exists, or NULL otherwise
 	return ScriptPatcher;
 }
+#endif
 
 
 //@script patcher
@@ -962,6 +961,22 @@ UBOOL ULinkerLoad::Tick( FLOAT InTimeLimit, UBOOL bInUseTimeLimit )
 
 		do
 		{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			bExecuteNextStep = CreateLoader()
+				&& SerializePackageFileSummary()
+				&& SerializeNameMap()
+				&& SerializeImportMap()
+				&& SerializeExportMap();
+#if SUPPORTS_SCRIPTPATCH_LOADING
+			bExecuteNextStep = bExecuteNextStep && IntegrateScriptPatches();
+#endif
+			bExecuteNextStep = bExecuteNextStep
+				&& FixupImportMap()
+				&& SerializeDependsMap()
+				&& CreateExportHash()
+				&& FindExistingExports()
+				&& FinalizeCreation();
+#else
 #if PS3
 	 		// force shut down from main thread if a shutdown request happened
 			if (GIsRequestingExit)
@@ -1080,6 +1095,7 @@ UBOOL ULinkerLoad::Tick( FLOAT InTimeLimit, UBOOL bInUseTimeLimit )
                 appSleep(0);
 			}
 #endif
+#endif
 		}
 		// Loop till we are done if no time limit is specified.
 		while( !bUseTimeLimit && !bExecuteNextStep );
@@ -1163,8 +1179,8 @@ UBOOL ULinkerLoad::IsTimeLimitExceeded( const TCHAR* CurrentTask, INT Granularit
  */
 UBOOL ULinkerLoad::CreateLoader()
 {
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	static UBOOL bAlreadyInitialized_CreateActiveRedirectsMap = FALSE;
-#if !FINAL_RELEASE
 	if( bAlreadyInitialized_CreateActiveRedirectsMap == FALSE )
 	{
 		CreateActiveRedirectsMap( GEngineIni );
@@ -1544,20 +1560,25 @@ UBOOL ULinkerLoad::SerializeNameMap()
 
 	while( bFinishedPrecaching && NameMapIndex < Summary.NameCount && !IsTimeLimitExceeded(TEXT("serializing name map"),100) )
 	{
-		// Read the name entry from the file.
-		FNameEntry NameEntry(ENAME_LinkerConstructor);
-		*this << NameEntry;
+		FString Spelling;
+		QWORD Flags = 0;
+		FArchive& Ar = *this;
+		Ar << Spelling << Flags;
+		if (Ar.GetError() || Loader->GetError())
+			appErrorf(TEXT("Cannot load name map entry %i from %s"), NameMapIndex, *Filename);
 
-		// Add it to the name table. We disregard the context flags as we don't support flags on names for final release builds.
-
-		// now, we make sure we DO NOT split the name here because it will have been written out
-		// split, and we don't want to keep splitting A_3_4_9 every time
-
-		NameMap.AddItem( 
-			NameEntry.IsUnicode() ? 
-				FName(ENAME_LinkerConstructor, NameEntry.GetUniName()) : 
-				FName(ENAME_LinkerConstructor, NameEntry.GetAnsiName())
-			);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		const UBOOL bLoadName = (Flags & _ContextFlags) != 0;
+#else
+		const UBOOL bLoadName = TRUE;
+#endif
+		FName Name = NAME_None;
+		if (bLoadName)
+		{
+			const std::u16string Bare(*Spelling, *Spelling + Spelling.Len());
+			Name = UE3::Core::GetWindowsProcessNamePool().Make(Bare, UE3::Core::NAME_NO_NUMBER_INTERNAL, FNAME_Add, false);
+		}
+		NameMap.AddItem(Name);
 		NameMapIndex++;
 	}
 
@@ -1596,7 +1617,7 @@ UBOOL ULinkerLoad::FixupImportMap()
 		// Fix up imports.
 
 		// AUTO_CLASS_REDIRECTION_BEGIN
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		// I hate goto labels too, but this mucks with the function the least
 restartFixupImportMap: 
 #endif
@@ -1641,7 +1662,7 @@ restartFixupImportMap:
 			}
 
 			// AUTO_CLASS_REDIRECTION_BEGIN
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 
 			FString RedirectName, ResultPackage, ResultClass;
 			FName* RedirectNameObj = ObjectNameRedirects.Find(Import.ObjectName);
@@ -1777,10 +1798,12 @@ restartFixupImportMap:
 		// Avoid duplicate work in async case.
 		bHasFixedUpImportMap = TRUE;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if ((LoadFlags & ( LOAD_Quiet | LOAD_SeekFree ) ) == 0)
 		{
 			GWarn->UpdateProgress( 3, ULinkerDefs::TotalProgressSteps );
 		}
+#endif
 	}
 	return !IsTimeLimitExceeded( TEXT("fixing up import map") );
 }
@@ -2035,8 +2058,9 @@ UBOOL ULinkerLoad::IntegrateScriptPatches()
 		{			
 			checkSlow(LinkerPatch);
 
-			// make sure we have a patch reader archive
+#if !UE3_RETAIL_TD
 			CreatePatchReader();
+#endif
 
 			if ( !bHasIntegratedNamePatches )
 			{
@@ -2119,6 +2143,7 @@ UBOOL ULinkerLoad::IntegrateScriptPatches()
 			bHasIntegratedExportPatches = bHasIntegratedScriptPatches = bHasIntegratedDefaultsPatches = TRUE;
 		}
 
+#if !UE3_RETAIL_TD
 		if( bHasIntegratedNamePatches && bHasIntegratedImportPatches && bHasIntegratedExportPatches &&
 			bHasIntegratedScriptPatches && bHasIntegratedDefaultsPatches && bHasIntegratedEnumPatches )
 		{
@@ -2127,6 +2152,7 @@ UBOOL ULinkerLoad::IntegrateScriptPatches()
 				GWarn->UpdateProgress( 4, ULinkerDefs::TotalProgressSteps );
 			}
 		}
+#endif
 	}
 
 	// return TRUE if we're done with the script patcher
@@ -3132,6 +3158,11 @@ UBOOL ULinkerLoad::VerifyImportInner(INT ImportIndex, FString& WarningSuffix)
 	}
 
 
+#if UE3_RETAIL_TD
+	if (ImportSource && ImportSource->Bind(*this, ImportIndex))
+		return FALSE;
+#endif
+
 	UBOOL SafeReplace = FALSE;
 	UObject* Pkg=NULL;
 
@@ -3452,20 +3483,28 @@ FName ULinkerLoad::ResolveResourceName( PACKAGE_INDEX ResourceIndex )
 }
 
 // Find the index of a specified object without regard to specific package.
-INT ULinkerLoad::FindExportIndex( FName ClassName, FName ClassPackage, FName ObjectName, INT ExportOuterIndex )
+static INT FindExactExport(ULinkerLoad& Linker, FName ClassName, FName ClassPackage, FName ObjectName, INT ExportOuterIndex)
 {
-	INT iHash = HashNames( ObjectName, ClassName, ClassPackage ) & (ARRAY_COUNT(ExportHash)-1);
-	for( INT i=ExportHash[iHash]; i!=INDEX_NONE; i=ExportMap(i)._iHashNext )
+	INT iHash = HashNames(ObjectName, ClassName, ClassPackage) & (ARRAY_COUNT(Linker.ExportHash)-1);
+	for (INT i=Linker.ExportHash[iHash]; i!=INDEX_NONE; i=Linker.ExportMap(i)._iHashNext)
 	{
 		if
-		(  (ExportMap(i).ObjectName  ==ObjectName                              )
-		&& (ExportMap(i).OuterIndex  ==ExportOuterIndex || ExportOuterIndex==INDEX_NONE)
-		&& (GetExportClassPackage(i) ==ClassPackage                            )
-		&& (GetExportClassName   (i) ==ClassName                               ) )
+		(  Linker.ExportMap(i).ObjectName == ObjectName
+		&& (Linker.ExportMap(i).OuterIndex == ExportOuterIndex || ExportOuterIndex == INDEX_NONE)
+		&& Linker.GetExportClassPackage(i) == ClassPackage
+		&& Linker.GetExportClassName(i) == ClassName )
 		{
 			return i;
 		}
 	}
+
+	return INDEX_NONE;
+}
+
+INT ULinkerLoad::FindExportIndex( FName ClassName, FName ClassPackage, FName ObjectName, INT ExportOuterIndex )
+{
+	const INT Match = FindExactExport(*this, ClassName, ClassPackage, ObjectName, ExportOuterIndex);
+	if (Match != INDEX_NONE) return Match;
 
 	// If an object with the exact class wasn't found, look for objects with a subclass of the requested class.
 	for(INT ExportIndex = 0;ExportIndex < ExportMap.Num();ExportIndex++)
@@ -3673,9 +3712,9 @@ void ULinkerLoad::Preload( UObject* Object )
 			if(	Object->IsA(UStruct::StaticClass()) )
 			{
 				Cls = Cast<UClass>(Object);
-				if( ((UStruct*)Object)->SuperStruct )
+				if( UStruct* SuperStruct = static_cast<UStruct*>(Object)->GetSuperStruct() )
 				{
-					Preload( ((UStruct*)Object)->SuperStruct );
+					Preload( SuperStruct );
 				}
 			}
 
@@ -3793,6 +3832,9 @@ void ULinkerLoad::Preload( UObject* Object )
 					// InitProperties
 					Object->LoadConfig();
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					Object->LoadLocalized(NULL, FALSE);
+#else
 					//@todo ronp - passing TRUE for bLoadHierarchecally is only really necessary for classes that
 					// inherit arrays of structs which contain both localized and non-localized data.  What happens
 					// is if the derived class adds any elements to the array (or changes any existing elements in defprops),
@@ -3801,6 +3843,7 @@ void ULinkerLoad::Preload( UObject* Object )
 					// for those elements which were defined in the parent class's loc section but not duplicated into the
 					// derived class's loc section
 					Object->LoadLocalized(NULL, TRUE);
+#endif
 				}
 				// if this is a UClass object and it already has a class default object
 				else if ( Cls != NULL && Cls->GetDefaultsCount() )
@@ -3887,6 +3930,43 @@ UBOOL ULinkerLoad::WillTextureBeLoaded( UClass* Class, INT ExportIndex )
 	}
 }
 
+#if UE3_RETAIL_TD
+// A physical donor can contain a cooked copy of an object that is also shipped
+// in its original package. Only the owning linker may instantiate that object.
+static UBOOL FindOriginalExport(ULinkerLoad& Carrier, INT Index, FDependencyRef& Original)
+{
+	TArray<INT, TInlineAllocator<8> > Chain;
+	INT I = Index;
+	while (Carrier.ExportMap(I).OuterIndex > 0)
+	{
+		Chain.AddItem(I);
+		I = Carrier.ExportMap(I).OuterIndex - 1;
+	}
+	const FObjectExport& Root = Carrier.ExportMap(I);
+	if (!Chain.Num() || Root.OuterIndex || !Root.HasAnyFlags(EF_ForcedExport) ||
+		Carrier.GetExportClassName(I) != NAME_Package) return FALSE;
+
+	FString File;
+	if (!GPackageFileCache->FindPackageFile(*Root.ObjectName.ToString(), NULL, File)) return FALSE;
+	ULinkerLoad* Owner = UObject::GetPackageLinker(NULL, *File, LOAD_NoVerify, NULL, NULL);
+	if (!Owner || Owner == &Carrier || Owner->LinkerRoot->GetFName() != Root.ObjectName ||
+		!(Owner->Summary.PackageFlags & PKG_Cooked)) return FALSE;
+
+	INT Outer = ROOTPACKAGE_INDEX;
+	for (INT J = Chain.Num()-1; J >= 0; --J)
+	{
+		I = Chain(J);
+		const INT Match = FindExactExport(*Owner, Carrier.GetExportClassName(I), Carrier.GetExportClassPackage(I),
+			Carrier.ExportMap(I).ObjectName, Outer);
+		if (Match == INDEX_NONE || Owner->ExportMap(Match).HasAnyFlags(EF_ForcedExport)) return FALSE;
+		Outer = Match + 1;
+	}
+	Original.Linker = Owner;
+	Original.ExportIndex = Outer - 1;
+	return TRUE;
+}
+#endif
+
 UObject* ULinkerLoad::CreateExport( INT Index )
 {
 	FScopedCreateExportCounter ScopedCounter( this, Index );
@@ -3900,8 +3980,17 @@ UObject* ULinkerLoad::CreateExport( INT Index )
 		check(Export.ObjectName!=NAME_None || !(Export.ObjectFlags&RF_Public));
 		check(GObjBeginLoadCount>0);
 
+#if UE3_RETAIL_TD
+		if (ImportSource && (LoadFlags & LOAD_PhysicalExports) && Export.HasAnyFlags(EF_ForcedExport)
+			&& GetExportClassName(Index) != NAME_Package)
+		{
+			FDependencyRef Original;
+			if (FindOriginalExport(*this, Index, Original))
+				return Original.Linker->CreateExport(Original.ExportIndex);
+		}
+#endif
 		// editor loads force exported object from original package, not cooked package (unless we are script patching)
-		if (GIsEditor && !GIsScriptPatcherActive && Export.HasAnyFlags(EF_ForcedExport))
+		if (GIsEditor && !GIsScriptPatcherActive && !(LoadFlags & LOAD_PhysicalExports) && Export.HasAnyFlags(EF_ForcedExport))
 		{
 			const FName& ClassName = GetExportClassName(Index);
 			FName OuterClassName;
@@ -4004,7 +4093,7 @@ UObject* ULinkerLoad::CreateExport( INT Index )
 				}
 			}
 		}
-		else if ( !LoadClass->HasAnyCastFlag(CASTCLASS_UField) )
+		else if ( !LoadClass->MatchesCastType<UField>() )
 		{
 			// if this object's class is intrinsic, we need to make sure that the class has been linked before creating any instances
 			// of this class; otherwise, the instance will be initialized against incorrect defaults when InitProperties is called
@@ -4051,6 +4140,18 @@ UObject* ULinkerLoad::CreateExport( INT Index )
 		{
 			return Export._Object;
 		}
+
+#if UE3_RETAIL_TD
+		if (ImportSource && ThisParent && LoadClass == UPackage::StaticClass() &&
+			(LinkerRoot->PackageFlags & PKG_Cooked) && Export.HasAnyFlags(EF_ForcedExport))
+		{
+			// A forced cooked group contributes a name, not a second
+			// serializable package instance, to the offline source namespace.
+			Export._Object = CreatePackage(ThisParent, *Export.ObjectName.ToString());
+			GForcedExportCount++;
+			return Export._Object;
+		}
+#endif
 
 		if( ThisParent == NULL )
 		{
@@ -4203,6 +4304,15 @@ UObject* ULinkerLoad::CreateExport( INT Index )
 				// Found object, associate and return.
 				else
 				{
+					ULinkerLoad* Owner = Export._Object->GetLinker();
+					if (Owner && Owner != this && (Owner->LoadFlags & LOAD_PhysicalExports))
+					{
+						// A dependency can refer back to an in-flight physical export. Its donor
+						// still owns serialization and detachment, so don't claim a second slot.
+						UObject* Object = Export._Object;
+						Export._Object = NULL;
+						return Object;
+					}
 					// Mark that we need to dissociate forced exports later on if we are a forced export.
 					if( Export.HasAnyFlags( EF_ForcedExport ) )
 					{
@@ -4274,7 +4384,7 @@ UObject* ULinkerLoad::CreateExport( INT Index )
 
 				if ( Export.SuperIndex != NULLSUPER_INDEX )
 				{
-					((UStruct*)Export._Object)->SuperStruct = (UStruct*)IndexToObject( Export.SuperIndex );
+					static_cast<UStruct*>(Export._Object)->SetSuperStruct(static_cast<UStruct*>(IndexToObject( Export.SuperIndex )));
 				}
 
 				// If it's a class, bind it to C++.
@@ -4310,6 +4420,18 @@ UObject* ULinkerLoad::CreateImport( INT Index )
 
 	if( Import.XObject == NULL )
 	{
+#if UE3_RETAIL_TD
+		if (ImportSource && ImportSource->Bind(*this, Index))
+		{
+			if (Import.SourceLinker && Import.SourceIndex != INDEX_NONE)
+				Import.XObject = Import.SourceLinker->CreateExport(Import.SourceIndex);
+			if (Import.XObject)
+				++GImportCount;
+			else
+				warnf(NAME_Error, TEXT("Cannot load carried import %s from %s"), *GetImportFullName(Index), *Filename);
+			return Import.XObject;
+		}
+#endif
 		// Look in memory first.
 		if ((!GIsEditor && !GIsUCC)
 #if SUPPORTS_SCRIPTPATCH_CREATION
@@ -4502,7 +4624,7 @@ void ULinkerLoad::AppendImports( const TArray<FObjectImport>& NewImports )
  * @param	Exports				the exports to be added
  * @param	ExportPatchData		the data for the exports being added
  */
-void ULinkerLoad::AppendExports( const TArray<FObjectExport>& Exports, const TArray<FPatchData>& ExportPatchData )
+void ULinkerLoad::AppendExports( const TArray<FObjectExport>& Exports, const TScriptPatchRecords<FPatchData>& ExportPatchData )
 {
 	check(Exports.Num() == ExportPatchData.Num());
 
@@ -4538,6 +4660,9 @@ void ULinkerLoad::AppendExports( const TArray<FObjectExport>& Exports, const TAr
 		// and mark the export so that the linker knows that this export's data must be loaded from the PatchDataAr
 		PatchExport->SetFlags(EF_ScriptPatcherExport);
 
+#if UE3_RETAIL_TD
+		CreatePatchReader();
+#endif
 		// now add the patch data to the patch reader archive and set the export's SerialOffset and SerialSize appropriately
 
 		// set this export's offset to the current location of the memory-reader
@@ -4616,7 +4741,7 @@ void ULinkerLoad::DetachExport( INT i )
 {
 	FObjectExport& E = ExportMap( i );
 	check(E._Object);
-	if( !E._Object->IsValid() )
+	if( !E._Object || !E._Object->IsValid() )
 	{
 		appErrorf( TEXT("Linker object %s %s.%s is invalid"), *GetExportClassName(i).ToString(), *LinkerRoot->GetName(), *E.ObjectName.ToString() );
 	}
@@ -4631,8 +4756,10 @@ void ULinkerLoad::DetachExport( INT i )
 	{
 		UObject* Object = E._Object;
 		debugf(TEXT("Object            : %s"), *Object->GetFullName() );
-		debugf(TEXT("Object Linker     : %s"), *Object->GetLinker()->GetFullName() );
-		debugf(TEXT("Linker LinkerRoot : %s"), Object->GetLinker() ? *Object->GetLinker()->LinkerRoot->GetFullName() : TEXT("None") );
+		const ULinkerLoad* ObjectLinker = Object->GetLinker();
+		const UObject* ObjectLinkerRoot = ObjectLinker ? ObjectLinker->LinkerRoot : NULL;
+		debugf(TEXT("Object Linker     : %s"), ObjectLinker ? *ObjectLinker->GetFullName() : TEXT("None") );
+		debugf(TEXT("Linker LinkerRoot : %s"), ObjectLinkerRoot ? *ObjectLinkerRoot->GetFullName() : TEXT("None") );
 		debugf(TEXT("Detach Linker     : %s"), *GetFullName() );
 		debugf(TEXT("Detach LinkerRoot : %s"), *LinkerRoot->GetFullName() );
 		appErrorf( TEXT("Linker object %s %s.%s mislinked!"), *GetExportClassName(i).ToString(), *LinkerRoot->GetName(), *E.ObjectName.ToString() );
@@ -4877,7 +5004,7 @@ UObject* ULinkerLoad::ResolveCrossLevelReference(INT LevelIndex, INT GuidIndex, 
 					// if the other map doesn't have this Guid, then it truly doesn't exist
 					if (ExportIndex == 0)
 					{
-						debugf(NAME_DevCrossLevel, TEXT("Guid %s doesn't exist in target level %s"), *ObjectGuid.String(), *LevelGuids.LevelName.ToString());
+						debugf(NAME_Dev, TEXT("Guid %s doesn't exist in target level %s"), *ObjectGuid.String(), *LevelGuids.LevelName.ToString());
 						return NULL;
 					}
 
@@ -4946,7 +5073,7 @@ UObject* ULinkerLoad::ResolveCrossLevelReference(INT LevelIndex, INT GuidIndex, 
 
 	if (Obj == NULL)
 	{
-		debugf(NAME_DevCrossLevel, TEXT("Guid %s isn't loaded yet for cross level reference [%s:%s]"), *ObjectGuid.String(), *PropertyOwner->GetFullName(), *Property->GetName());
+		debugf(NAME_Dev, TEXT("Guid %s isn't loaded yet for cross level reference [%s:%s]"), *ObjectGuid.String(), *PropertyOwner->GetFullName(), *Property->GetName());
 
 		// only allow delayed fixups for properties that are active, or passive properties in the editor
 		if (!GIsGame || (PotentialCrossLevelProperty->PropertyFlags & CPF_CrossLevelActive))
@@ -4958,7 +5085,7 @@ UObject* ULinkerLoad::ResolveCrossLevelReference(INT LevelIndex, INT GuidIndex, 
 	}
 	else
 	{
-		debugf(NAME_DevCrossLevel, TEXT("Got cross level ref pointing to %s"), *Obj->GetFullName());
+		debugf(NAME_Dev, TEXT("Got cross level ref pointing to %s"), *Obj->GetFullName());
 	}
 
 	// return whatever Obj is now, be it NULL (not found) or otherwise
@@ -4968,32 +5095,14 @@ UObject* ULinkerLoad::ResolveCrossLevelReference(INT LevelIndex, INT GuidIndex, 
 
 FArchive& ULinkerLoad::operator<<( FName& Name )
 {
-	NAME_INDEX NameIndex;
+	NAME_INDEX LocalIndex = 0;
+	INT Number = 0;
 	FArchive& Ar = *this;
-	Ar << NameIndex;
-
-	if( !NameMap.IsValidIndex(NameIndex) )
-	{
-		appErrorf( TEXT("Bad name index %i/%i"), NameIndex, NameMap.Num() );
-	}
-
-	// @GEMINI_TODO: Are names ever not loaded because of NotForClient, etc? If not, remove this check
-	// if the name wasn't loaded (because it wasn't valid in this context)
-	if (NameMap(NameIndex) == NAME_None)
-	{
-		INT TempNumber;
-		Ar << TempNumber;
-		Name = NAME_None;
-	}
-	else
-	{
-		INT Number;
-		Ar << Number;
-		// simply create the name from the NameMap's name index and the serialized instance number
-		Name = FName((EName)NameMap(NameIndex).GetIndex(), Number);
-	}
-
-	return *this;
+	Ar << LocalIndex << Number;
+	if (Ar.GetError() || Loader->GetError())
+		appErrorf(TEXT("Cannot load a name reference from %s"), *Filename);
+	Name = IndexToName(LocalIndex, Number);
+	return Ar;
 }
 
 void ULinkerLoad::Serialize( void* V, INT Length )
@@ -5144,7 +5253,7 @@ ULinkerSave::ULinkerSave( UPackage* InParent, const TCHAR* InFilename, UBOOL bFo
 	
 	// Allocate indices.
 	ObjectIndices.AddZeroed( UObject::GObjObjects.Num() );
-	NameIndices  .AddZeroed( FName::GetMaxNames() );
+	NameIndices  .AddZeroed( static_cast<INT>(UE3::Core::GetWindowsProcessNamePool().EntryCount()) );
 	
 #endif
 }
@@ -5186,7 +5295,7 @@ ULinkerSave::ULinkerSave( UPackage* InParent, UBOOL bForceByteSwapping )
 
 	// Allocate indices.
 	ObjectIndices.AddZeroed( UObject::GObjObjects.Num() );
-	NameIndices  .AddZeroed( FName::GetMaxNames() );
+	NameIndices  .AddZeroed( static_cast<INT>(UE3::Core::GetWindowsProcessNamePool().EntryCount()) );
 
 #endif
 }
@@ -5255,6 +5364,14 @@ void ULinkerSave::Serialize( void* V, INT Length )
 	Saver->Serialize( V, Length );
 }
 	
+FArchive& ULinkerSave::operator<<( FName& Name )
+{
+	INT LocalIndex = MapName(&Name);
+	INT Number = Name.GetNumber();
+	FArchive& Ar = *this;
+	return Ar << LocalIndex << Number;
+}
+
 FArchive& ULinkerSave::operator<<( UObject*& Obj )
 {
 #if !CONSOLE
@@ -5296,7 +5413,7 @@ FArchive& ULinkerSave::operator<<( UObject*& Obj )
 
 			if (ExternalGuid)
 			{
-				debugf(NAME_DevCrossLevel, TEXT("Found delayed fixup for this object location, preserving cross-level reference..."));
+				debugf(NAME_Dev, TEXT("Found delayed fixup for this object location, preserving cross-level reference..."));
 
 				// we don't know what level this object is in, so look in all levels
 				LevelName = NAME_None;
@@ -5321,7 +5438,7 @@ FArchive& ULinkerSave::operator<<( UObject*& Obj )
 						// the cross level reference is 8bits of magic (binary 11110000), followed by index into the FLevelGuid's Guids array
 						CrossLevelReference = 0xF0000000 | (LevelIndex << 16) | GuidIndex;
 
-						debugf(NAME_DevCrossLevel, TEXT("Saving cross level reference %x [%s / %s]"), CrossLevelReference, *LevelName.ToString(), *ExternalGuid->String());
+						debugf(NAME_Dev, TEXT("Saving cross level reference %x [%s / %s]"), CrossLevelReference, *LevelName.ToString(), *ExternalGuid->String());
 
 						return (*this) << CrossLevelReference;
 					}
@@ -5424,6 +5541,7 @@ UBOOL ULinkerLoad::CreateImportClassAndPackage( FName ClassName, FName PackageNa
 	return TRUE;
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
 * Allows object instances to be converted to other classes upon loading a package
 */
@@ -5539,6 +5657,7 @@ UBOOL ULinkerLoad::FixupExportMap()
 	return TRUE;
 #endif // #if !FINAL_RELEASE
 }
+#endif
 
 
 

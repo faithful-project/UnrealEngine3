@@ -4,16 +4,8 @@
 =============================================================================*/
 
 #include "CorePrivate.h"
-#include "IConsoleManager.h"
 
-#if defined(_MSC_VER) && _WINDOWS
-void* operator new(size_t Size) { return appMalloc(Size); }
-void* operator new[](size_t Size) { return appMalloc(Size); }
-void operator delete(void* Ptr) noexcept { appFree(Ptr); }
-void operator delete[](void* Ptr) noexcept { appFree(Ptr); }
-void operator delete(void* Ptr, size_t) noexcept { appFree(Ptr); }
-void operator delete[](void* Ptr, size_t) noexcept { appFree(Ptr); }
-#endif
+#include "IConsoleManager.h"
 
 /** Returns a unique Runtime ID, always >  0. */
 QWORD appCreateRuntimeUID()
@@ -428,7 +420,9 @@ TCHAR					GNo[64]							= TEXT("No");				/* Localized "no" text */
 TCHAR					GTrue[64]						= TEXT("True");				/* Localized "true" text */
 TCHAR					GFalse[64]						= TEXT("False");			/* Localized "false" text */
 TCHAR					GNone[64]						= TEXT("None");				/* Localized "none" text */
+#if !_WINDOWS
 DOUBLE					GSecondsPerCycle				= 0.0;						/* Seconds per CPU cycle for this PC */
+#endif
 DWORD					GUglyHackFlags					= 0;						/* Flags for passing around globally hacked stuff */
 #if !CONSOLE
 UBOOL					GIsEditor						= FALSE;					/* Whether engine was launched for editing */
@@ -507,6 +501,10 @@ TCHAR					GDefaultLightmassIni[1024]		= TEXT("");					/* Default Lightmass setti
 TCHAR					GDefaultInputIni[1024]			= TEXT("");					/* Default Input ini file */
 TCHAR					GDefaultGameIni[1024]			= TEXT("");					/* Default Game ini file */
 TCHAR					GDefaultUIIni[1024]				= TEXT("");
+#if UE3_RETAIL_NATIVE_LOOKUP
+TCHAR GCompatIni[1024] = TEXT("");
+TCHAR GDefaultCompatIni[1024] = TEXT("");
+#endif
 FLOAT					GNearClippingPlane				= 0.5f;					/* Near clipping plane */
 /** Timestep if a fixed delta time is wanted.																*/
 DOUBLE					GFixedDeltaTime					= 1 / 30.f;
@@ -567,7 +565,9 @@ UBOOL					GIsAssociatingLevel				= FALSE;
 /** Global IO manager																						*/
 FIOManager*				GIOManager						= NULL;
 /** Time at which appSeconds() was first initialized (before main)											*/
+#if !_WINDOWS
 DOUBLE					GStartTime						= appInitTiming();
+#endif
 /** System time at engine init.																				*/
 FString					GSystemStartTime;
 /** Whether to use the seekfree package map over the regular linker based one.								*/
@@ -715,6 +715,7 @@ DECLARE_STATS_GROUP(TEXT("Object"),STATGROUP_Object);
 DECLARE_STATS_GROUP(TEXT("Memory"),STATGROUP_Memory);
 DECLARE_STATS_GROUP(TEXT("MemoryStaticMesh"),STATGROUP_MemoryStaticMesh);
 DECLARE_STATS_GROUP(TEXT("XboxMemory"),STATGROUP_XboxMemory);
+DECLARE_STATS_GROUP(TEXT("TexturePool"),STATGROUP_TexturePool);
 DECLARE_MEMORY_STAT(TEXT("Physical Memory Used"),STAT_PhysicalAllocSize,STATGROUP_Memory);
 #if !PS3 // PS3 doesn't have a need for virtual memory stat
 DECLARE_MEMORY_STAT(TEXT("Virtual Memory Used"),STAT_VirtualAllocSize,STATGROUP_Memory);

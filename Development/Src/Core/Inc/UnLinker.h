@@ -100,6 +100,12 @@ struct FScriptPatchData;
 struct FEnumPatchData;
 class FPatchReader;
 
+#if UE3_RETAIL_TD
+template<typename Patch> using TScriptPatchRecords = TIndirectArray<Patch>;
+#else
+template<typename Patch> using TScriptPatchRecords = TArray<Patch>;
+#endif
+
 /**
  * UObject resource type for objects that are contained within this package and can
  * be referenced by other packages.
@@ -173,6 +179,9 @@ struct FObjectExport : public FObjectResource
 	 * Transient
 	 */
 	INT				_iHashNext;
+
+	/** Template name to zero-based export index of a component owned by this export. */
+	TMap<FName, INT>	ComponentMap;
 
 	/**
 	 * Set of flags/ attributes, e.g. including information whether the export was forced into the export 
@@ -671,6 +680,18 @@ public:
 		return (FileVersion & 0xffff); 
 	}
 
+	UBOOL HasAdditionalPackagesToCookField() const
+	{
+		const INT Version = GetFileVersion();
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (Version == VER_RETAIL_SUMMARY_WITHOUT_ADDITIONAL_COOK_PACKAGES)
+		{
+			return FALSE;
+		}
+#endif
+		return Version >= VER_ADDITIONAL_COOK_PACKAGE_SUMMARY;
+	}
+
 	INT GetFileVersionLicensee() const
 	{
 		return ((FileVersion >> 16) & 0xffff);
@@ -900,7 +921,7 @@ public:
 	/** The archive that actually reads the raw data from disk.																*/
 	FArchive*				Loader;
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/** OldClassName to NewClassName for ImportMap */
 	static TMap<FName, FName> ObjectNameRedirects;
 	/** OldClassName to NewClassName for ExportMap */
@@ -1046,7 +1067,7 @@ private:
 
 public:
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	/**
 	 * Add redirects to ULinkerLoad static map
 	 */
@@ -1065,7 +1086,9 @@ public:
 	/**
 	 * Allows object instances to be converted to other classes upon loading a package
 	 */
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	UBOOL FixupExportMap();
+#endif
 
 
 	/**
@@ -1145,6 +1168,18 @@ public:
 	 *						called from EndLoad()
 	 */
 	void LoadAllObjects( UBOOL bForcePreload = FALSE );
+
+#if UE3_RETAIL_TD
+	// Source commandlets may bind a cooked import to an export carried by another physical archive.
+	struct FImportSource
+	{
+		virtual UBOOL Bind(ULinkerLoad& Linker, INT ImportIndex) const = 0;
+	};
+	static const FImportSource* ImportSource;
+#endif
+
+	/** Create an object by its exact ExportMap index within a BeginLoad/EndLoad scope. */
+	UObject* GetExportObject( INT Index ) { return CreateExport( Index ); }
 
 	/**
 	 * Returns the ObjectName associated with the resource indicated.
@@ -1330,10 +1365,12 @@ private:
 	 */
 	FScriptPatcher* GetScriptPatcher();
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Returns a pointer to the shared script patcher object if it already exists, NULL otherwise
 	 */
 	FScriptPatcher* GetExistingScriptPatcher();
+#endif
 
 	/**
 	 * Creates a patch archive for this linker if one doesn't already exist.
@@ -1360,7 +1397,7 @@ private:
 	 *
 	 * @param	Exports		the exports to add
 	 */
-	void AppendExports( const TArray<FObjectExport>& Exports, const TArray<struct FPatchData>& ExportPatchData );
+	void AppendExports( const TArray<FObjectExport>& Exports, const TScriptPatchRecords<FPatchData>& ExportPatchData );
 	//@}
 
 	UObject* CreateExport( INT Index );
@@ -1606,13 +1643,7 @@ class ULinkerSave : public ULinker, public FArchive
 	// FArchive interface.
 	virtual INT MapName( const FName* Name ) const;
 	virtual INT MapObject( const UObject* Object ) const;
-	FArchive& operator<<( FName& InName )
-	{
-		INT Save = NameIndices(InName.GetIndex());
-		INT Number = InName.GetNumber();
-		FArchive& Ar = *this;
-		return Ar << Save << Number;
-	}
+	virtual FArchive& operator<<( FName& Name );
 	FArchive& operator<<( UObject*& Obj );
 
 	/**

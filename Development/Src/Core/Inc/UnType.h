@@ -87,6 +87,7 @@ enum EPropertyPortFlags
 
 	/** makes friendly rotational text */
 	PPF_ExportAsFriendlyRotation	= 0x00200000,
+	PPF_AuthoredObjectPaths		= 0x00400000,
 };
 
 enum EPropertyExportCPPFlags
@@ -132,6 +133,9 @@ const TCHAR* UStructProperty_ImportText(class UScriptStruct* Struct, const TCHAR
 //
 // An UnrealScript variable.
 //
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+#pragma pack(push, 4)
+#endif
 class UProperty : public UField
 {
 	DECLARE_ABSTRACT_CASTED_CLASS_INTRINSIC(UProperty,UField,0,Core,CASTCLASS_UProperty)
@@ -141,10 +145,15 @@ class UProperty : public UField
 	INT			ArrayDim;
 	INT			ElementSize;
 	QWORD		PropertyFlags;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && !CONSOLE
+	FName		Category;
+#endif
 	WORD			RepOffset;
 	WORD			RepIndex;
 #if !CONSOLE
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	FName		Category;
+#endif
 
 	/**
 	 * For static array properties which use enums for the array size, corresponds to the UEnum object that was used to specify the array size
@@ -157,8 +166,16 @@ class UProperty : public UField
 	// In memory variables (generated during Link()).
 	INT			Offset;
 	UProperty*	PropertyLinkNext;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UProperty*	ConfigLinkNext;
+#endif
 	UProperty*	ConstructorLinkNext;
 	UProperty*	NextRef;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UProperty*	RepOwner;
+	UProperty*	ComponentLinkNext;
+	UProperty*	TransientLinkNext;
+#endif
 
 	// Constructors.
 	UProperty();
@@ -578,7 +595,11 @@ class UProperty : public UField
 	 */
 	FORCEINLINE UProperty* GetRepOwner()
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		return RepOwner;
+#else
 		return (!GIsEditor && ((PropertyFlags & CPF_Net) != 0)) ? this : NULL;
+#endif
 	}
 
 	/**
@@ -596,6 +617,9 @@ class UProperty : public UField
 	//@}
 	//@}
 };
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+#pragma pack(pop)
+#endif
 
 /*-----------------------------------------------------------------------------
 	UByteProperty.
@@ -823,10 +847,8 @@ class UObjectProperty : public UProperty
 
 	// UObjectProperty interface.
 private:
-	/**
-	 * Worker for CopySingleValue/CopyCompleteValue
-	 */
-	void InstanceValue( BYTE* DestAddress, BYTE* SrcAddress, UObject* SubobjectRoot, UObject* DestOwnerObject, FObjectInstancingGraph* InstanceGraph ) const;
+	UBOOL ShouldInstanceValue(const UObject* DestOwnerObject, const FObjectInstancingGraph* InstanceGraph) const;
+	void CopyObjectValue(BYTE* DestAddress, BYTE* SrcAddress, UObject* SubobjectRoot, UObject* DestOwnerObject, FObjectInstancingGraph* InstanceGraph, UBOOL bInstance) const;
 
 public:
 
@@ -1750,7 +1772,7 @@ T* FindFieldChecked( UStruct* Scope, FName FieldName )
 		do 
 		{
 			UStruct* OriginalScope = Scope;
-			for ( ; Scope; Scope = Cast<UStruct>(Scope->GetOuter()) )
+			for ( Scope; Scope; Scope = Cast<UStruct>(Scope->GetOuter()) )
 			{
 				for ( TFieldIterator<T> It(Scope); It; ++It )
 				{
@@ -1811,7 +1833,7 @@ inline UBOOL UObject::IsA( const UClass* SomeBase ) const
 	//@script patcher
 	if ( GIsScriptPatcherActive )
 	{
-		for( UClass* TempClass=Class; TempClass; TempClass=static_cast<UClass*>(TempClass->SuperStruct) )
+		for( UClass* TempClass=Class; TempClass; TempClass=TempClass->GetSuperClass() )
 		{
 			// not exact, but close enough for script patching
 			if( TempClass->GetFName()==SomeBase->GetFName() )
@@ -1824,7 +1846,7 @@ inline UBOOL UObject::IsA( const UClass* SomeBase ) const
 	else
 #endif
 	{
-		for ( UClass* TempClass=Class; TempClass; TempClass=static_cast<UClass*>(TempClass->SuperStruct) )
+		for ( UClass* TempClass=Class; TempClass; TempClass=TempClass->GetSuperClass() )
 		{
 			if ( TempClass == SomeBase )
 			{
@@ -1873,7 +1895,7 @@ inline UBOOL UObject::IsInA( const UClass* SomeBaseClass ) const
  */
 inline UBOOL UObject::IsBasedOnArchetype(  const UObject* const SomeObject ) const
 {
-	if ( this && SomeObject != this )
+	if ( SomeObject != this )
 	{
 		for ( UObject* Template = ObjectArchetype; Template; Template = Template->GetArchetype() )
 		{
@@ -1896,7 +1918,7 @@ inline UBOOL UObject::IsBasedOnArchetype(  const UObject* const SomeObject ) con
 */
 inline UBOOL UObject::RootPackageHasAnyFlags( DWORD CheckFlagMask ) const
 {
-	return (NULL != this && (GetOutermost()->PackageFlags&CheckFlagMask) != 0);
+	return ((GetOutermost()->PackageFlags&CheckFlagMask) != 0);
 }
 /**
 * Checks whether this object's top-most package has the specified flags
@@ -1907,7 +1929,7 @@ inline UBOOL UObject::RootPackageHasAnyFlags( DWORD CheckFlagMask ) const
 */
 inline UBOOL UObject::RootPackageHasAllFlags( DWORD CheckFlagMask ) const
 {
-	return (NULL != this && (GetOutermost()->PackageFlags&CheckFlagMask) == CheckFlagMask);
+	return ((GetOutermost()->PackageFlags&CheckFlagMask) == CheckFlagMask);
 }
 
 //
@@ -1915,10 +1937,8 @@ inline UBOOL UObject::RootPackageHasAllFlags( DWORD CheckFlagMask ) const
 //
 inline UBOOL UObject::IsProbing( FName ProbeName )
 {
-	return	(ProbeName.GetIndex() <  NAME_PROBEMIN)
-	||		(ProbeName.GetIndex() >= NAME_PROBEMAX)
-	||		(!StateFrame)
-	||		(StateFrame->ProbeMask & ((DWORD)1 << (ProbeName.GetIndex() - NAME_PROBEMIN)));
+	const FStateFrame::FProbeMask Probe = FStateFrame::ProbeBit(ProbeName);
+	return !Probe || !StateFrame || (StateFrame->ProbeMask & Probe) != 0;
 }
 
 /*-----------------------------------------------------------------------------

@@ -21,6 +21,7 @@ public:
 	 * @param InAlignment - Alignment of each allocation unit (in bytes)
 	 */
 	FRingBuffer(UINT BufferSize,UINT InAlignment = 1);
+	~FRingBuffer();
 
 	/**
 	 * A reference to an allocated chunk of the ring buffer.
@@ -60,6 +61,11 @@ public:
 	 * @return TRUE if there is data to be read.
 	 */
 	UBOOL BeginRead(void*& OutReadPointer,UINT& OutReadSize);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	// A producer can inspect pending work without advancing the consumer's read cursor.
+	UBOOL HasPendingData() const;
+#endif
 
 	/**
 	 * Frees the first ReadSize bytes available for reading via BeginRead to the writing thread.

@@ -5,6 +5,10 @@
 #ifndef _UNBULKDATA_H
 #define _UNBULKDATA_H
 
+#if UE3_RETAIL_TD
+namespace UE3::RetailEditor { class FCookPackageAssets; }
+#endif
+
 /**
  * Flags serialized with the bulk data.
  */
@@ -26,10 +30,8 @@ enum EBulkDataFlags
 	BULKDATA_Unused								= 1<<5,
 	/** If specified, only payload data will be written to archive.					*/
 	BULKDATA_StoreOnlyPayload					= 1<<6,
-	/** If set, payload should be [un]compressed using LZX during serialization.	*/
-	BULKDATA_SerializeCompressedLZX				= 1<<7,
 	/** Flag to check if either compression mode is specified						*/
-	BULKDATA_SerializeCompressed				= (BULKDATA_SerializeCompressedZLIB | BULKDATA_SerializeCompressedLZO | BULKDATA_SerializeCompressedLZX),
+	BULKDATA_SerializeCompressed				= (BULKDATA_SerializeCompressedZLIB | BULKDATA_SerializeCompressedLZO),
 
 };
 
@@ -67,6 +69,9 @@ struct FUntypedBulkData
 	friend class ULinkerLoad;
 	friend class UPersistentCookerData;
 	friend class UCookPackagesCommandlet;
+#if UE3_RETAIL_TD
+	friend class UE3::RetailEditor::FCookPackageAssets;
+#endif
 
 	/*-----------------------------------------------------------------------------
 		Constructors and operators
@@ -102,6 +107,10 @@ struct FUntypedBulkData
 	{ 
 		return NULL; 
 	}
+
+#if UE3_RETAIL_TD
+	virtual UBOOL ShouldFreeOnEmpty() const;
+#endif
 
 	/**
 	 * Copies the source array into this one after detaching from archive.
@@ -218,7 +227,9 @@ struct FUntypedBulkData
 	 *
 	 * @return TRUE if bulk data should free allocated memory
 	 */
+#if !UE3_RETAIL_TD
 	UBOOL ShouldFreeOnEmpty() const;
+#endif
 
 #if WITH_SUBSTANCE_AIR
 	void* GetBulkData()
@@ -325,10 +336,8 @@ public:
 	 * @param Ar	Archive to serialize with
 	 * @param Owner	Object owning the bulk data
 	 * @param Idx	Index of bulk data item being serialized
-	 * @param bSkipLoad	if set don't load data but rather seek over it and say we're empty
-	 *					(used when load time check determines this platform/detailmode/etc should use an empty resource)
 	 */
-	void Serialize(FArchive& Ar, UObject* Owner, INT Idx = INDEX_NONE, UBOOL bSkipLoad = FALSE);
+	void Serialize(FArchive& Ar, UObject* Owner, INT Idx = INDEX_NONE);
 
 	/**
 	 * Serialize (loading only) bulk data that was original saved via the TLazyArray.
@@ -465,9 +474,11 @@ private:
 	/** Archive associated with bulk data for serialization																*/
 	FArchive*			AttachedAr;
 
+#if !UE3_RETAIL_TD
 protected:
 	/** TRUE when data has been allocated internally by the bulk data and does not come from a preallocated resource	*/
 	UBOOL				bShouldFreeOnEmpty;
+#endif
 };
 
 
@@ -513,6 +524,12 @@ struct FTextureMipBulkData : public FByteBulkData
 	* @return pointer to resource memory or NULL
 	*/
 	virtual void* GetBulkDataResourceMemory(UObject* Owner,INT Idx);
+#if UE3_RETAIL_TD
+	virtual UBOOL ShouldFreeOnEmpty() const { return bShouldFreeOnEmpty; }
+
+private:
+	UBOOL bShouldFreeOnEmpty = TRUE;
+#endif
 };
 
 

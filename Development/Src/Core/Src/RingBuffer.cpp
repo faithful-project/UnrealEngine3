@@ -10,10 +10,16 @@
 FRingBuffer::FRingBuffer(UINT BufferSize, UINT InAlignment)
 :	DataWrittenEvent(NULL)
 {
-	Data = new BYTE[appRoundUpToPowerOfTwo(BufferSize)];
-	DataEnd = Data + BufferSize;
 	Alignment = appRoundUpToPowerOfTwo(InAlignment);
+	// The ring aligns every command stride; its base must have the same alignment.
+	Data = static_cast<BYTE*>(::operator new[](BufferSize, std::align_val_t(Alignment)));
+	DataEnd = Data + BufferSize;
 	ReadPointer = WritePointer = Data;
+}
+
+FRingBuffer::~FRingBuffer()
+{
+	::operator delete[](Data, std::align_val_t(Alignment));
 }
 
 FRingBuffer::AllocationContext::AllocationContext(FRingBuffer& InRingBuffer,UINT InAllocationSize)
@@ -140,6 +146,15 @@ UBOOL FRingBuffer::BeginRead(void*& OutReadPointer,UINT& OutReadSize)
 		return FALSE;
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL FRingBuffer::HasPendingData() const
+{
+	const BYTE* const Read = ReadPointer;
+	const BYTE* const Write = WritePointer;
+	return Read != Write && (Read != DataEnd || Write != Data);
+}
+#endif
 
 void FRingBuffer::FinishRead(UINT ReadSize)
 {

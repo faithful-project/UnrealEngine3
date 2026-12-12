@@ -6,6 +6,8 @@
 #ifndef __UNFILE_H__
 #define __UNFILE_H__
 
+#include "UnCrcTable.h"
+
 #if USE_SECURE_CRT
 #pragma warning(default : 4996)	// enable deprecation warnings
 #endif
@@ -98,13 +100,6 @@ struct FModuleInfo
 	#error Define your platform here!
 #endif
 
-/*-----------------------------------------------------------------------------
-	Global variables.
------------------------------------------------------------------------------*/
-
-// Global variables.
-extern DWORD GCRCTable[];
-
 /*----------------------------------------------------------------------------
 	Byte order conversion.
 ----------------------------------------------------------------------------*/
@@ -176,7 +171,7 @@ static inline void BYTESWAP_ORDER_TCHARARRAY(TCHAR* str)
 #ifndef NEXT_BITFIELD
 	#if __INTEL_BYTE_ORDER__
 		#define NEXT_BITFIELD(b) ((b)<<1)
-		#define FIRST_BITFIELD   (1)
+		#define FIRST_BITFIELD   (1U)
 	#else
 		#define NEXT_BITFIELD(b) ((b)>>1)
 		#define FIRST_BITFIELD   (0x80000000)
@@ -1316,6 +1311,11 @@ FString appEngineConfigDir();
 /** @return the root directory of the engine directory tree */
 FString appRootDir();
 
+#if _WINDOWS && !CONSOLE
+/** @return the path from the executable directory to the installation root */
+const TCHAR* appRootDirRelative();
+#endif
+
 /**
  * Returns the base directory of the current game by looking at the global
  * GGameName variable. This is usually a subdirectory of the installation
@@ -1333,13 +1333,6 @@ FString appGameDir();
  * @return config directory
  */
 FString appGameConfigDir();
-
-/**
- * Returns the directory under out that receives the generated files of the current game.
- * Generated files stay out of the tracked game folder.
- *
- * @return generated file directory
- */
 FString appGameSavedDir();
 
 /**
@@ -1364,6 +1357,15 @@ FString appScreenShotDir();
  * @return log directory
  */
 FString appGameLogDir();
+
+inline const TCHAR* appEditorEngineScriptConfigSection()
+{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return TEXT("Editor.EditorEngine");
+#else
+	return TEXT("UnrealEd.EditorEngine");
+#endif
+}
 
 /**
  * Returns the directory the engine should save compiled script packages to.
@@ -1434,6 +1436,10 @@ void appGetScriptPackageNames(TArray<FString>& PackageNames, UINT ScriptTypes, c
  * @param EngineConfigFilename Optional engine config filename to use to lookup the package settings
  */
 void appGetAllPotentialStartupPackageNames(TArray<FString>& PackageNames, const TCHAR* EngineConfigFilename=NULL, UBOOL bIsCreatingHashes=FALSE);
+
+#if UE3_RETAIL_TD
+const TArray<FString>& appGetRetailCookedLanguageExtensions();
+#endif
 
 /**
 * Generate a list of shader source files that engine needs to load
@@ -2015,7 +2021,7 @@ inline DWORD appStrihash( const ANSICHAR* Data )
  */
 UBOOL ParseCommand( const TCHAR** Stream, const TCHAR* Match, UBOOL bParseMightTriggerExecution = TRUE );
 /** Parses a name. */
-UBOOL Parse( const TCHAR* Stream, const TCHAR* Match, class FName& Name );
+UBOOL Parse( const TCHAR* Stream, const TCHAR* Match, FName& Name );
 /** Parses a DWORD. */
 UBOOL Parse( const TCHAR* Stream, const TCHAR* Match, DWORD& Value );
 /** Parses a globally unique identifier. */
@@ -2052,6 +2058,8 @@ UBOOL ParseLine( const TCHAR** Stream, FString& Resultd, UBOOL Exact=0 );
 UBOOL ParseToken( const TCHAR*& Str, TCHAR* Result, INT MaxLen, UBOOL UseEscape );
 /** Grabs the next space-delimited string from the input stream. If quoted, gets entire quoted string. */
 UBOOL ParseToken( const TCHAR*& Str, FString& Arg, UBOOL UseEscape );
+// Core's native escaped property-text token reader.
+const TCHAR* ReadToken(const TCHAR* Buffer, FString& Value, UBOOL DottedNames);
 /** Grabs the next space-delimited string from the input stream. If quoted, gets entire quoted string. */
 FString ParseToken( const TCHAR*& Str, UBOOL UseEscape );
 /** Get next command.  Skips past comments and cr's. */
@@ -2152,9 +2160,9 @@ UBOOL appWriteStringToFileInternal (const FString& String, const TCHAR* Filename
 //
 // C++ style memory allocation.
 //
-#if !defined(_MSC_VER) || !_WINDOWS
+#if !defined(_MSC_VER) || (!_WINDOWS && !UE3_GENERIC_EDITOR)
 OPERATOR_NEW_INLINE void* operator new( size_t Size )
-#if __GNUC__ && !PS3 && !IPHONE && !ANDROID && !FLASH
+#if __GNUC__ && __cplusplus < 201703L && !PS3 && !IPHONE && !ANDROID && !FLASH
 throw (std::bad_alloc)
 #endif
 {

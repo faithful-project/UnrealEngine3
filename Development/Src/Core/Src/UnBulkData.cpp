@@ -3,6 +3,14 @@
 =============================================================================*/
 
 #include "CorePrivate.h"
+#include "PackageSaveRoots.h"
+
+#if UE3_RETAIL_TD && PLATFORM_32BITS
+static_assert(sizeof(FUntypedBulkData) == 0x30, "Retail bulk data");
+static_assert(sizeof(FByteBulkData) == 0x30, "Retail byte bulk data");
+static_assert(sizeof(FTextureMipBulkData) == 0x34, "Retail texture mip bulk data");
+#endif
+
 
 /*-----------------------------------------------------------------------------
 	Constructors and operators
@@ -65,7 +73,7 @@ FUntypedBulkData::FUntypedBulkData( const FUntypedBulkData& Other )
 	// Prepare bulk data pointer. Can't call any functions that would call virtual GetElementSize on "this" as
 	// we're in the constructor of the base class and would hence call a pure virtual.
 	ElementCount	= Other.ElementCount;
-	check(bShouldFreeOnEmpty);
+	check(ShouldFreeOnEmpty());
 	BulkData		= appRealloc( BulkData, Other.GetBulkDataSize() );
 
 	// Copy data over.
@@ -82,8 +90,7 @@ FUntypedBulkData::FUntypedBulkData( const FUntypedBulkData& Other )
 FUntypedBulkData::~FUntypedBulkData()
 {
 	check( LockStatus == LOCKSTATUS_Unlocked );
-	// Free memory.
-	if( bShouldFreeOnEmpty )
+	if( ShouldFreeOnEmpty() )
 	{
 		appFree( BulkData );
 	}
@@ -258,7 +265,6 @@ ECompressionFlags FUntypedBulkData::GetDecompressionFlags() const
 {
 	return
 		(BulkDataFlags & BULKDATA_SerializeCompressedZLIB) ? COMPRESS_ZLIB : 
-		(BulkDataFlags & BULKDATA_SerializeCompressedLZX) ? COMPRESS_LZX : 
 		(BulkDataFlags & BULKDATA_SerializeCompressedLZO) ? COMPRESS_LZO : 
 		COMPRESS_None;
 }
@@ -358,7 +364,7 @@ void FUntypedBulkData::GetCopy( void** Dest, UBOOL bDiscardInternalCopy )
 			// single use bulk data.
 			if( bDiscardInternalCopy && (AttachedAr || (BulkDataFlags & BULKDATA_SingleUse)) )
 			{
-				if( bShouldFreeOnEmpty )
+				if( ShouldFreeOnEmpty() )
 				{
 					appFree( BulkData );
 				}
@@ -456,7 +462,7 @@ void* FUntypedBulkData::Realloc( INT InElementCount )
 	check( LockStatus == LOCKSTATUS_ReadWriteLock );
 	// Progate element count and reallocate data based on new size.
 	ElementCount	= InElementCount;
-	check(bShouldFreeOnEmpty);
+	check(ShouldFreeOnEmpty());
 	BulkData		= appRealloc( BulkData, GetBulkDataSize() );
 	return BulkData;
 }
@@ -472,7 +478,7 @@ void FUntypedBulkData::Unlock()
 	// if required later on. Also free if we're guaranteed to only to access the data once.
 	if( AttachedAr || (BulkDataFlags & BULKDATA_SingleUse) )
 	{
-		if( bShouldFreeOnEmpty )
+		if( ShouldFreeOnEmpty() )
 		{
 			appFree( BulkData );
 		}
@@ -555,7 +561,11 @@ void FUntypedBulkData::ClearBulkDataFlags( DWORD BulkDataFlagsToClear )
  */
 UBOOL FUntypedBulkData::ShouldFreeOnEmpty() const
 {
+#if UE3_RETAIL_TD
+	return TRUE;
+#else
 	return bShouldFreeOnEmpty;
+#endif
 }
 
 
@@ -569,10 +579,8 @@ UBOOL FUntypedBulkData::ShouldFreeOnEmpty() const
 * @param Ar	Archive to serialize with
 * @param Owner	Object owning the bulk data
 * @param Idx	Index of bulk data item being serialized
-* @param bSkipLoad	if set don't load data but rather seek over it and say we're empty
-*					(used when load time check determines this platform/detailmode/etc should use an empty resource)
 */
-void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bSkipLoad)
+void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx)
 {
 	check( LockStatus == LOCKSTATUS_Unlocked );
 
@@ -588,7 +596,7 @@ void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bS
 		if(Ar.IsLoading())
 		{
 			// Allocate bulk data.
-			check(bShouldFreeOnEmpty);
+			check(ShouldFreeOnEmpty());
 			BulkData = appRealloc( BulkData, GetBulkDataSize() );
 
 			// Deserialize bulk data.
@@ -647,14 +655,8 @@ void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bS
 			{
 				checkf( BulkDataOffsetInFile == Ar.Tell(), TEXT("Bad offset for %s"), *Owner->GetFullName() );
 
-				// skip over data if caller requested we do so
-				if (bSkipLoad)
-				{
-					Ar.Seek(Ar.Tell() + BulkDataSizeOnDisk);
-					ElementCount = 0;
-				}
-				// We're allowing defered serialization.
-				else if( Ar.IsAllowingLazyLoading() )
+				// Defer loading until the payload is needed.
+				if( Ar.IsAllowingLazyLoading() )
 				{
 					Ar.AttachBulkData( Owner, this );
 					AttachedAr = &Ar;
@@ -677,7 +679,9 @@ void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bS
 		// We're saving to the persistent archive.
 		else if( Ar.IsSaving() )
 		{
-			// Remove single element serialization requirement before saving out bulk data flags.
+			// An attached input still needs its original representation to decode.
+			if (AttachedAr && (BulkDataFlags & BULKDATA_ForceSingleElementSerialization))
+				ForceBulkDataResident();
 			BulkDataFlags &= ~BULKDATA_ForceSingleElementSerialization;
 
 			// Store the bulk data in a separate file but the status information in this.
@@ -696,8 +700,22 @@ void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bS
 			// Regular serialization.
 			else
 			{
-				// Make sure bulk data is loaded.
-				MakeSureBulkDataIsLoaded();
+				// The attached source owns unchanged lazy data. This writer borrows a
+				// temporary decode; it does not make the UObject resident.
+				TArray<BYTE> ReadBuffer;
+				void* Data = BulkData;
+				if (UE3::Package::SavingUnpublishedPackage() && Ar.IsFinalPackageSave() && AttachedAr && !Data &&
+					ShouldFreeOnEmpty() && !bOnlySerializePayload && !(BulkDataFlags & (BULKDATA_SingleUse | BULKDATA_Unused)))
+				{
+					ReadBuffer.Add(GetBulkDataSize());
+					Data = ReadBuffer.GetData();
+					if (ReadBuffer.Num()) LoadDataIntoMemory(Data);
+				}
+				else
+				{
+					MakeSureBulkDataIsLoaded();
+					Data = BulkData;
+				}
 
 				// Keep track of last saved values.
 				SavedBulkDataFlags	= BulkDataFlags;
@@ -724,7 +742,7 @@ void FUntypedBulkData::Serialize(FArchive& Ar, UObject* Owner, INT Idx, UBOOL bS
 				// Keep track of bulk data start and end position so we can calculate the size on disk.
 				INT SavedBulkDataStartPos = Ar.Tell();
 				// Serialize bulk data.
-				SerializeBulkData( Ar, BulkData );
+				SerializeBulkData( Ar, Data );
 				INT SavedBulkDataEndPos = Ar.Tell();
 
 				// Calculate size of bulk data on disk and offset in file. The former might be different 
@@ -841,9 +859,8 @@ void FUntypedBulkData::StoreCompressedOnDisk( ECompressionFlags CompressionFlags
 	else
 	{
 		// make sure a valid compression format was specified
-		check(CompressionFlags & (COMPRESS_ZLIB | COMPRESS_LZO | COMPRESS_LZX));
+		check(CompressionFlags & (COMPRESS_ZLIB | COMPRESS_LZO));
 		BulkDataFlags |=	(CompressionFlags & COMPRESS_ZLIB) ? BULKDATA_SerializeCompressedZLIB : 
-							(CompressionFlags & COMPRESS_LZX) ? BULKDATA_SerializeCompressedLZX :
 							(CompressionFlags & COMPRESS_LZO) ? BULKDATA_SerializeCompressedLZO :
 							 BULKDATA_None;
 	}
@@ -889,7 +906,9 @@ void FUntypedBulkData::InitializeMemberVariables()
 	BulkData					= NULL;
 	LockStatus					= LOCKSTATUS_Unlocked;
 	AttachedAr					= NULL;
+#if !UE3_RETAIL_TD
 	bShouldFreeOnEmpty			= TRUE;
+#endif
 }
 
 /**
@@ -953,8 +972,9 @@ void FUntypedBulkData::SerializeBulkData( FArchive& Ar, void* Data )
 				// Serialize data with passed in archive and compress.
 				Ar.SerializeCompressed( SerializedData.GetData(), SerializedData.Num(), GetDecompressionFlags());
 				
-				// Initialize memory reader with uncompressed data array and propagate forced byte swapping
 				FMemoryReader MemoryReader( SerializedData, TRUE );
+				MemoryReader.SetVer( Ar.Ver() );
+				MemoryReader.SetLicenseeVer( Ar.LicenseeVer() );
 				MemoryReader.SetByteSwapping( Ar.ForceByteSwapping() );
 
 				// Serialize each element individually via memory reader.				
@@ -966,8 +986,9 @@ void FUntypedBulkData::SerializeBulkData( FArchive& Ar, void* Data )
 			// Saving, data is uncompressed in memory and needs to be compressed.
 			else if( Ar.IsSaving() )
 			{			
-				// Initialize memory writer with blank data array and propagate forced byte swapping
 				FMemoryWriter MemoryWriter( SerializedData, TRUE );
+				MemoryWriter.SetVer( Ar.Ver() );
+				MemoryWriter.SetLicenseeVer( Ar.LicenseeVer() );
 				MemoryWriter.SetByteSwapping( Ar.ForceByteSwapping() );
 
 				// Serialize each element individually via memory writer.				

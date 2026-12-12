@@ -32,6 +32,7 @@ enum ELoadFlags
 	LOAD_NoRedirects				= 0x00020000,	// Never follow redirects when loading objects; redirected loads will fail
 
 	LOAD_NoSeekFreeLinkerDetatch	= 0x00040000,	// Do not detatch linkers for this package when seek-free loading
+	LOAD_PhysicalExports			= 0x00080000,	// Read forced exports from this source linker, not from their editable owners.
 };
 
 //
@@ -65,6 +66,7 @@ enum EPackageFlags
 	PKG_ContainsScript				= 0x00200000,	// Package is allowed to contain UClasses and unrealscript
 	PKG_ContainsDebugInfo			= 0x00400000,	// Package contains debug info (for UDebugger)
 	PKG_RequireImportsAlreadyLoaded	= 0x00800000,	// Package requires all its imports to already have been loaded
+	PKG_OnlyAffectSameLevelStaticLighting = 0x01000000,
 	PKG_StoreCompressed				= 0x02000000,	// Package is being stored compressed, requires archive support for compression
 	PKG_StoreFullyCompressed		= 0x04000000,	// Package is serialized normally, and then fully compressed after (must be decompressed before LoadPackage is called)
 	PKG_ContainsFaceFXData			= 0x10000000,	// Package contains FaceFX assets and/or animsets
@@ -188,6 +190,10 @@ enum EClassFlags
 
 	CLASS_AllFlags			= 0xFFFFFFFF,
 };
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+inline constexpr DWORD CLASS_RetailCastFlags = CLASS_IsAUProperty | CLASS_IsAUObjectProperty |
+	CLASS_IsAUBoolProperty | CLASS_IsAUState | CLASS_IsAUFunction | CLASS_IsAUStructProperty;
+#endif
 
 /**
  * Flags used for quickly casting classes of certain types; all class cast flags are inherited
@@ -641,6 +647,26 @@ struct FReferencerInformationList
 // Declare the base UObject class.
 typedef const TCHAR* (*StaticConfigFunction)();
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+using FNativeClassDefaultCallback = void (*)(UObject*);
+
+template <auto Method>
+struct TNativeClassDefaultCallback;
+
+template <class Owner, void (Owner::*Method)()>
+struct TNativeClassDefaultCallback<Method>
+{
+	static void Invoke(UObject* Object)
+	{
+		(static_cast<Owner*>(Object)->*Method)();
+	}
+};
+#define UE3_NATIVE_DEFAULT_CALLBACK(Method) &TNativeClassDefaultCallback<Method>::Invoke
+#else
+using FNativeClassDefaultCallback = void (UObject::*)();
+#define UE3_NATIVE_DEFAULT_CALLBACK(Method) static_cast<FNativeClassDefaultCallback>(Method)
+#endif
+
 // These are external functions that the base class will declare as friends.
 void CheckNativeClassSizes();
 void LoadAllNativeScriptPackages();
@@ -827,19 +853,19 @@ void InitializePrivateStaticClass( class UClass* TClass_Super_StaticClass, class
 	UClass* TClass::GetPrivateStaticClass##TClass( const TCHAR* Package ) \
 	{ \
 		UClass* ReturnClass; \
-		ReturnClass = ::new UClass \
+		ReturnClass = new( (EInternal*)appMalloc(sizeof(UClass)) ) UClass \
 		( \
 			EC_StaticConstructor, \
 			sizeof(TClass), \
 			StaticClassFlags, \
 			StaticClassCastFlags, \
-			&TEXT(#TClass)[(static_cast<EClassFlags>(StaticClassFlags) & CLASS_Deprecated) ? sizeof("UDEPRECATED_") - 1 : 1], \
+			TEXT(#TClass) + 1 + ((StaticClassFlags & CLASS_Deprecated) ? 11 : 0), \
 			Package, \
 			StaticConfigName(), \
 			RF_Public | RF_Standalone | RF_Transient | RF_Native | RF_RootSet | RF_DisregardForGC, \
 			(void(*)(void*))TClass::InternalConstructor, \
-			(void(UObject::*)())&TClass::StaticConstructor, \
-			(void(UObject::*)())&TClass::InitializeIntrinsicPropertyValues \
+			UE3_NATIVE_DEFAULT_CALLBACK(&TClass::StaticConstructor), \
+			UE3_NATIVE_DEFAULT_CALLBACK(&TClass::InitializeIntrinsicPropertyValues) \
 		); \
 		check(ReturnClass); \
 		return ReturnClass; \
@@ -1067,6 +1093,9 @@ public:
 //
 // The base class of all objects.
 //
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+#pragma pack(push, 4)
+#endif
 class UObject
 #if VTABLE_AT_END_OF_CLASS
 	: public UObjectBase
@@ -1097,13 +1126,24 @@ class UObject
 private:
 	// Internal per-object variables.
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+	/** Index of object into GObjObjects array. */
+	INT								Index;
+
+#else
 	/** Next object in this hash bin. */
 	UObject*						HashNext;
 
+#endif
 	/** Flags used to track and report various object states. This needs to be 8 byte aligned on 32-bit
 	    platforms to reduce memory waste */
 	EObjectFlags					ObjectFlags;
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+	/** Next object in this hash bin. */
+	UObject*						HashNext;
+
+#endif
 	/** Next object in the hash bin that includes outers */
 	UObject*						HashOuterNext;
 
@@ -1124,8 +1164,11 @@ private:
 	 */
 	PTRINT							_LinkerIndex;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP) || !_WINDOWS || PLATFORM_64BITS
 	/** Index of object into GObjObjects array. */
 	INT								Index;
+
+#endif
 
 	/** index into Outermost's NetObjects array, used for replicating references to this object
 	 * INDEX_None means references to this object cannot be replicated
@@ -1246,9 +1289,14 @@ private:
 #if defined(__GNUC__) || NGP
 	// GCC doesn't like operator delete being private
 public:
+#elif defined(__clang__)
+protected:
 #endif
-	// Private delete function so only GC can delete objects.
+	// Keep direct deletion restricted while allowing derived deleting destructors.
 	void operator delete( void* Object, size_t Size );
+#if defined(__clang__) && !defined(__GNUC__) && !NGP
+private:
+#endif
 #endif
 
 	/**
@@ -1616,6 +1664,10 @@ public:
 	 * @return	Returns a pointer to the found object or NULL if none could be found
 	 */
 	static UObject* StaticFindObjectFastExplicit( UClass* ObjectClass, FName ObjectName, const FString& ObjectPathName, UBOOL bExactClass, EObjectFlags ExcludeFlags=0 );
+#if UE3_RETAIL_NATIVE_LOOKUP
+	/** Resolve a canonical authored suffix below a known object, never by package basename. */
+	static UObject* FindAuthoredPath(UClass* ObjectClass, UObject* Owner, const TCHAR* Suffix, UBOOL& Ambiguous);
+#endif
 
 	/**
 	 * Fast version of StaticFindObject that relies on the passed in FName being the object name
@@ -2515,57 +2567,28 @@ public:
 	 */
 	FString GetName() const
 	{
-		if( this == NULL )
-		{
-			return TEXT("None");
-		}
-		else
-		{
-			if (Index == INDEX_NONE)
-			{
-				return TEXT("<uninitialized>"); 
-			}
-			else
-			{
-				return Name.ToString();
-			}
-		}
+		return Index == INDEX_NONE ? FString(TEXT("<uninitialized>")) : Name.ToString();
 	}
-	// GetFullName optimization
-	void GetName(FString &ResultString) const
+	void GetName(FString& ResultString) const
 	{
-		if( this == NULL )
+		if (Index == INDEX_NONE)
 		{
-			ResultString = TEXT("None");
+			ResultString = TEXT("<uninitialized>");
 		}
 		else
 		{
-			if (Index == INDEX_NONE)
-			{
-				ResultString = TEXT("<uninitialized>"); 
-			}
-			else
-			{
-				Name.ToString(ResultString);
-			}
+			Name.ToString(ResultString);
 		}
 	}
 	void AppendName(FString& ResultString) const
 	{
-		if( this == NULL )
+		if (Index == INDEX_NONE)
 		{
-			ResultString += TEXT("None");
+			ResultString += TEXT("<uninitialized>");
 		}
 		else
 		{
-			if (Index == INDEX_NONE)
-			{
-				ResultString += TEXT("<uninitialized>"); 
-			}
-			else
-			{
-				Name.AppendString(ResultString);
-			}
+			Name.AppendString(ResultString);
 		}
 	}
 	FORCEINLINE const FName GetFName() const
@@ -2998,6 +3021,9 @@ public:
     DECLARE_FUNCTION(execVRandCone);
 	DECLARE_FUNCTION(execVRandCone2);
 	DECLARE_FUNCTION(execVLerp);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execVSmerp);
+#endif
 	DECLARE_FUNCTION(execVInterpTo);
 	DECLARE_FUNCTION(execClampLength);
 	DECLARE_FUNCTION(execNoZDot);
@@ -3028,6 +3054,9 @@ public:
 	DECLARE_FUNCTION(execOrthoRotation);
 	DECLARE_FUNCTION(execNormalize);
 	DECLARE_FUNCTION(execRLerp);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execRSmerp);
+#endif
 	DECLARE_FUNCTION(execRTransform);
 	DECLARE_FUNCTION(execRInterpTo);
 	DECLARE_FUNCTION(execNormalizeRotAxis);
@@ -3230,6 +3259,11 @@ public:
 	DECLARE_FUNCTION(execDebugBreak);
 	DECLARE_FUNCTION(execScriptTrace);
 	DECLARE_FUNCTION(execGetScriptTrace);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	DECLARE_FUNCTION(execGetStateStackSize);
+	DECLARE_FUNCTION(execGetStateStack);
+	DECLARE_FUNCTION(execScriptTraceString);
+#endif
 	DECLARE_FUNCTION(execSetUTracing);
 	DECLARE_FUNCTION(execIsUTracing);
 	DECLARE_FUNCTION(execHighNative0);
@@ -3308,6 +3342,16 @@ public:
 		ProcessEvent(FindFunctionChecked(NAME_ContinuedState),NULL);
 	}
 };
+#if defined(UE3_RETAIL_NATIVE_LOOKUP) && _WINDOWS && !PLATFORM_64BITS
+#pragma pack(pop)
+static_assert(sizeof(UObject) == 0x3c && alignof(UObject) == 4);
+#endif
+
+/** Returns the object's name, or "None" for an absent object reference. */
+inline FString GetNameSafe(const UObject* Object)
+{
+	return Object ? Object->GetName() : FString(TEXT("None"));
+}
 
 /*-----------------------------------------------------------------------------
 	FObjectDuplicationParameters.

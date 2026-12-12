@@ -7,11 +7,15 @@ Description:
 
 =============================================================================*/
 
+#include "UnScriptScalarOps.h"
+
 #include "CorePrivate.h"
 #include "OpCode.h"
 
 #include "FMallocProfiler.h"
 #include "ScriptCallstackDecoder.h"
+
+namespace Scalar = UE3::Core::Scalar;
 
 #if WITH_LIBFFI
 #include <ffi.h>
@@ -280,16 +284,20 @@ EGotoState UObject::GotoState( FName NewState, UBOOL bForceEvents, UBOOL bKeepSt
 	// clear the previous latent action if any
 	StateFrame->LatentAction = 0;
 	// set the new state
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (StateFrame->StateNode != StateNode)
 	{
 		StateFrame->ClearLocalVars();
 	}
+#endif
 	StateFrame->Node = StateNode;
 	StateFrame->StateNode = StateNode;
 	StateFrame->Code = NULL;
+	StateFrame->ProbeMask = FStateFrame::MakeProbeMask(*StateNode, *GetClass());
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	StateFrame->bContinuedState = FALSE;
-	StateFrame->ProbeMask = (StateNode->ProbeMask | GetClass()->ProbeMask);
 	StateFrame->InitLocalVars(GetClass());
+#endif
 	// Send BeginState notification.
 	if (bForceEvents ||
 		(NewState!=NAME_None &&
@@ -578,7 +586,11 @@ void UObject::execClassContext( FFrame& Stack, RESULT_DECL )
 		UObject* DefaultObject = ClassContext->GetDefaultObject();
 		check(DefaultObject!=NULL);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Stack.Code += sizeof(CodeSkipSizeType) + sizeof(VariableSizeType);
+#else
 		Stack.Code += sizeof(CodeSkipSizeType) + sizeof(ScriptPointerType) + sizeof(BYTE);
+#endif
 		Stack.Step( DefaultObject, Result );
 	}
 	else
@@ -598,14 +610,18 @@ void UObject::execClassContext( FFrame& Stack, RESULT_DECL )
 		}
 
 		CodeSkipSizeType wSkip = Stack.ReadCodeSkipCount();
-		VariableSizeType bSize = Stack.ReadVariableSize();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		const VariableSizeType ResultSize = Stack.ReadWord();
+#else
+		const VariableSizeType ResultSize = Stack.ReadVariableSize();
+#endif
 		Stack.Code += wSkip;
 		GPropAddr = NULL;
 		GPropObject = NULL;
 		GProperty = NULL;
 		if( Result )
 		{
-			appMemzero( Result, bSize );
+			appMemzero( Result, ResultSize );
 		}
 	}
 }
@@ -742,7 +758,9 @@ void UObject::execDynArrayInsert( FFrame& Stack, RESULT_DECL )
 
 	P_GET_INT(Index);
 	P_GET_INT(Count);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	P_FINISH;
+#endif
 	if (Array && Count)
 	{
 		checkSlow(ArrayProperty);
@@ -781,7 +799,9 @@ void UObject::execDynArrayAdd( FFrame& Stack, RESULT_DECL )
 	FScriptArray* Array=(FScriptArray*)GPropAddr;
 
 	P_GET_INT(Count);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	P_FINISH;
+#endif
 	if (Array && Count)
 	{
 		checkSlow(ArrayProperty);
@@ -832,7 +852,9 @@ void UObject::execDynArrayAddItem( FFrame& Stack, RESULT_DECL )
 		appMemzero(Item,InnerProp->ElementSize);
 		Stack.Step(Stack.Object,Item);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		P_FINISH;
+#endif
 
 		// add it to the array
 		INT Index = Array->AddZeroed(1,InnerProp->ElementSize);
@@ -888,7 +910,9 @@ void UObject::execDynArrayInsertItem( FFrame& Stack, RESULT_DECL )
 
 		//debugf(TEXT("insert item: %s"),**(*(FString**)Item));
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		P_FINISH;
+#endif
 
 		// add it to the array
 		if (Index < 0 || Index > Array->Num())
@@ -927,7 +951,9 @@ void UObject::execDynArrayRemoveItem( FFrame& Stack, RESULT_DECL )
 	UArrayProperty* ArrayProp = Cast<UArrayProperty>(GProperty);
 	FScriptArray* Array=(FScriptArray*)GPropAddr;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	INT RemovedIdx = -1;
+#endif
 	// if GPropAddr is NULL, we weren't able to read a valid property address from the stream, which should mean that we evaluted a NULL
 	// context expression (accessed none)
 	if ( GPropAddr != NULL )
@@ -943,7 +969,9 @@ void UObject::execDynArrayRemoveItem( FFrame& Stack, RESULT_DECL )
 		appMemzero(Item,InnerProp->ElementSize);
 		Stack.Step(Stack.Object,Item);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		P_FINISH;
+#endif
 		
 		for (INT Idx = 0; Idx < Array->Num(); Idx++)
 		{
@@ -951,7 +979,9 @@ void UObject::execDynArrayRemoveItem( FFrame& Stack, RESULT_DECL )
 			if (InnerProp->Identical(Item,CheckItem))
 			{
 				// remove the entry
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				RemovedIdx = Idx;
+#endif
 				InnerProp->DestroyValue((BYTE*)Array->GetData() + (InnerProp->ElementSize * Idx));
 				Array->Remove(Idx--,1,InnerProp->ElementSize);
 			}
@@ -968,7 +998,9 @@ void UObject::execDynArrayRemoveItem( FFrame& Stack, RESULT_DECL )
 		Stack.Code += NumBytesToSkip;
 	}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	*(INT*)Result = RemovedIdx;
+#endif
 }
 IMPLEMENT_FUNCTION( UObject, EX_DynArrayRemoveItem, execDynArrayRemoveItem );
 
@@ -982,7 +1014,9 @@ void UObject::execDynArrayRemove( FFrame& Stack, RESULT_DECL )
 
 	P_GET_INT(Index);
 	P_GET_INT(Count);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	P_FINISH;
+#endif
 	if (Array && Count)
 	{
 		checkSlow(ArrayProperty);
@@ -1045,7 +1079,9 @@ void UObject::execDynArrayFind( FFrame& Stack, RESULT_DECL )
 		BYTE *SearchItem = (BYTE*)appAlloca(InnerProp->ElementSize);
 		appMemzero(SearchItem,InnerProp->ElementSize);
 		Stack.Step(Stack.Object,SearchItem);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		P_FINISH;
+#endif
 		// for bools, we need to convert the SearchItem to match the property's BitMask so Identical() works as expected
 		if (Cast<UBoolProperty>(InnerProp) && *(BITFIELD*)SearchItem != 0)
 		{
@@ -1125,7 +1161,9 @@ void UObject::execDynArrayFindStruct( FFrame& Stack, RESULT_DECL )
 		BYTE *SearchItem = (BYTE*)appAlloca(SearchProp->ElementSize * SearchProp->ArrayDim);
 		appMemzero(SearchItem, SearchProp->ElementSize * SearchProp->ArrayDim);
 		Stack.Step(Stack.Object,SearchItem);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		P_FINISH;
+#endif
 		// for bools, we need to convert the SearchItem to match the property's BitMask so Identical() works as expected
 		if (Cast<UBoolProperty>(SearchProp) && *(BITFIELD*)SearchItem != 0)
 		{
@@ -1246,7 +1284,7 @@ void UObject::execDynArraySort( FFrame& Stack, RESULT_DECL )
 		}
 		else
 		{
-			Stack.Logf(NAME_ScriptWarning, TEXT("Dynamic array Sort: Failed to find comparison function '%s' in object '%s'"), *SortDelegate.FunctionName.ToString(), *SortDelegate.Object->GetName());
+			Stack.Logf(NAME_ScriptWarning, TEXT("Dynamic array Sort: Failed to find comparison function '%s' in object '%s'"), *SortDelegate.FunctionName.ToString(), *GetNameSafe(SortDelegate.Object));
 		}
 	}
 	else
@@ -1485,18 +1523,25 @@ IMPLEMENT_FUNCTION( UObject, EX_Stop, execStop );
 void UObject::execSwitch( FFrame& Stack, RESULT_DECL )
 {
 	// Get switch size.
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const VariableSizeType SwitchSize = Stack.ReadWord();
+	const UBOOL bIsString = SwitchSize == 0;
+#else
 	UField* ExpressionField = NULL;
-	VariableSizeType bSize = Stack.ReadVariableSize(&ExpressionField);
-	if ( bSize == 0 )
+	VariableSizeType SwitchSize = Stack.ReadVariableSize(&ExpressionField);
+	if ( SwitchSize == 0 )
 	{
 		if ( Cast<UIntProperty>(ExpressionField) != NULL )
 		{
 			// DynamicArray.Length
-			bSize = sizeof(INT);
+			SwitchSize = sizeof(INT);
 		}
 
 		// add additional handling required for non-property expressions here
 	}
+
+	const UBOOL bIsString = Cast<UStrProperty>(ExpressionField) != NULL;
+#endif
 
 	// Get switch expression.
 	MS_ALIGN(4) BYTE SwitchBuffer[1024] GCC_ALIGN(4);
@@ -1504,8 +1549,6 @@ void UObject::execSwitch( FFrame& Stack, RESULT_DECL )
 	appMemzero( Buffer,       sizeof(FString) );
 	appMemzero( SwitchBuffer, sizeof(FString) );
 	Stack.Step( Stack.Object, SwitchBuffer );
-
-	UStrProperty* StringProp = Cast<UStrProperty>(ExpressionField);
 
 	// Check each case clause till we find a match.
 	for( ; ; )
@@ -1525,7 +1568,7 @@ void UObject::execSwitch( FFrame& Stack, RESULT_DECL )
 		Stack.Step( Stack.Object, Buffer );
 
 		// Compare.
-		if( StringProp == NULL ? (appMemcmp(SwitchBuffer,Buffer,bSize)==0) : (*(FString*)SwitchBuffer==*(FString*)Buffer) )
+		if( !bIsString ? (appMemcmp(SwitchBuffer,Buffer,SwitchSize)==0) : (*(FString*)SwitchBuffer==*(FString*)Buffer) )
 		{
 			break;
 		}
@@ -1533,7 +1576,7 @@ void UObject::execSwitch( FFrame& Stack, RESULT_DECL )
 		// Jump to next handler.
 		Stack.Code = &Stack.Node->Script(wNext);
 	}
-	if( StringProp != NULL )
+	if( bIsString )
 	{
 		(*(FString*)SwitchBuffer).~FString();
 		(*(FString*)Buffer      ).~FString();
@@ -1790,7 +1833,11 @@ void UObject::execContext( FFrame& Stack, RESULT_DECL )
 	// Execute or skip the following expression in the object's context.
 	if( NewContext != NULL )
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Stack.Code += sizeof(CodeSkipSizeType) + sizeof(VariableSizeType);
+#else
 		Stack.Code += sizeof(CodeSkipSizeType) + sizeof(ScriptPointerType) + sizeof(BYTE);
+#endif
 		Stack.Step( NewContext, Result );
 	}
 	else
@@ -1814,14 +1861,18 @@ void UObject::execContext( FFrame& Stack, RESULT_DECL )
 		}
 
 		CodeSkipSizeType wSkip = Stack.ReadCodeSkipCount();
-		VariableSizeType bSize = Stack.ReadVariableSize();
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		const VariableSizeType ResultSize = Stack.ReadWord();
+#else
+		const VariableSizeType ResultSize = Stack.ReadVariableSize();
+#endif
 		Stack.Code += wSkip;
 		GPropAddr = NULL;
 		GProperty = NULL;
 		GPropObject = NULL;
 		if( Result )
 		{
-			appMemzero( Result, bSize );
+			appMemzero( Result, ResultSize );
 		}
 	}
 }
@@ -1896,7 +1947,14 @@ void UObject::execDelegateFunction( FFrame& Stack, RESULT_DECL )
 		CallFunction( Stack, Result, FindFunctionChecked(Delegate->FunctionName) );
 	}
 	// if we are calling a delegate function (not a delegate property), invoke the default implementation
-	else if (DelegateProperty->SourceDelegate == NULL)
+	else if (DelegateProperty->SourceDelegate == NULL
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		// A retail local delegate may invoke the encoded default declared on this object.
+		|| (bLocalProp && (DelegateProperty->SourceDelegate->FunctionFlags & FUNC_Defined) &&
+			DelegateProperty->SourceDelegate->GetFName() == DelegateName &&
+			IsA(DelegateProperty->SourceDelegate->GetOwnerClass()))
+#endif
+	)
 	{
 		// default to the original default delegate
 		CallFunction( Stack, Result, FindFunctionChecked(DelegateName) );
@@ -1916,6 +1974,7 @@ IMPLEMENT_FUNCTION( UObject, EX_DelegateFunction, execDelegateFunction );
 void UObject::execDelegateProperty( FFrame& Stack, RESULT_DECL )
 {
 	FName FunctionName = Stack.ReadName();
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	UDelegateProperty* DelegateProp = (UDelegateProperty*)Stack.ReadObject();
 	checkSlow(DelegateProp == NULL || DelegateProp->IsA(UDelegateProperty::StaticClass()));
 
@@ -1927,6 +1986,7 @@ void UObject::execDelegateProperty( FFrame& Stack, RESULT_DECL )
 		*(FScriptDelegate*)Result = *(FScriptDelegate*)((BYTE*)this + DelegateProp->Offset);
 	}
 	else
+#endif
 	{
 		((FScriptDelegate*)Result)->FunctionName = FunctionName;
 		((FScriptDelegate*)Result)->Object = (FunctionName == NAME_None) ? NULL : this;
@@ -2431,14 +2491,14 @@ IMPLEMENT_CAST_FUNCTION( UObject, CST_ObjectToInterface, execObjectToInterface )
 void UObject::execObjectToString( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_OBJECT(UObject,Obj);
-	*(FString*)Result = Obj->GetName();
+	*(FString*)Result = GetNameSafe(Obj);
 }
 IMPLEMENT_CAST_FUNCTION( UObject, CST_ObjectToString, execObjectToString );
 
 void UObject::execInterfaceToString( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_INTERFACE(InterfaceValue);
-	*(FString*)Result = InterfaceValue.GetInterface() != NULL ? InterfaceValue.GetObject()->GetName() : TEXT("None");
+	*(FString*)Result = InterfaceValue.GetInterface() != NULL ? GetNameSafe(InterfaceValue.GetObject()) : FString(TEXT("None"));
 }
 IMPLEMENT_CAST_FUNCTION( UObject, CST_InterfaceToString, execInterfaceToString );
 
@@ -2539,7 +2599,7 @@ void UObject::execNot_PreBool( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL(A);
 	P_FINISH;
 
-	*(DWORD*)Result = !A;
+	*(DWORD*)Result = Scalar::NotBool(A);
 }
 IMPLEMENT_FUNCTION( UObject, 129, execNot_PreBool );
 
@@ -2549,7 +2609,7 @@ void UObject::execEqualEqual_BoolBool( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL(B);
 	P_FINISH;
 
-	*(DWORD*)Result = ((!A) == (!B));
+	*(DWORD*)Result = Scalar::EqualBool(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 242, execEqualEqual_BoolBool );
 
@@ -2559,7 +2619,7 @@ void UObject::execNotEqual_BoolBool( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL(B);
 	P_FINISH;
 
-	*(DWORD*)Result = ((!A) != (!B));
+	*(DWORD*)Result = Scalar::NotEqualBool(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 243, execNotEqual_BoolBool );
 
@@ -2588,7 +2648,7 @@ void UObject::execXorXor_BoolBool( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL(B);
 	P_FINISH;
 
-	*(DWORD*)Result = !A ^ !B;
+	*(DWORD*)Result = Scalar::NotEqualBool(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 131, execXorXor_BoolBool );
 
@@ -2719,7 +2779,7 @@ void UObject::execGreaterGreaterGreater_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = ((DWORD)A) >> B;
+	*(INT*)Result = Scalar::UnsignedRightShiftInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 196, execGreaterGreaterGreater_IntInt );
 
@@ -2738,7 +2798,7 @@ void UObject::execMultiply_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A * B;
+	*(INT*)Result = Scalar::MultiplyInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 144, execMultiply_IntInt );
 
@@ -2778,7 +2838,7 @@ void UObject::execAdd_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A + B;
+	*(INT*)Result = Scalar::AddInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 146, execAdd_IntInt );
 
@@ -2788,7 +2848,7 @@ void UObject::execSubtract_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A - B;
+	*(INT*)Result = Scalar::SubtractInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 147, execSubtract_IntInt );
 
@@ -2798,7 +2858,7 @@ void UObject::execLessLess_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A << B;
+	*(INT*)Result = Scalar::LeftShiftInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 148, execLessLess_IntInt );
 
@@ -2808,7 +2868,7 @@ void UObject::execGreaterGreater_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A >> B;
+	*(INT*)Result = Scalar::RightShiftInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 149, execGreaterGreater_IntInt );
 
@@ -2818,7 +2878,7 @@ void UObject::execLess_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A < B;
+	*(DWORD*)Result = Scalar::LessInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 150, execLess_IntInt );
 
@@ -2828,7 +2888,7 @@ void UObject::execGreater_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A > B;
+	*(DWORD*)Result = Scalar::GreaterInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 151, execGreater_IntInt );
 
@@ -2838,7 +2898,7 @@ void UObject::execLessEqual_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A <= B;
+	*(DWORD*)Result = Scalar::LessEqualInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 152, execLessEqual_IntInt );
 
@@ -2848,7 +2908,7 @@ void UObject::execGreaterEqual_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A >= B;
+	*(DWORD*)Result = Scalar::GreaterEqualInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 153, execGreaterEqual_IntInt );
 
@@ -2858,7 +2918,7 @@ void UObject::execEqualEqual_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A == B;
+	*(DWORD*)Result = Scalar::EqualInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 154, execEqualEqual_IntInt );
 
@@ -2868,7 +2928,7 @@ void UObject::execNotEqual_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A != B;
+	*(DWORD*)Result = Scalar::NotEqualInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 155, execNotEqual_IntInt );
 
@@ -2878,7 +2938,7 @@ void UObject::execAnd_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A & B;
+	*(INT*)Result = Scalar::AndInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 156, execAnd_IntInt );
 
@@ -2888,7 +2948,7 @@ void UObject::execXor_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A ^ B;
+	*(INT*)Result = Scalar::XorInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 157, execXor_IntInt );
 
@@ -2898,7 +2958,7 @@ void UObject::execOr_IntInt( FFrame& Stack, RESULT_DECL )
 	P_GET_INT(B);
 	P_FINISH;
 
-	*(INT*)Result = A | B;
+	*(INT*)Result = Scalar::OrInt(A, B);
 }
 IMPLEMENT_FUNCTION( UObject, 158, execOr_IntInt );
 
@@ -3036,7 +3096,7 @@ void UObject::execSubtract_PreFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(A);
 	P_FINISH;
 
-	*(FLOAT*)Result = -A;
+	*(FLOAT*)Result = Scalar::NegateFloat(A);
 }	
 IMPLEMENT_FUNCTION( UObject, 169, execSubtract_PreFloat );
 
@@ -3056,7 +3116,7 @@ void UObject::execMultiply_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(FLOAT*)Result = A * B;
+	*(FLOAT*)Result = Scalar::MultiplyFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 171, execMultiply_FloatFloat );
 
@@ -3096,7 +3156,7 @@ void UObject::execAdd_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(FLOAT*)Result = A + B;
+	*(FLOAT*)Result = Scalar::AddFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 174, execAdd_FloatFloat );
 
@@ -3106,7 +3166,7 @@ void UObject::execSubtract_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(FLOAT*)Result = A - B;
+	*(FLOAT*)Result = Scalar::SubtractFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 175, execSubtract_FloatFloat );
 
@@ -3116,7 +3176,7 @@ void UObject::execLess_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A < B;
+	*(DWORD*)Result = Scalar::LessFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 176, execLess_FloatFloat );
 
@@ -3126,7 +3186,7 @@ void UObject::execGreater_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A > B;
+	*(DWORD*)Result = Scalar::GreaterFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 177, execGreater_FloatFloat );
 
@@ -3136,7 +3196,7 @@ void UObject::execLessEqual_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A <= B;
+	*(DWORD*)Result = Scalar::LessEqualFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 178, execLessEqual_FloatFloat );
 
@@ -3146,7 +3206,7 @@ void UObject::execGreaterEqual_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A >= B;
+	*(DWORD*)Result = Scalar::GreaterEqualFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 179, execGreaterEqual_FloatFloat );
 
@@ -3156,7 +3216,7 @@ void UObject::execEqualEqual_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A == B;
+	*(DWORD*)Result = Scalar::EqualFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 180, execEqualEqual_FloatFloat );
 
@@ -3166,7 +3226,7 @@ void UObject::execNotEqual_FloatFloat( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(B);
 	P_FINISH;
 
-	*(DWORD*)Result = A != B;
+	*(DWORD*)Result = Scalar::NotEqualFloat(A, B);
 }	
 IMPLEMENT_FUNCTION( UObject, 181, execNotEqual_FloatFloat );
 
@@ -3230,7 +3290,7 @@ void UObject::execAbs( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(A);
 	P_FINISH;
 
-	*(FLOAT*)Result = Abs(A);
+	*(FLOAT*)Result = Scalar::AbsoluteFloat(A);
 }	
 IMPLEMENT_FUNCTION( UObject, 186, execAbs );
 
@@ -3902,6 +3962,22 @@ void UObject::execNormal2D(FFrame& Stack, RESULT_DECL)
 }
 IMPLEMENT_FUNCTION(UObject, 227, execNormal2D);
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static FLOAT SmerpAlpha(FLOAT Alpha)
+{
+	return ((3.0f - 2.0f * Alpha) * Alpha) * Alpha;
+}
+
+void UObject::execVSmerp(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_VECTOR(A);
+	P_GET_VECTOR(B);
+	P_GET_FLOAT(Alpha);
+	P_FINISH;
+	*static_cast<FVector*>(Result) = (B - A) * SmerpAlpha(Alpha) + A;
+}
+#endif
+
 void UObject::execVLerp( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_VECTOR(A);
@@ -4224,6 +4300,27 @@ void UObject::execNormalize( FFrame& Stack, RESULT_DECL )
 	*(FRotator*)Result = Rot.GetNormalized();
 }
 IMPLEMENT_FUNCTION( UObject, INDEX_NONE, execNormalize );
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void UObject::execRSmerp(FFrame& Stack, RESULT_DECL)
+{
+	P_GET_ROTATOR(A);
+	P_GET_ROTATOR(B);
+	P_GET_FLOAT(Alpha);
+	P_GET_UBOOL_OPTX(bShortestPath, FALSE);
+	P_FINISH;
+
+	FRotator Delta(Scalar::SubtractInt(B.Pitch, A.Pitch),
+		Scalar::SubtractInt(B.Yaw, A.Yaw), Scalar::SubtractInt(B.Roll, A.Roll));
+	if (bShortestPath)
+	{
+		Delta = Delta.GetNormalized();
+	}
+	Delta *= SmerpAlpha(Alpha);
+	*static_cast<FRotator*>(Result) = FRotator(Scalar::AddInt(A.Pitch, Delta.Pitch),
+		Scalar::AddInt(A.Yaw, Delta.Yaw), Scalar::AddInt(A.Roll, Delta.Roll));
+}
+#endif
 
 void UObject::execRLerp( FFrame& Stack, RESULT_DECL )
 {
@@ -5227,19 +5324,33 @@ void UObject::PushState(FName NewState, FName NewLabel)
 				}
 			}
 			bAlreadyInStack = bAlreadyInStack || (StateNode == StateFrame->StateNode);
-			if (bAlreadyInStack)
-			{
-				debugf(NAME_ScriptWarning, TEXT("Attempt to push state %s that is already on the state stack"), *StateNode->GetName());
-			}
-			else
+			if (!bAlreadyInStack)
 			{
 				// notify the current state
 				eventPausedState();
 
-#if !FINAL_RELEASE
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
 				if (GDebugger != NULL)
 				{
-					// manually pop the debugger stack node for this state...we'll restore it later
+					if (StateFrame->LatentAction && StateFrame->Code)
+					{
+						UDebugger* const Debugger = GDebugger;
+						GDebugger = NULL;
+						while (*StateFrame->Code == EX_DebugInfo ||
+							(*StateFrame->Code == EX_Nothing && StateFrame->Code[1] == EX_DebugInfo))
+						{
+							StateFrame->Step(this, NULL);
+						}
+						GDebugger = Debugger;
+					}
+					else
+					{
+						GDebugger->DebugInfo(this, StateFrame, DI_PrevStackState, 0, 0);
+					}
+				}
+#elif !FINAL_RELEASE
+				if (GDebugger != NULL)
+				{
 					GDebugger->DebugInfo(this, StateFrame, DI_PrevStackState, 0, 0);
 				}
 #endif
@@ -5254,25 +5365,31 @@ void UObject::PushState(FName NewState, FName NewLabel)
 				StateFrame->StateNode = StateNode;
 				StateFrame->Node = StateNode;
 				StateFrame->Code = NULL;
-				StateFrame->ProbeMask = (StateNode->ProbeMask | GetClass()->ProbeMask);
+				StateFrame->ProbeMask = FStateFrame::MakeProbeMask(*StateNode, *GetClass());
 				StateFrame->LatentAction = 0;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				StateFrame->bContinuedState = FALSE;
-				//@note: since we disallow multiple copies of the same state on the stack, by simply not clearing the local var space
-				//		(which currently allocates for all possible states all the time) we can trivially support handling of
-				//		the entire stack's local variables
 				StateFrame->InitLocalVars(GetClass());
+#endif
 				// and send pushed event
 				eventPushedState();
 				// and jump to label if specified
 				GotoLabel(NewLabel != NAME_None ? NewLabel : NAME_Begin);
 			}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+			else
+			{
+				debugf(NAME_ScriptWarning, TEXT("Attempt to push state %s that is already on the state stack"), *StateNode->GetName());
+			}
+#endif
 		}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		else
 		{
 			debugf(NAME_Warning,TEXT("Failed to find state %s"), *NewState.ToString());
 		}
+#endif
 	}
-
 }
 
 void UObject::execPushState(FFrame &Stack, RESULT_DECL)
@@ -5314,9 +5431,14 @@ void UObject::PopState(FFrame& Stack, UBOOL bPopAll)
 					problem has to do with where I'm pushing a new stacknode for the state node
 					that we're returning to...but it doesn't seem worth fixing, at this time.
 				*/
-					GDebugger->DebugInfo( this, StateFrame, DI_PrevStackState, 0, 0 );
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					GDebugger->DebugInfo(this, &Stack, DI_PrevStackState, 0, 0);
+#else
+					GDebugger->DebugInfo(this, StateFrame, DI_PrevStackState, 0, 0);
+#endif
 				}
-				
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				// destruct local values from the exited state
 				// so that if it gets pushed again it starts with zeroed properties
 				if (StateFrame->Locals != NULL && (StateFrame->StateNode->StateFlags & STATE_HasLocals))
@@ -5333,6 +5455,7 @@ void UObject::PopState(FFrame& Stack, UBOOL bPopAll)
 					}
 					appMemzero(StateFrame->Locals + StartingOffset, StateFrame->StateNode->PropertiesSize);
 				}
+#endif
 
 				// grab the new desired state
 				INT Index = StateFrame->StateStack.Num() - 1;
@@ -5345,20 +5468,29 @@ void UObject::PopState(FFrame& Stack, UBOOL bPopAll)
 				StateFrame->StateNode = StateNode;
 				StateFrame->Node = Node;
 				StateFrame->Code = Code;
-				StateFrame->ProbeMask = (StateNode->ProbeMask | GetClass()->ProbeMask);
+				StateFrame->ProbeMask = FStateFrame::MakeProbeMask(*StateNode, *GetClass());
 				StateFrame->LatentAction = 0;
-				StateFrame->bContinuedState = TRUE;
 				PopCnt++;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				if (GDebugger != NULL)
+				{
+					GDebugger->DebugInfo(this, &Stack, DI_NewStackState, 0, 0);
+				}
+#else
+				StateFrame->bContinuedState = TRUE;
+#endif
 
 				// send continue event
 				eventContinuedState();
 			}
 		}
 	}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	else
 	{
 		debugf(NAME_Warning, TEXT("%s called PopState() w/o a valid state stack!"), *GetName());
 	}
+#endif
 }
 
 void UObject::execPopState(FFrame &Stack, RESULT_DECL)
@@ -5374,6 +5506,7 @@ IMPLEMENT_FUNCTION(UObject, -1, execPopState);
 void UObject::execDumpStateStack(FFrame &Stack,RESULT_DECL)
 {
 	P_FINISH;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if ( StateFrame != NULL )
 	{
 		debugf(TEXT("%s current state: %s"),*GetName(),*StateFrame->StateNode->GetName());
@@ -5385,16 +5518,17 @@ void UObject::execDumpStateStack(FFrame &Stack,RESULT_DECL)
 			}
 		}
 	}
+#endif
 }
 IMPLEMENT_FUNCTION(UObject,-1,execDumpStateStack);
 
 void UObject::execEnable( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_NAME(N);
-	if( N.GetIndex()>=NAME_PROBEMIN && N.GetIndex()<NAME_PROBEMAX && StateFrame )
+	const FStateFrame::FProbeMask Probe = FStateFrame::ProbeBit(N);
+	if (Probe && StateFrame)
 	{
-		DWORD BaseProbeMask = (GetStateFrame()->StateNode->ProbeMask | GetClass()->ProbeMask);
-		GetStateFrame()->ProbeMask |= (BaseProbeMask & ((DWORD)1<<(N.GetIndex()-NAME_PROBEMIN)));
+		StateFrame->ProbeMask |= Probe & FStateFrame::MakeProbeMask(*StateFrame->StateNode, *GetClass());
 	}
 	else
 	{
@@ -5409,9 +5543,10 @@ void UObject::execDisable( FFrame& Stack, RESULT_DECL )
 	P_GET_NAME(N);
 	P_FINISH;
 
-	if( N.GetIndex()>=NAME_PROBEMIN && N.GetIndex()<NAME_PROBEMAX && StateFrame )
+	const FStateFrame::FProbeMask Probe = FStateFrame::ProbeBit(N);
+	if (Probe && StateFrame)
 	{
-		GetStateFrame()->ProbeMask &= ~((DWORD)1<<(N.GetIndex()-NAME_PROBEMIN));
+		StateFrame->ProbeMask &= ~Probe;
 	}
 	else
 	{
@@ -5584,10 +5719,42 @@ IMPLEMENT_FUNCTION(UObject,-1,execGetFuncName);
 void UObject::execScriptTrace(FFrame &Stack, RESULT_DECL)
 {
 	P_FINISH;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	debugf(NAME_ScriptLog, TEXT("%s"), *Stack.GetStackTrace() );
+#endif
 }
 IMPLEMENT_FUNCTION(UObject,-1,execScriptTrace);
 
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void UObject::execGetStateStackSize(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	*static_cast<INT*>(Result) = StateFrame->StateStack.Num();
+}
+
+void UObject::execGetStateStack(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	FString Names;
+	for (INT Index = 0; Index < StateFrame->StateStack.Num(); ++Index)
+	{
+		Names += StateFrame->StateStack(Index).State->GetFName().ToString();
+		Names += TEXT("\n");
+	}
+	if (StateFrame && StateFrame->StateNode)
+	{
+		Names += StateFrame->StateNode->GetFName().ToString();
+	}
+	*static_cast<FString*>(Result) = Names;
+}
+
+void UObject::execScriptTraceString(FFrame& Stack, RESULT_DECL)
+{
+	P_FINISH;
+	*static_cast<FString*>(Result) = Stack.GetStackTrace();
+}
+#endif
 
 void UObject::execGetScriptTrace(FFrame &Stack, RESULT_DECL)
 {
@@ -6492,7 +6659,7 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 			// evaluate the property's expression into our temporary memory space
 			Stack.Step(Stack.Object, CurrentPropAddr);
 
-			if( Property->GetClass()->ClassCastFlags & CASTCLASS_UStrProperty )
+			if( Property->GetClass()->MatchesCastType<UStrProperty>() )
 			{
 				// Strings are always passed as a TCHAR pointer.
 				const TCHAR* StringPtr = *(*(FString*)CurrentPropAddr);
@@ -6510,7 +6677,7 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 				NumPointers++;
 			}
 			else
-			if( Property->GetClass()->ClassCastFlags & CASTCLASS_UIntProperty )
+			if( Property->GetClass()->MatchesCastType<UIntProperty>() )
 			{
 				INT* IntPtr = (INT*)CurrentPropAddr;
 				// check pass by reference
@@ -6533,7 +6700,7 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 				}
 			}
 			else
-			if( Property->GetClass()->ClassCastFlags & CASTCLASS_UFloatProperty )
+			if( Property->GetClass()->MatchesCastType<UFloatProperty>() )
 			{
 				FLOAT* FloatPtr = (FLOAT*)CurrentPropAddr;
 				// check pass by reference
@@ -6555,7 +6722,7 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 				}
 			}
 			else
-			if( Property->GetClass()->ClassCastFlags & CASTCLASS_UByteProperty )
+			if( Property->GetClass()->MatchesCastType<UByteProperty>() )
 			{
 				BYTE* BytePtr = (BYTE*)CurrentPropAddr;
 				// check pass by reference
@@ -6577,7 +6744,7 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 				}
 			}
 			else
-			if( Property->GetClass()->ClassCastFlags & CASTCLASS_UStructProperty )
+			if( Property->GetClass()->MatchesCastType<UStructProperty>() )
 			{
 				// structs are always passed by reference.
 				void* StructPointer = CurrentPropAddr;
@@ -6624,32 +6791,31 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 		// Set return parameter type
 		if( ReturnProp != NULL )
 		{
-			DWORD ReturnPropClassCastFlags = ReturnProp->GetClass()->ClassCastFlags;
-			if( ReturnPropClassCastFlags & CASTCLASS_UStrProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UStrProperty>() )
 			{
 				FFIReturnType = &ffi_type_pointer;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UIntProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UIntProperty>() )
 			{
 				FFIReturnType = &ffi_type_sint32;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UFloatProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UFloatProperty>() )
 			{
 				FFIReturnType = &ffi_type_float;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UByteProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UByteProperty>() )
 			{
 				FFIReturnType = &ffi_type_uint8;
 			}
-			if( ReturnPropClassCastFlags & CASTCLASS_UBoolProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UBoolProperty>() )
 			{
 				FFIReturnType = &ffi_type_sint32;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UStructProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UStructProperty>() )
 			{
 				FFIReturnType = &ffi_type_pointer;
 			}
@@ -6698,33 +6864,32 @@ void UObject::CallDLLImportFunction( FFrame& Stack, RESULT_DECL, UFunction* Func
 		// Copy the return parameter
 		if (ReturnProp != NULL)
 		{
-			DWORD ReturnPropClassCastFlags = ReturnProp->GetClass()->ClassCastFlags;
-			if( ReturnPropClassCastFlags & CASTCLASS_UStrProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UStrProperty>() )
 			{
 				*(FString*)Result = ResultData.ResultString;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UIntProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UIntProperty>() )
 			{
 				*(INT*)Result = ResultData.ResultInt;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UFloatProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UFloatProperty>() )
 			{
 				*(FLOAT*)Result = ResultData.ResultFloat;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UByteProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UByteProperty>() )
 			{
 				*(BYTE*)Result = ResultData.ByteResult;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UBoolProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UBoolProperty>() )
 			{
 				*(UBOOL*)Result = ResultData.ResultInt != 0;
 			}
 			else
-			if( ReturnPropClassCastFlags & CASTCLASS_UStructProperty )
+			if( ReturnProp->GetClass()->MatchesCastType<UStructProperty>() )
 			{
 				appMemcpy(Result, ResultData.ResultPtr, ReturnProp->ElementSize);
 			}
@@ -6868,5 +7033,3 @@ void UObject::execProfNodeEvent( FFrame& Stack, RESULT_DECL )
 	ProfNodeEvent(*A);
 }
 IMPLEMENT_FUNCTION(UObject,INDEX_NONE,execProfNodeEvent);
-
-
