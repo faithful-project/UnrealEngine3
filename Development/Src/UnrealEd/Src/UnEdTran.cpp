@@ -2,7 +2,13 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "EnginePrivate.h"
+#include "Editor.h"
+#include "RetailUnrealEdEngine.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "UnEdTran.h"
 #include "BSPOps.h"
 
@@ -91,8 +97,9 @@ void FTransaction::RemoveRecords( INT Count /* = 1  */ )
 	{
 		Records.Remove( Records.Num() - Count, Count );
 
-		// Kill our object maps that are used to track redundant saves
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		ObjectMap.Empty();
+#endif
 	}
 }
 
@@ -158,6 +165,15 @@ void FTransaction::SaveArray( UObject* Object, FScriptArray* Array, INT Index, I
 	// don't serialize the array if the object is contained within a PIE package
 	if( Object->HasAnyFlags(RF_Transactional) && (Object->GetOutermost()->PackageFlags&PKG_PlayInEditor) == 0 )
 	{
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const FArrayKey Key = { Object, Array };
+		if (INT* SaveCount = ArrayMap.Find(Key))
+		{
+			++(*SaveCount);
+			return;
+		}
+		ArrayMap.Set(Key, 1);
+#endif
 		// Save the array.
 		new( Records )FObjectRecord( this, Object, Array, Index, Count, Oper, ElementSize, Serializer, Destructor );
 	}
@@ -263,9 +279,9 @@ void UTransBuffer::Serialize( FArchive& Ar )
 	// Handle garbage collection.
 	Super::Serialize( Ar );
 
-	// We cannot support undoing across GC if we allow it to eliminate references so we need
-	// to suppress it.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if ( IsObjectSerializationEnabled() || !Ar.IsObjectReferenceCollector() )
+#endif
 	{
 		Ar.AllowEliminatingReferences( FALSE );
 		Ar << UndoBuffer;
@@ -535,8 +551,16 @@ UBOOL UTransBuffer::Undo()
 	// Apply the undo changes.
 	FTransaction& Transaction = UndoBuffer( UndoBuffer.Num() - ++UndoCount );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	debugf( TEXT("Undo %s"), Transaction.GetTitle() );
+#endif
 	Transaction.Apply();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (UUnrealEdEngine* Editor = Cast<UUnrealEdEngine>(GEditor))
+	{
+		Editor->NoteSelectionChange();
+	}
+#endif
 
 	CheckState();
 
@@ -559,14 +583,23 @@ UBOOL UTransBuffer::Redo()
 	// Apply the redo changes.
 	FTransaction& Transaction = UndoBuffer( UndoBuffer.Num() - UndoCount-- );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	debugf( TEXT("Redo %s"), Transaction.GetTitle() );
+#endif
 	Transaction.Apply();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (UUnrealEdEngine* Editor = Cast<UUnrealEdEngine>(GEditor))
+	{
+		Editor->NoteSelectionChange();
+	}
+#endif
 
 	CheckState();
 
 	return TRUE;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Enables the transaction buffer to serialize the set of objects it references.
  *
@@ -587,7 +620,9 @@ UBOOL UTransBuffer::DisableObjectSerialization()
 	return ++DisallowObjectSerialization == 0;
 }
 
-FTransactionBase* UTransBuffer::CreateInternalTransaction()
+#endif
+
+FTransaction* UTransBuffer::CreateInternalTransaction()
 {
 	return new FTransaction( TEXT("Internal"), 0 );
 }
@@ -658,6 +693,22 @@ IMPLEMENT_CLASS(UTransactor);
 	Allocator.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UTransactor) == 0x3c);
+static_assert(sizeof(UTransBuffer) == 0x60);
+static_assert(sizeof(FTransaction) == 0xa0);
+static_assert(offsetof(UTransBuffer, UndoBuffer) == 0x3c);
+static_assert(offsetof(UTransBuffer, UndoCount) == 0x48);
+static_assert(offsetof(UTransBuffer, ResetReason) == 0x4c);
+static_assert(offsetof(UTransBuffer, ActiveCount) == 0x58);
+static_assert(offsetof(UTransBuffer, MaxMemory) == 0x5c);
+
+namespace UE3::RetailEditor
+{
+UClass* StaticClassTransactor() { return UTransactor::StaticClass(); }
+UClass* StaticClassTransBuffer() { return UTransBuffer::StaticClass(); }
+}
+#else
 UTransactor* UEditorEngine::CreateTrans()
 {
 	INT UndoBufferSize;
@@ -667,3 +718,4 @@ UTransactor* UEditorEngine::CreateTrans()
 	}
 	return new UTransBuffer( UndoBufferSize*1024*1024 );
 }
+#endif

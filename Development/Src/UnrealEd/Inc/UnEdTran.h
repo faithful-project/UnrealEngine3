@@ -12,9 +12,15 @@
 /**
  * Base class for tracking transactions for undo/redo.
  */
+class FTransaction;
+
 class UTransactor : public UObject
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	DECLARE_ABSTRACT_CLASS_INTRINSIC(UTransactor,UObject,CLASS_Transient|0,Editor)
+#else
 	DECLARE_ABSTRACT_CLASS_INTRINSIC(UTransactor,UObject,CLASS_Transient|0,UnrealEd)
+#endif
 
 	// UTransactor interface.
 
@@ -104,6 +110,7 @@ class UTransactor : public UObject
 	 */
 	virtual UBOOL Redo() PURE_VIRTUAL(UTransactor::Redo,return FALSE;);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
 	 * Checks if we have exceeded our buffer's max memory.
 	 *
@@ -144,7 +151,9 @@ class UTransactor : public UObject
 	 */
 	virtual UBOOL IsObjectSerializationEnabled() { return FALSE; }
 
-	virtual FTransactionBase* CreateInternalTransaction() PURE_VIRTUAL(UTransactor::CreateInternalTransaction,return NULL;);
+#endif
+
+	virtual FTransaction* CreateInternalTransaction() PURE_VIRTUAL(UTransactor::CreateInternalTransaction,return NULL;);
 };
 
 /*-----------------------------------------------------------------------------
@@ -321,6 +330,23 @@ protected:
 	typedef	TMap<UObject*,INT> ObjectMapType;
 	ObjectMapType			ObjectMap;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	struct FArrayKey
+	{
+		UObject* Object;
+		FScriptArray* Array;
+		bool operator==(const FArrayKey& Other) const
+		{
+			return Object == Other.Object && Array == Other.Array;
+		}
+		friend DWORD GetTypeHash(const FArrayKey& Key)
+		{
+			return PointerHash(Key.Array, PointerHash(Key.Object));
+		}
+	};
+	TMap<FArrayKey, INT> ArrayMap;
+#endif
+
 	UBOOL					Flip;
 	INT						Inc;
 	INT						NumModelsModified;
@@ -400,7 +426,11 @@ public:
  */
 class UTransBuffer : public UTransactor
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	DECLARE_CLASS_INTRINSIC(UTransBuffer,UTransactor,CLASS_Transient,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UTransBuffer,UTransactor,CLASS_Transient,UnrealEd)
+#endif
 	NO_DEFAULT_CONSTRUCTOR(UTransBuffer)
 
 	// Variables.
@@ -422,7 +452,9 @@ private:
 	/**
 	 * Controls whether the transaction buffer is allowed to serialize object references
 	 */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	INT						DisallowObjectSerialization;
+#endif
 
 public:
 
@@ -520,6 +552,7 @@ public:
 	 */
 	virtual UBOOL Redo();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**
 	 * Enables the transaction buffer to serialize the set of objects it references.
 	 *
@@ -539,7 +572,9 @@ public:
 	 */
 	virtual UBOOL IsObjectSerializationEnabled() { return DisallowObjectSerialization == 0; }
 
-	virtual FTransactionBase* CreateInternalTransaction();
+#endif
+
+	virtual FTransaction* CreateInternalTransaction();
 
 	/**
 	 * Determines the amount of data currently stored by the transaction buffer.

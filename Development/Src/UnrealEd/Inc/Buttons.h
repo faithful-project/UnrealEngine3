@@ -12,15 +12,27 @@
 
 class WxBitmapButton : public wxBitmapButton
 {
+#if !UE3_RETAIL_TD
 	DECLARE_DYNAMIC_CLASS(WxBitmapButton);
+#endif
 public:
 	WxBitmapButton();
-	WxBitmapButton( wxWindow* InParent, wxWindowID InID, WxBitmap InBitmap, const wxPoint& InPos = wxDefaultPosition, const wxSize& InSize = wxDefaultSize, const UBOOL InOnRightForward = TRUE );
+	WxBitmapButton( wxWindow* InParent, wxWindowID InID, WxBitmap InBitmap, const wxPoint& InPos = wxDefaultPosition, const wxSize& InSize = wxDefaultSize
+#if !UE3_RETAIL_TD
+		, const UBOOL InOnRightForward = TRUE
+#endif
+	);
 	~WxBitmapButton();
 
+#if !UE3_RETAIL_TD
 	UBOOL bOnRightForward;			// If TRUE, forwards right click/button input to the parent
+#endif
 
-	void Create( wxWindow* InParent, wxWindowID InID, WxBitmap* InBitmap, const wxPoint& InPos = wxDefaultPosition, const wxSize& InSize = wxDefaultSize, const UBOOL InOnRightForward = TRUE );
+	void Create( wxWindow* InParent, wxWindowID InID, WxBitmap* InBitmap, const wxPoint& InPos = wxDefaultPosition, const wxSize& InSize = wxDefaultSize
+#if !UE3_RETAIL_TD
+		, const UBOOL InOnRightForward = TRUE
+#endif
+	);
 	void OnRightButtonDown( wxMouseEvent& In );
 	void WxBitmapButton::OnRightButtonUp(wxMouseEvent& In);
 	void OnRightClick(wxCommandEvent& In);
@@ -37,6 +49,24 @@ public:
 	Displays a menu below the button when clicked.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_TD
+class WxMenuButton : public wxBitmapButton
+{
+public:
+	WxMenuButton();
+	WxMenuButton(wxWindow* Parent, wxWindowID Id, WxBitmap* Bitmap, wxMenu* Popup,
+		const wxPoint& Position = wxDefaultPosition, const wxSize& Size = wxDefaultSize);
+
+	void Create(wxWindow* Parent, wxWindowID Id, WxBitmap* Bitmap, wxMenu* Popup,
+		const wxPoint& Position = wxDefaultPosition, const wxSize& Size = wxDefaultSize);
+
+private:
+	wxMenu* Menu;
+	void OnClick(wxCommandEvent& Event);
+
+	DECLARE_EVENT_TABLE()
+};
+#else
 class WxMenuButton : public WxBitmapButton
 {
 public:
@@ -51,6 +81,8 @@ public:
 
 	DECLARE_EVENT_TABLE()
 };
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	WxBitmapStateButton.

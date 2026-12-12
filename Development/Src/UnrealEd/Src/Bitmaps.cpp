@@ -2,74 +2,13 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "XWindow.h"
+#include "Editor.h"
+#include "Bitmaps.h"
+#else
 #include "UnrealEd.h"
-
-/*-----------------------------------------------------------------------------
-	WxBitmap.
------------------------------------------------------------------------------*/
-
-WxBitmap::WxBitmap()
-{
-}
-
-WxBitmap::WxBitmap(const wxImage& img, int depth)
-	: wxBitmap( img, depth )
-{
-}
-
-WxBitmap::WxBitmap(int width, int height, int depth)
-	: wxBitmap( width, height, depth )
-{
-}
-
-WxBitmap::WxBitmap(const FString& InFilename)
-{
-	Load( InFilename );
-}
-
-UBOOL WxBitmap::Load(const FString& InFilename)
-{
-	// @todo DB : insert OS-specific loading code here.
-	FFilename FileName = InFilename;
-	if (FileName.GetExtension().InStr(TEXT("png")) != INDEX_NONE)
-	{
-		//make sure the handler is available
-		wxImageHandler* PngHandler = wxImage::FindHandler(wxBITMAP_TYPE_PNG);
-		if (PngHandler == NULL)
-		{
-			wxImage::AddHandler(new wxPNGHandler);
-		}
-		check(wxImage::FindHandler(wxBITMAP_TYPE_PNG));	//ensure that it the handler is now setup properly
-		return LoadFile( *FString::Printf( TEXT("%s\\wxres\\%s"), *GetEditorResourcesDir(), *InFilename ), wxBITMAP_TYPE_PNG );
-	}
-	else 
-	{
-		return LoadFile( *FString::Printf( TEXT("%s\\wxres\\%s.bmp"), *GetEditorResourcesDir(), *InFilename ), wxBITMAP_TYPE_BMP );
-	}
-}
-
-
-/*-----------------------------------------------------------------------------
-	WxMaskedBitmap.
------------------------------------------------------------------------------*/
-
-WxMaskedBitmap::WxMaskedBitmap()
-{
-}
-
-WxMaskedBitmap::WxMaskedBitmap(const FString& InFilename)
-	: WxBitmap( InFilename )
-{
-}
-
-UBOOL WxMaskedBitmap::Load(const FString& InFilename)
-{
-	const UBOOL bRet = WxBitmap::Load( InFilename );
-
-	SetMask( new wxMask( *this, wxColor(192,192,192) ) );
-
-	return bRet;
-}
+#endif
 
 /*-----------------------------------------------------------------------------
 	WxAlphaBitmap.
@@ -87,7 +26,11 @@ WxAlphaBitmap::WxAlphaBitmap(const FString& InFilename, UBOOL InBorderBackground
 wxImage WxAlphaBitmap::LoadAlpha(const FString& InFilename, UBOOL InBorderBackground)
 {
 	// Import the TGA file into a temporary texture
+	#if UE3_RETAIL_TD
+	const FString FullFilename = FString::Printf(TEXT("%swxres\\%s.tga"), appBaseDir(), *InFilename);
+#else
 	const FString FullFilename = FString::Printf( TEXT("%swxres\\%s.tga"), *GetEditorResourcesDir(), *InFilename );
+#endif
 	UTexture2D* Tex = ImportObject<UTexture2D>( GEngine, NAME_None, RF_Public, *FullFilename, NULL, NULL, TEXT("NOMIPMAPS=1 NOCOMPRESSION=1") );
 
 	// If we can't load the file from the disk, create a small empty image as a placeholder and return that instead.

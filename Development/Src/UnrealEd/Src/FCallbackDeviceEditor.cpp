@@ -2,7 +2,14 @@
  * Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
  */
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailUnrealEdEngine.h"
+#include "FCallbackDeviceEditor.h"
+#include "Dialogs.h"
+#else
 #include "UnrealEd.h"
+#endif
 
 #if WITH_MANAGED_CODE
 #include "ContentBrowserShared.h"
@@ -30,7 +37,7 @@ void FCallbackEventDeviceEditor::Send(ECallbackEventType InType,
 			case CALLBACK_PreWindowsMessage:
 			{
 				// Make sure the proper GWorld is set before handling the windows message
-				if( GEditor->GameViewport && GEditor->GameViewport->Viewport == InViewport )
+				if( GEditor && GEditor->GameViewport && GEditor->GameViewport->Viewport == InViewport )
 				{
 					// remember the current GWorld that will be restored in the PostWindowsMessage callback
 					SavedGWorld = GWorld;
@@ -99,7 +106,7 @@ void FCallbackEventDeviceEditor::Send( const FCallbackEventParameters& Parms )
 			check(Parms.EventViewport);
 
 			// Make sure the proper GWorld is set before handling the windows message
-			if( GEditor->GameViewport && GEditor->GameViewport->Viewport == Parms.EventViewport )
+			if( GEditor && GEditor->GameViewport && GEditor->GameViewport->Viewport == Parms.EventViewport )
 			{
 				// remember the current GWorld that will be restored in the PostWindowsMessage callback
 				SavedGWorld = GWorld;
@@ -280,18 +287,23 @@ UBOOL FCallbackQueryDeviceEditor::Query( FCallbackQueryParameters& Parms )
 #endif // #if WITH_MANAGED_CODE
 			break;
 		}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	case CALLBACK_DoReferenceChecks:
-		{
-			return GEditor && GEditor->bDoReferenceChecks;
-		}
+		return GEditor && GEditor->bDoReferenceChecks;
+#endif
 	default:
+#if UE3_RETAIL_NATIVE_LOOKUP
+		return FCallbackQueryDevice::Query(Parms);
+#else
 		checkf(0, TEXT("Unknown query callback type encountered by FCallbackQueryDeviceEditor::Query: %d"), Parms.QueryType);
+#endif
 	}
 
 	return bResult;
 }
 
 
+#if WITH_EDITOR
 INT FCallbackQueryDeviceEditor::Query( ECallbackQueryType InType, const FString& InString, UINT InMessage )
 {
 	switch( InType )
@@ -306,6 +318,4 @@ INT FCallbackQueryDeviceEditor::Query( ECallbackQueryType InType, const FString&
 
 	return 0;
 }
-
-
-
+#endif

@@ -2,33 +2,58 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailUnrealEdEngine.h"
+#include "../../Editor/Inc/EditorViewportInput.h"
+#include "Properties.h"
+#include "DockingParent.h"
+#include "Docking.h"
+#include "RetailBrowserManager.h"
+#include "DlgPackageGroupName.h"
+#include "FileDialog.h"
+#include "GeomFitUtils.h"
+#include "ResourceIDs.h"
+#else
 #include "UnrealEd.h"
+#include "PropertyWindow.h"
+#include "..\..\Launch\Resources\resource.h"
 #include "Factories.h"
+#endif
 #include "MouseDeltaTracker.h"
 #include "EnginePhysicsClasses.h"
 #include "ConvexDecompTool.h"
 #include "StaticMeshEditor.h"
-#include "..\..\Launch\Resources\resource.h"
-#include "PropertyWindow.h"
 #include "DlgGenericComboEntry.h"
 #include "DlgSimplifyLOD.h"
+#if !UE3_RETAIL_TD
 #include "GenerateUVsWindow.h"
+#endif
 #include "GeomTools.h"
 #include "UnFracturedStaticMesh.h"
 #include "EngineMeshClasses.h"
 #include "MeshSimplificationWindow.h"
+#if !UE3_RETAIL_TD
 #include "ExportMeshUtils.h"
+#endif
 #include "BusyCursor.h"
 #include "UnMeshBuild.h"
-#include "D3D9MeshUtils.h"
+#include "../../D3D9Drv/Inc/D3D9MeshUtils.h"
 
 #if WITH_SIMPLYGON
 #include "SimplygonMeshUtilities.h"
 #endif // #if WITH_SIMPLYGON
 
-#if WITH_FBX
+#if !UE3_RETAIL_TD && WITH_FBX
 #include "UnFbxStaticImport.h"
-#endif // WITH_FBX
+#endif
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailEditor
+{
+	UClass* StaticClassStaticMeshFactory();
+}
+#endif
 
 static const FColor StaticMeshEditor_SelectedChunkColor(255, 220, 0);
 static const FColor StaticMeshEditor_FilterTrueColor(255,60,60);
@@ -66,22 +91,26 @@ public:
 			FileMenu->Append( IDM_SME_GENERATEUVS, *LocalizeUnrealEd("GenerateUVs"), TEXT("") );
 			//FileMenu->Append( IDM_SME_MERGESM, *LocalizeUnrealEd("MergeStaticMesh"), TEXT("") );
 
+#if !UE3_RETAIL_TD
 			FileMenu->AppendSeparator();
 			FileMenu->Append( IDM_SME_EXPORT_LIGHTMAP_MESH, *LocalizeUnrealEd("StaticMeshEditor_ExportLightmapMesh"), TEXT("") );
 #if WITH_FBX
 			FileMenu->Append( IDM_SME_EXPORT_LIGHTMAP_MESH_FBX, *LocalizeUnrealEd("StaticMeshEditor_ExportLightmapMeshFBX"), TEXT("") );
-#endif // WITH_FBX#if WITH_ACTORX
+#endif // WITH_FBX
 #if WITH_ACTORX
 			FileMenu->Append( IDM_SME_IMPORT_LIGHTMAP_MESH_ASE, *LocalizeUnrealEd("StaticMeshEditor_ImportLightmapMesh"), TEXT("") );
 #endif // WITH_ACTORX
 #if WITH_FBX
 			FileMenu->Append( IDM_SME_IMPORT_LIGHTMAP_MESH_FBX, *LocalizeUnrealEd("StaticMeshEditor_ImportLightmapMeshFBX"), TEXT("") );
 #endif // WITH_FBX
+#endif
 			FileMenu->AppendSeparator();
 			FileMenu->Append( IDM_SME_CHANGEMESH, *LocalizeUnrealEd("ChangeMesh"), TEXT("") );
 
+#if !UE3_RETAIL_TD
  			FileMenu->AppendSeparator();
  			FileMenu->Append( IDM_SME_CLEARZEROTRIANGLEELEMENTS, *LocalizeUnrealEd("RemoveZeroTriangleElements"), TEXT("") );
+#endif
 
 			Append( FileMenu, *LocalizeUnrealEd("MeshMenu") );
 		}
@@ -240,8 +269,10 @@ struct FStaticMeshEditorViewportClient: public FEditorLevelViewportClient, publi
 	UEditorComponent*			EditorComponent;
 
 	UMaterialInterface*  SolidChunkMaterial;
+#if !UE3_RETAIL_TD
 	UMaterialInterface*  FracMeshMaterial;
 	UTexture2D* SimplygonLogo;
+#endif
 
 	UStaticMeshComponent*	CorePreviewComponent;
 
@@ -318,6 +349,10 @@ FStaticMeshEditorViewportClient::FStaticMeshEditorViewportClient( WxStaticMeshEd
 
 	DistanceDragged = 0;
 
+#if UE3_RETAIL_TD
+	SolidChunkMaterial = LoadObject<UMaterialInterface>(NULL, TEXT("EditorMaterials.PhAT_ElemSelectedMaterial"), NULL, LOAD_None, NULL);
+	check(SolidChunkMaterial);
+#else
 	SolidChunkMaterial = LoadObject<UMaterialInterface>(NULL, TEXT("EditorMaterials.Frac_ElementMaterial"), NULL, LOAD_None, NULL);
 	check(SolidChunkMaterial);
 
@@ -325,6 +360,7 @@ FStaticMeshEditorViewportClient::FStaticMeshEditorViewportClient( WxStaticMeshEd
 	check(FracMeshMaterial);
 
 	SimplygonLogo = LoadObject<UTexture2D>(NULL, TEXT("EditorResources.SimplygonLogo_Med"), NULL, LOAD_None, NULL);
+#endif
 
 	bManipulating = false;
 	ManipulateAxis = AXIS_None;
@@ -333,17 +369,22 @@ FStaticMeshEditorViewportClient::FStaticMeshEditorViewportClient( WxStaticMeshEd
 	WorldManDir = FVector(0.f);
 	LocalManDir = FVector(0.f);
 	ManipulateAccumulator = 0.f;
+#if !UE3_RETAIL_TD
 	SetRealtime(GEditor->AccessUserSettings().bStartInRealtimeMode);
+#endif
+
 }
 
 void FStaticMeshEditorViewportClient::UpdatePreviewComponent()
 {
-    INT CurrentLodModel = 0;
-
+#if !UE3_RETAIL_TD
+	INT CurrentLodModel = 0;
+#endif
 	if (StaticMeshComponent)
 	{
-	    CurrentLodModel = StaticMeshComponent->ForcedLodModel;
-	
+#if !UE3_RETAIL_TD
+		CurrentLodModel = StaticMeshComponent->ForcedLodModel;
+#endif
 		FPreviewScene::RemoveComponent(StaticMeshComponent);
 		StaticMeshComponent = NULL;
 	}
@@ -369,8 +410,9 @@ void FStaticMeshEditorViewportClient::UpdatePreviewComponent()
 	LockLocation = FVector(0,StaticMeshEditor->StaticMesh->ThumbnailDistance,0);
 	LockRot = StaticMeshEditor->StaticMesh->ThumbnailAngle;
 
-    //stick to the current LOD setting
-    StaticMeshComponent->ForcedLodModel = CurrentLodModel;
+#if !UE3_RETAIL_TD
+	StaticMeshComponent->ForcedLodModel = CurrentLodModel;
+#endif
 
 	const FMatrix LockMatrix = FRotationMatrix( FRotator(0,LockRot.Yaw,0) ) * FRotationMatrix( FRotator(0,0,LockRot.Pitch) ) * FTranslationMatrix( LockLocation );
 	StaticMeshComponent->ConditionalUpdateTransform(FTranslationMatrix(-StaticMeshEditor->StaticMesh->Bounds.Origin) * LockMatrix);
@@ -408,10 +450,10 @@ void FStaticMeshEditorViewportClient::UpdateCorePreview()
 
 void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 {
-	UStaticMesh* StatMesh = StaticMeshEditor->StaticMesh;
-
 	FEditorLevelViewportClient::Draw(Viewport,Canvas);
 
+#if !UE3_RETAIL_TD
+	UStaticMesh* StatMesh = StaticMeshEditor->StaticMesh;
 	if ( StatMesh->bHasBeenSimplified && SimplygonLogo && SimplygonLogo->Resource )
 	{
 		const FLOAT LogoSizeX = 128.0f;
@@ -435,6 +477,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 			SimplygonLogo->Resource,
 			SE_BLEND_Translucent );
 	}
+#endif
 
 	INT YPos = 6;
 
@@ -453,6 +496,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 		);
 	YPos += 18;
 
+#if !UE3_RETAIL_TD
 	DrawShadowedString(Canvas,
 		6,
 		YPos,
@@ -462,6 +506,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 		);
 	YPos += 18;
 
+#endif
 	DrawShadowedString(Canvas,
 		6,
 		YPos,
@@ -471,6 +516,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 		);
 	YPos += 18;
 
+#if !UE3_RETAIL_TD
 	DrawShadowedString(Canvas,
 		6,
 		YPos,
@@ -482,6 +528,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 		);
 	YPos += 18;
 
+#endif
 	// Show the number of collision primitives if we are drawing collision.
 	if((ShowFlags & SHOW_Collision) && StaticMeshEditor->StaticMesh->BodySetup)
 	{
@@ -568,6 +615,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	const FLOAT OneByKB = 1.0f / 1024.0f; 
 	UStaticMesh* StaticMesh = StaticMeshEditor->StaticMesh;
 
@@ -588,6 +636,7 @@ void FStaticMeshEditorViewportClient::Draw(FViewport* Viewport,FCanvas* Canvas)
 	DrawShadowedString( Canvas, 6, YPos, *RendererResourceInfo, GEngine->SmallFont, FLinearColor::White );
 	YPos += 18;
 
+#endif
 	if( bLock )
 	{
 		FRotator DrawRotation( LockRot.Pitch, -(LockRot.Yaw - 16384), LockRot.Roll );
@@ -1619,6 +1668,7 @@ BEGIN_EVENT_TABLE( WxStaticMeshEditor, WxTrackableFrame )
 	EVT_MENU( IDM_SME_GENERATELOD,  WxStaticMeshEditor::OnGenerateLOD )
 #endif // #if WITH_SIMPLYGON
 	EVT_MENU( IDM_SME_GENERATEUVS,  WxStaticMeshEditor::OnGenerateUVs )
+#if !UE3_RETAIL_TD
 	EVT_MENU( IDM_SME_EXPORT_LIGHTMAP_MESH,  WxStaticMeshEditor::OnExportLightmapMeshOBJ )
 #if WITH_ACTORX
 	EVT_MENU( IDM_SME_IMPORT_LIGHTMAP_MESH_ASE,  WxStaticMeshEditor::OnImportLightmapMeshASE )
@@ -1627,8 +1677,11 @@ BEGIN_EVENT_TABLE( WxStaticMeshEditor, WxTrackableFrame )
 	EVT_MENU( IDM_SME_EXPORT_LIGHTMAP_MESH_FBX,  WxStaticMeshEditor::OnExportLightmapMeshFBX )
 	EVT_MENU( IDM_SME_IMPORT_LIGHTMAP_MESH_FBX,  WxStaticMeshEditor::OnImportLightmapMeshFBX )
 #endif // WITH_FBX
+#endif
 	EVT_MENU( IDM_SME_CHANGEMESH,   WxStaticMeshEditor::OnChangeMesh )
+#if !UE3_RETAIL_TD
 	EVT_MENU( IDM_SME_CLEARZEROTRIANGLEELEMENTS,   WxStaticMeshEditor::OnRemoveZeroTriangleElements )
+#endif
 	EVT_MENU( IDMN_SME_COLLISION_REMOVE, WxStaticMeshEditor::OnCollisionRemove )
 	EVT_MENU( IDMN_SME_COLLISION_CONVERTBOX, WxStaticMeshEditor::OnConvertBoxToConvexCollision )
 	EVT_MENU( IDMN_SME_COLLISION_DECOMP, WxStaticMeshEditor::OnCollisionConvexDecomp )
@@ -1640,8 +1693,14 @@ WxStaticMeshEditor::WxStaticMeshEditor() :
 FDockingParent(this)
 {}
 
-WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStaticMesh* InStaticMesh, UBOOL bForceSimplificationWindowVisible ) :	
+#if UE3_RETAIL_TD
+WxStaticMeshEditor::WxStaticMeshEditor(wxWindow* Parent, wxWindowID Id, UStaticMesh* InStaticMesh)
+	: WxTrackableFrame(Parent, Id, TEXT(""), wxDefaultPosition, wxDefaultSize,
+		wxFRAME_FLOAT_ON_PARENT | wxDEFAULT_FRAME_STYLE | wxFRAME_NO_TASKBAR | wxCLIP_CHILDREN)
+#else
+WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStaticMesh* InStaticMesh, UBOOL bForceSimplificationWindowVisible ) :
         WxTrackableFrame( Parent, id, TEXT(""), wxDefaultPosition, wxDefaultSize, wxFRAME_FLOAT_ON_PARENT | wxDEFAULT_FRAME_STYLE | wxFRAME_NO_TASKBAR )
+#endif
 	,   FDockingParent(this)
 	,	StaticMesh( InStaticMesh )
 	,	DrawUVOverlay(FALSE)
@@ -1650,7 +1709,9 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 #if WITH_SIMPLYGON
 	,   MeshSimplificationWindow(NULL)
 #endif // #if WITH_SIMPLYGON
+#if !UE3_RETAIL_TD
 	,	GenerateUVsWindow(NULL)
+#endif
 	,	CurrentViewChunk(0)
 	,	CurrentChunkViewMode(ECVM_ViewOnly)
 	,	bViewChunkChanged(FALSE)
@@ -1734,7 +1795,9 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 
 				FractureInfos(CIndex).bCanBeDestroyed = FragInfo(i).bCanBeDestroyed;
 				FractureInfos(CIndex).bRootFragment = FragInfo(i).bRootFragment;
+#if !UE3_RETAIL_TD
 				FractureInfos(CIndex).bNeverSpawnPhysics = FragInfo(i).bNeverSpawnPhysicsChunk;
+#endif
 
 				// Fill in chunk mapping table
 				FinalToToolMap(CIndex) = i;
@@ -1745,9 +1808,15 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 	}
 
 	// Create property window
+#if UE3_RETAIL_TD
+	PropertyWindow = new WxPropertyWindow;
+	PropertyWindow->Create(this, NULL);
+	PropertyWindow->SetObject(StaticMesh, TRUE, TRUE, FALSE, FALSE);
+#else
 	PropertyWindow = new WxPropertyWindowHost;
 	PropertyWindow->Create( this, NULL, -1);
 	PropertyWindow->SetObject( StaticMesh, EPropertyWindowFlags::Sorted );
+#endif
 
 	// Create viewport.
 	ViewportHolder = new WxViewportHolder( this, -1, 0 );
@@ -1762,15 +1831,21 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 	MeshSimplificationWindow = new WxMeshSimplificationWindow( this );
 #endif // #if WITH_SIMPLYGON
 
+#if !UE3_RETAIL_TD
 	// Create UV generation window
 	GenerateUVsWindow = new WxGenerateUVsWindow( this );
-
+#endif
 	// Load Window Position.
+#if UE3_RETAIL_TD
+	FWindowUtil::LoadPosSize(GetDockingParentName(), this, 64, 64, 800, 450);
+#else
 	FWindowUtil::LoadPosSize( GetDockingParentName(), this, 64,64,800,650 );
+#endif
 
+#if !UE3_RETAIL_TD
 	// Load the preview scene
 	ViewportClient->LoadSettings( GetDockingParentName() );
-
+#endif
 	// Add docking windows.
 	{
 		AddDockingWindow( ViewportHolder, FDockingParent::DH_None, NULL );
@@ -1786,6 +1861,7 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 			TEXT( "MeshSimplification" ) );	// Window name, used for saving docked window state
 #endif // #if WITH_SIMPLYGON
 
+#if !UE3_RETAIL_TD
 		AddDockingWindow(
 			GenerateUVsWindow,
 			FDockingParent::DH_Right,
@@ -1794,7 +1870,7 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 
 		// In 'simplify mode', we hide the property window and UV generation windows initially
 		ShowDockingWindow( PropertyWindow, TRUE );
-
+#endif
 		// Try to load a existing layout for the docking windows.
 		LoadDockingLayout();
 
@@ -1805,13 +1881,17 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 		}
 #endif // #if WITH_SIMPLYGON
 
+#if !UE3_RETAIL_TD
 		// Even after the layout has been loaded, make sure that the generate UVs window is hidden initially
 		ShowDockingWindow( GenerateUVsWindow, FALSE );
+#endif
 	}
 
 	ToolBar = new WxStaticMeshEditorBar( this, InStaticMesh, -1 );
 	SetToolBar( ToolBar );
+#if !UE3_RETAIL_TD
 	LightMapCoordinateIndex = ( ToolBar ? ToolBar->GetCurrentUVChannel() : 0 );
+#endif
 
 	MenuBar = new WxStaticMeshEditMenu( InStaticMesh );
 	AppendWindowMenu(MenuBar);
@@ -1828,24 +1908,33 @@ WxStaticMeshEditor::WxStaticMeshEditor( wxWindow* Parent, wxWindowID id, UStatic
 		ComputeRegions(FVector(1,1,1), FALSE);
 	}
 
+#if !UE3_RETAIL_TD
 	GCallbackEvent->Register( CALLBACK_PropertySelectionChange, this );
+#endif
+
 }
 
 WxStaticMeshEditor::~WxStaticMeshEditor()
 {
 	SaveDockingLayout();
 
+#if !UE3_RETAIL_TD
 	// Save the preview scene
 	check(ViewportClient);
 	ViewportClient->SaveSettings( GetDockingParentName() );
-
+#endif
 	// Save Window Position.
 	FWindowUtil::SavePosSize( GetDockingParentName(), this );
 
 	if( PropertyWindow != NULL )
 	{
 		UnbindDockingWindow( PropertyWindow );
+#if UE3_RETAIL_TD
+		PropertyWindow->FinalizeValues();
+		PropertyWindow->SetObject(NULL, FALSE, TRUE, FALSE, FALSE);
+#else
 		PropertyWindow->SetObject( NULL, EPropertyWindowFlags::NoFlags );
+#endif
 		PropertyWindow->Destroy();
 		PropertyWindow = NULL;
 	}
@@ -1859,12 +1948,14 @@ WxStaticMeshEditor::~WxStaticMeshEditor()
 	}
 #endif // #if WITH_SIMPLYGON
 
+#if !UE3_RETAIL_TD
 	if( GenerateUVsWindow != NULL )
 	{
 		UnbindDockingWindow( GenerateUVsWindow );
 		GenerateUVsWindow->Destroy();
 		GenerateUVsWindow = NULL;
 	}
+#endif
 
 	GEngine->Client->CloseViewport( ViewportClient->Viewport );
 	ViewportClient->Viewport = NULL;
@@ -1880,11 +1971,13 @@ void WxStaticMeshEditor::SetEditorMesh(UStaticMesh* NewMesh)
 	SetTitle( *FString::Printf(LocalizeSecure(LocalizeUnrealEd("StaticMeshEditorCaption_F"), *StaticMesh->GetPathName())) );
 	this->UpdatePropertyView();
 
+#if !UE3_RETAIL_TD
 	if( GenerateUVsWindow != NULL )
 	{
 		// Let the UV generation window know that we've switched static meshes
 		GenerateUVsWindow->OnStaticMeshChanged();
 	}
+#endif
 
 	// We're switching the mesh out, so make sure the forced LOD settings get reset
 	ViewportClient->StaticMeshComponent->ForcedLodModel = 0;
@@ -1971,7 +2064,11 @@ const INT WxStaticMeshEditor::GetDockingParentVersion() const
  */
 void WxStaticMeshEditor::UpdatePropertyView()
 {
+#if UE3_RETAIL_TD
+	PropertyWindow->SetObject(StaticMesh, TRUE, TRUE, FALSE, FALSE);
+#else
 	PropertyWindow->SetObject( StaticMesh, EPropertyWindowFlags::Sorted );
+#endif
 }
 
 void WxStaticMeshEditor::OnSize( wxSizeEvent& In )
@@ -2342,6 +2439,7 @@ void WxStaticMeshEditor::DecompOptionsClosed()
 	}
 }
 
+#if !UE3_RETAIL_TD
 /** Handle callback events. */
 void WxStaticMeshEditor::Send( ECallbackEventType InType )
 {
@@ -2370,7 +2468,7 @@ void WxStaticMeshEditor::Send( ECallbackEventType InType )
 		}
 	}
 }
-
+#endif
 /**
  * Clears the collision data for the static mesh
  */
@@ -2627,7 +2725,9 @@ void WxStaticMeshEditor::OnRemoveLOD(wxCommandEvent &In)
 
 			StaticMesh->LODModels.Remove(DesiredLOD);
 			StaticMesh->LODInfo.Remove(DesiredLOD);
+#if !UE3_RETAIL_TD
 			StaticMesh->RemoveOptimizationSettings(DesiredLOD);
+#endif
 
 			// Call PEC on the static mesh so it knows it has changed, and so it reinitializes rendering resources
 			// This is necessary when changing any aspect of the mesh that affects how it is exported to Lightmass, since the exported static mesh is cached
@@ -2645,11 +2745,13 @@ void WxStaticMeshEditor::OnRemoveLOD(wxCommandEvent &In)
 			}
 #endif // #if WITH_SIMPLYGON
 
+#if !UE3_RETAIL_TD
 			if( GenerateUVsWindow != NULL )
 			{
 				// Let the UV generation window know that we've removed an LOD
 				GenerateUVsWindow->OnStaticMeshChanged();
 			}
+#endif
 		}
 	}
 }
@@ -2684,15 +2786,21 @@ void WxStaticMeshEditor::OnGenerateLOD( wxCommandEvent& In )
 					{
 						StaticMesh->LODDistanceRatio = 1.0f;
 						StaticMesh->LODMaxRange = ViewDistance;
+#if UE3_RETAIL_TD
+						PropertyWindow->RefreshObject(StaticMesh);
+#else
 						PropertyWindow->Rebuild();
+#endif
 					}
 
 					UpdateToolbars();
+#if !UE3_RETAIL_TD
 					if( GenerateUVsWindow != NULL )
 					{
 						// Let the UV generation window know that we've added a new LOD
 						GenerateUVsWindow->OnStaticMeshChanged();
 					}
+#endif
 				}
 				GWarn->EndSlowTask();
 				if ( MeshSimplificationWindow )
@@ -2706,6 +2814,7 @@ void WxStaticMeshEditor::OnGenerateLOD( wxCommandEvent& In )
 #endif // #if WITH_SIMPLYGON
 }
 
+#if !UE3_RETAIL_TD
 /** Event for exporting the light map channel of a static mesh to an intermediate file for Max/Maya */
 void WxStaticMeshEditor::OnExportLightmapMesh( wxCommandEvent& In, UBOOL IsFBX )
 {
@@ -2772,6 +2881,7 @@ void WxStaticMeshEditor::OnImportLightmapMeshFBX( wxCommandEvent& In )
 }
 #endif // WITH_FBX
 
+#endif
 /** Change the mesh the editor is viewing. */
 void WxStaticMeshEditor::OnChangeMesh( wxCommandEvent& In )
 {
@@ -2783,6 +2893,7 @@ void WxStaticMeshEditor::OnChangeMesh( wxCommandEvent& In )
 	}
 }
 
+#if !UE3_RETAIL_TD
 /** If there are any elements w/ 0 triangles remove them. */
 void WxStaticMeshEditor::OnRemoveZeroTriangleElements( wxCommandEvent& In )
 {
@@ -2799,20 +2910,112 @@ void WxStaticMeshEditor::OnRemoveZeroTriangleElements( wxCommandEvent& In )
 		PropertyWindow->Rebuild();
 	}
 }
+#endif
+
+#if UE3_RETAIL_TD
+namespace
+{
+	class WxDlgGenerateUVOptions : public wxDialog
+	{
+		const UStaticMesh& StaticMesh;
+		wxChoice* LODChoice;
+		wxChoice* ChannelChoice;
+		wxTextCtrl* StretchEdit;
+
+		void OnLODChanged(wxCommandEvent&)
+		{
+			RefreshChannels();
+		}
+
+		void RefreshChannels()
+		{
+			ChannelChoice->Clear();
+			const UINT NumUVs = StaticMesh.LODModels(LODChoice->GetSelection()).VertexBuffer.GetNumTexCoords();
+			const UINT NumChoices = Min<UINT>(NumUVs + 1, D3D9MeshUtilities::MaxUVChannels);
+			for (UINT Channel = 0; Channel < NumChoices; ++Channel)
+			{
+				ChannelChoice->Append(*FString::Printf(TEXT("%u"), Channel));
+			}
+			ChannelChoice->SetSelection(0);
+		}
+
+	public:
+		WxDlgGenerateUVOptions(wxWindow* Parent, const UStaticMesh& InStaticMesh)
+			: wxDialog(Parent, wxID_ANY, wxString(*LocalizeUnrealEd("GenerateUVsTitle")), wxDefaultPosition)
+			, StaticMesh(InStaticMesh)
+		{
+			LODChoice = new wxChoice(this, wxID_ANY);
+			ChannelChoice = new wxChoice(this, wxID_ANY);
+			StretchEdit = new wxTextCtrl(this, wxID_ANY, *FString::Printf(TEXT("%f"), 0.9f));
+			for (INT LODIndex = 0; LODIndex < StaticMesh.LODModels.Num(); ++LODIndex)
+			{
+				LODChoice->Append(*FString::Printf(TEXT("%d"), LODIndex));
+			}
+			LODChoice->SetSelection(0);
+			RefreshChannels();
+			Connect(LODChoice->GetId(), wxEVT_COMMAND_CHOICE_SELECTED,
+				wxCommandEventHandler(WxDlgGenerateUVOptions::OnLODChanged));
+
+			wxFlexGridSizer* Options = new wxFlexGridSizer(2, 6, 8);
+			Options->AddGrowableCol(1);
+			Options->Add(new wxStaticText(this, wxID_ANY, *LocalizeUnrealEd("LODChooseText")), 0, wxALIGN_CENTER_VERTICAL);
+			Options->Add(LODChoice, 1, wxEXPAND);
+			Options->Add(new wxStaticText(this, wxID_ANY, *LocalizeUnrealEd("UVChannelText")), 0, wxALIGN_CENTER_VERTICAL);
+			Options->Add(ChannelChoice, 1, wxEXPAND);
+			Options->Add(new wxStaticText(this, wxID_ANY, *LocalizeUnrealEd("MaxUVStretchingText")), 0, wxALIGN_CENTER_VERTICAL);
+			Options->Add(StretchEdit, 1, wxEXPAND);
+
+			wxBoxSizer* Layout = new wxBoxSizer(wxVERTICAL);
+			Layout->Add(Options, 1, wxEXPAND | wxALL, 8);
+			Layout->Add(CreateSeparatedButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
+			SetSizerAndFit(Layout);
+			CentreOnParent();
+		}
+
+		INT GetLODIndex() const { return LODChoice->GetSelection(); }
+		INT GetUVChannel() const { return ChannelChoice->GetSelection(); }
+		FLOAT GetMaxStretch() const { return appAtof(StretchEdit->GetValue()); }
+	};
+}
+#endif
 
 /** Event for generating UVs */
 void WxStaticMeshEditor::OnGenerateUVs( wxCommandEvent& In )
 {
+#if UE3_RETAIL_TD
+	if (StaticMesh->LODModels.Num() == 0)
+	{
+		return;
+	}
+
+	WxDlgGenerateUVOptions Options(this, *StaticMesh);
+	if (Options.ShowModal() == wxID_OK)
+	{
+		FLOAT MaxStretch = Options.GetMaxStretch();
+		UINT NumCharts = 0;
+		if (D3D9MeshUtilities::GenerateUVs(StaticMesh, Options.GetLODIndex(), Options.GetUVChannel(),
+			MaxStretch, NumCharts))
+		{
+			UpdateToolbars();
+			InvalidateViewport();
+			appMsgf(AMT_OK, LocalizeSecure(LocalizeUnrealEd("UVGenerationSuccessful"), MaxStretch, NumCharts));
+		}
+	}
+#else
 	// Make sure the Generate UVs window is visible
 	if( GenerateUVsWindow != NULL )
 	{
 		ShowDockingWindow( GenerateUVsWindow, TRUE );
 	}
+#endif
 }
 
 
 void WxStaticMeshEditor::OnImportMeshLOD( wxCommandEvent& In )
 {
+#if UE3_RETAIL_TD
+	const FString ExtensionStr(TEXT("ASE files|*.ase"));
+#else
 	FString ExtensionStr;
 #if WITH_ACTORX
 	ExtensionStr += TEXT("ASE files|*.ase|");
@@ -2821,6 +3024,7 @@ void WxStaticMeshEditor::OnImportMeshLOD( wxCommandEvent& In )
 	ExtensionStr += TEXT("FBX files|*.fbx|");
 #endif
 	ExtensionStr += TEXT("All files|*.*");
+#endif
 
 	WxFileDialog ImportFileDialog( this, 
 		*LocalizeUnrealEd("ImportMeshLOD"), 
@@ -2846,7 +3050,8 @@ void WxStaticMeshEditor::OnImportMeshLOD( wxCommandEvent& In )
 		else
 		{
 			FFilename Filename = (const TCHAR*)ImportFilePaths[0];
-			GApp->LastDir[LD_GENERIC_IMPORT] = Filename.GetPath(); // Save path as default for next time.
+#if !UE3_RETAIL_TD
+			GApp->LastDir[LD_GENERIC_IMPORT] = Filename.GetPath();
 
 #if WITH_FBX
 			// Check the file extension for ASE/FBX switch. Anything that isn't .FBX is considered a .ASE file.
@@ -2953,6 +3158,37 @@ void WxStaticMeshEditor::OnImportMeshLOD( wxCommandEvent& In )
 				appMsgf( AMT_OK, *LocalizeUnrealEd("Error_ActorXDeprecated") );
 #endif
 			}
+#else
+			TArray<FString> LODStrings;
+			FillOutLODAlterationStrings(LODStrings);
+
+			WxDlgGenericComboEntry Dialog;
+			if (Dialog.ShowModal(TEXT("ChooseLODLevel"), TEXT("LODLevel:"), LODStrings, 0, TRUE) == wxID_OK)
+			{
+				const INT DesiredLOD = Dialog.GetComboBox().GetSelection() + 1;
+				if (DesiredLOD > 0)
+				{
+					GApp->LastDir[LD_GENERIC_IMPORT] = Filename.GetPath();
+					FString Data;
+					if (appLoadFileToString(Data, *Filename))
+					{
+						const TCHAR* Buffer = *Data;
+						debugf(TEXT("LOD %d loading (%x)"), DesiredLOD, (PTRINT)&DesiredLOD);
+
+						UFactory* StaticMeshFactory = ConstructObject<UFactory>(UE3::RetailEditor::StaticClassStaticMeshFactory());
+						UStaticMesh* Imported = (UStaticMesh*)StaticMeshFactory->FactoryCreateText(
+							UStaticMesh::StaticClass(), UObject::GetTransientPackage(), NAME_None, 0,
+							NULL, TEXT("ASE"), Buffer, Buffer + Data.Len(), GWarn);
+
+						debugf(TEXT("LOD %d loaded"), DesiredLOD);
+						BuildStaticMeshLOD(Imported, DesiredLOD);
+						StaticMesh->MarkPackageDirty();
+						UpdateToolbars();
+						appMsgf(AMT_OK, LocalizeSecure(LocalizeUnrealEd("LODImportSuccessful"), DesiredLOD));
+					}
+				}
+			}
+#endif
 		}
 
 	}
@@ -2964,6 +3200,31 @@ void WxStaticMeshEditor::BuildStaticMeshLOD(UStaticMesh* TempStaticMesh, INT Des
 	// Extract data to LOD
 	if(TempStaticMesh)
 	{
+#if UE3_RETAIL_TD
+		FStaticMeshComponentReattachContext ComponentReattachContext(StaticMesh);
+		if (DesiredLOD < StaticMesh->LODModels.Num())
+		{
+			FStaticMeshRenderData& LOD = StaticMesh->LODModels(DesiredLOD);
+			LOD.ReleaseResources();
+			LOD.PositionVertexBuffer.CleanUp();
+			LOD.VertexBuffer.CleanUp();
+			LOD = TempStaticMesh->LODModels(0);
+		}
+		else
+		{
+			while (StaticMesh->LODModels.Num() < DesiredLOD)
+			{
+				new(StaticMesh->LODModels) FStaticMeshRenderData();
+			}
+			while (StaticMesh->LODInfo.Num() <= DesiredLOD)
+			{
+				StaticMesh->LODInfo.AddZeroed();
+			}
+			StaticMesh->LODInfo(DesiredLOD) = FStaticMeshLODInfo();
+			FStaticMeshRenderData* LOD = new(StaticMesh->LODModels) FStaticMeshRenderData();
+			*LOD = TempStaticMesh->LODModels(0);
+		}
+#else
 		// Save off LOD0 element info in case we're copying over LOD0
 		TArray<FStaticMeshElement*> SavedElements;
 		FStaticMeshRenderData& LODRenderData = StaticMesh->LODModels(0);
@@ -3029,7 +3290,7 @@ void WxStaticMeshEditor::BuildStaticMeshLOD(UStaticMesh* TempStaticMesh, INT Des
 			delete SavedElements(ElementIdx);
 		}
 
-		// Rebuild the static mesh.
+#endif
 		StaticMesh->Build();
 	}
 }
@@ -3071,12 +3332,14 @@ void WxStaticMeshEditor::UpdateToolbars()
 
 
 /** 
-* Updates NumTriangles, NumVertices and NumUVChannels for the given LOD 
+* Updates the displayed statistics for the selected LOD. 
 */
 void WxStaticMeshEditor::UpdateLODStats(INT CurrentLOD) 
 {
 	NumTriangles = 0;
+#if !UE3_RETAIL_TD
 	NumVertices = 0;
+#endif
 	NumUVChannels = 0;
 
 	if( StaticMesh->LODModels.Num() > 0 )
@@ -3087,7 +3350,9 @@ void WxStaticMeshEditor::UpdateLODStats(INT CurrentLOD)
 
 		NumTriangles = LODModel->IndexBuffer.Indices.Num() / 3;
 
+#if !UE3_RETAIL_TD
 		NumVertices = LODModel->NumVertices;
+#endif
 
 		NumUVChannels = LODModel->VertexBuffer.GetNumTexCoords();
 	}
@@ -3434,7 +3699,11 @@ static FLOAT SMTriArea(const FStaticMeshTriangle& Tri)
 }
 
 /** Util for doing work of clipping mesh against hull and generating new faces. */
-void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
+#if UE3_RETAIL_TD
+static void ClipMeshWithHull(const FStaticMeshTriangle* SourceTriangles, INT SourceCount,
+#else
+static void ClipMeshWithHull(const TArray<FClipSMTriangle>& StaticMeshTriangles,
+#endif
 						const TArray<FPlane>& HullPlanes,
 						const TArray<INT>& InNeighbours,
 						INT InteriorMatIndex,
@@ -3453,7 +3722,13 @@ void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
 	HullPlanePolys.AddZeroed(HullPlanes.Num());
 
 	// Clip the input triangles against each of the hull's bounding planes.
+#if UE3_RETAIL_TD
+	OutExteriorTris.Empty(SourceCount);
+	OutExteriorTris.Add(SourceCount);
+	appMemcpy(OutExteriorTris.GetData(), SourceTriangles, SourceCount * sizeof(FStaticMeshTriangle));
+#else
 	TArray<FClipSMTriangle> ClippedExteriorTriangles = StaticMeshTriangles;
+#endif
 	for(INT PlaneIdx=0; PlaneIdx<HullPlanes.Num(); PlaneIdx++)
 	{
 		FPlane SplitPlane = HullPlanes(PlaneIdx);
@@ -3461,17 +3736,29 @@ void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
 		// Clip exterior triangles with plane
 		{
 			TArray<FUtilEdge3D> TempEdges;
+#if UE3_RETAIL_TD
+			TArray<FStaticMeshTriangle> NewClippedExteriorTriangles;
+			ClipMeshWithPlane(NewClippedExteriorTriangles, TempEdges, OutExteriorTris.GetData(),
+				OutExteriorTris.Num(), SplitPlane);
+			Exchange(OutExteriorTris, NewClippedExteriorTriangles);
+#else
 			TArray<FClipSMTriangle> NewClippedExteriorTriangles;
 			// Clip graphics triangles to plane - accumulate edges from both sets of clipping
 			ClipMeshWithPlane(NewClippedExteriorTriangles, TempEdges, ClippedExteriorTriangles, SplitPlane);
 			// Now update ClippedExteriorTriangles to be this set of triangles and repeat.
 			ClippedExteriorTriangles = NewClippedExteriorTriangles;
+#endif
 		}
 
 		// Going to generate some new interior polys now, based on edges generated by clipping original full mesh
 		TArray<FUtilEdge3D> ClipEdges;
+#if UE3_RETAIL_TD
+		TArray<FStaticMeshTriangle> TempTris;
+		ClipMeshWithPlane(TempTris, ClipEdges, SourceTriangles, SourceCount, SplitPlane);
+#else
 		TArray<FClipSMTriangle> TempTris;
 		ClipMeshWithPlane(TempTris, ClipEdges, StaticMeshTriangles, SplitPlane);
+#endif
 
 		// Project edges generate by clipping plane into 2D
 		TArray<FUtilEdge2D> Edges2D;
@@ -3491,13 +3778,14 @@ void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// Remove the redundant exterior triangles.
 	RemoveRedundantTriangles(ClippedExteriorTriangles);
 
 	// Convert the clipped exterior triangles into raw static mesh triangles.
 	OutExteriorTris.Empty();
 	GetRawStaticMeshTrianglesFromClipped(OutExteriorTris, ClippedExteriorTriangles);
-
+#endif
 
 	// Interior tris starts empty.
 	OutInteriorTris.Empty();
@@ -3513,6 +3801,20 @@ void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
 
 			for(INT PolyIdx=0; PolyIdx<PolySet.Polys.Num(); PolyIdx++)
 			{
+#if UE3_RETAIL_TD
+				TArray<FUtilTri2D> InteriorTriangles;
+				TriangulatePoly(InteriorTriangles, PolySet.Polys(PolyIdx));
+				GeneratePolyUVs(InteriorTriangles);
+				for (INT Index = 0; Index < InteriorTriangles.Num(); ++Index)
+				{
+					FStaticMeshTriangle Triangle = Transform2DTriangleToSMTriangle(
+						InteriorTriangles(Index), PolySet.PolyToWorld);
+					Triangle.MaterialIndex = InteriorMatIndex;
+					Triangle.NumUVs = SourceTriangles[0].NumUVs;
+					OutInteriorTris.AddItem(Triangle);
+					TotalPolyArea += SMTriArea(Triangle);
+				}
+#else
 				// Generate UVs for the 2D polygon.
 				FUtilPoly2D InteriorPolygon2D = PolySet.Polys(PolyIdx);
 				GeneratePolyUVs(InteriorPolygon2D);
@@ -3536,6 +3838,7 @@ void ClipMeshWithHull(	const TArray<FClipSMTriangle>& StaticMeshTriangles,
 					OutInteriorTris.AddItem(Triangle);
 					TotalPolyArea += SMTriArea(Triangle);
 				}
+#endif
 			}
 
 			// Remove neighbours that have no graphics polys
@@ -3581,8 +3884,12 @@ void WxStaticMeshEditor::SliceMesh()
 
 	// Make sure the property window applies pending changes *before* we go and create the new mesh.  Otherwise,
 	// when we switch to viewing the new mesh afterwards, the changes would be applied unexpectedly (crash!)
+#if UE3_RETAIL_TD
+	PropertyWindow->FinalizeValues();
+#else
 	PropertyWindow->FlushLastFocused();
 	PropertyWindow->ClearLastFocused();
+#endif
 
 
 	UFracturedStaticMesh* ExistingFracturedMesh = Cast<UFracturedStaticMesh>(StaticMesh);
@@ -3644,6 +3951,9 @@ void WxStaticMeshEditor::SliceMesh()
 	FLOAT BackupChunkLinVel = 0.f;
 	FLOAT BackupChunkAngVel = 0.f;
 	FLOAT BackupChunkLinHorizontalScale = 0.f;
+#if UE3_RETAIL_TD
+	FLOAT BackupExplosionVelScale = 0.f;
+#endif
 	UBOOL bBackupCompositeChunksExplodeOnImpact = FALSE;
 	UBOOL bBackupFixIsolatedChunks = FALSE;
 	UBOOL bBackupAlwaysBreakOffIsolatedIslands = FALSE;
@@ -3668,32 +3978,49 @@ void WxStaticMeshEditor::SliceMesh()
 	if(ExistingFracturedMesh)
 	{
 		BackupFragmentDestroyEffect = ExistingFracturedMesh->FragmentDestroyEffect;
+#if !UE3_RETAIL_TD
 		BackupFragmentDestroyEffects = ExistingFracturedMesh->FragmentDestroyEffects;
+#endif
 		BackupFragmentDestroyEffectScale = ExistingFracturedMesh->FragmentDestroyEffectScale;
 		BackupFragmentHealthScale = ExistingFracturedMesh->FragmentHealthScale;
+#if !UE3_RETAIL_TD
 		BackupFragmentMinHealth = ExistingFracturedMesh->FragmentMinHealth;
 		BackupFragmentMaxHealth = ExistingFracturedMesh->FragmentMaxHealth;
 		bBackupUniformFragmentHealth = ExistingFracturedMesh->bUniformFragmentHealth;
+#endif
 		BackupChunkLinVel = ExistingFracturedMesh->ChunkLinVel;
 		BackupChunkAngVel = ExistingFracturedMesh->ChunkAngVel;
 		BackupChunkLinHorizontalScale = ExistingFracturedMesh->ChunkLinHorizontalScale;
+#if UE3_RETAIL_TD
+		BackupExplosionVelScale = ExistingFracturedMesh->ExplosionVelScale;
+#endif
 		bBackupCompositeChunksExplodeOnImpact = ExistingFracturedMesh->bCompositeChunksExplodeOnImpact;
 		bBackupFixIsolatedChunks = ExistingFracturedMesh->bFixIsolatedChunks;
+#if !UE3_RETAIL_TD
 		bBackupAlwaysBreakOffIsolatedIslands = ExistingFracturedMesh->bAlwaysBreakOffIsolatedIslands;
+#endif
 		BackupMinConnectionSupportArea = ExistingFracturedMesh->MinConnectionSupportArea;
+#if !UE3_RETAIL_TD
 		BackupNormalChanceOfPhysicsChunk = ExistingFracturedMesh->NormalChanceOfPhysicsChunk;
 		BackupExplosionChanceOfPhysicsChunk = ExistingFracturedMesh->ExplosionChanceOfPhysicsChunk;
 		BackupNormalPhysicsChunkScaleMinMax = FVector2D(ExistingFracturedMesh->NormalPhysicsChunkScaleMin, ExistingFracturedMesh->NormalPhysicsChunkScaleMax);
 		BackupExplosionPhysicsChunkScaleMinMax = FVector2D(ExistingFracturedMesh->ExplosionPhysicsChunkScaleMin, ExistingFracturedMesh->ExplosionPhysicsChunkScaleMax);
+#endif
 		BackupPlaneBias = ExistingFracturedMesh->PlaneBias;
+#if !UE3_RETAIL_TD
 		bBackupSliceUsingCoreCollision = ExistingFracturedMesh->bSliceUsingCoreCollision;
+#endif
 
+#if !UE3_RETAIL_TD
 		BackupDynamicOutsideMaterial = ExistingFracturedMesh->DynamicOutsideMaterial;
 		BackupLoseChunkOutsideMaterial = ExistingFracturedMesh->LoseChunkOutsideMaterial;
 		BackupOutsideMaterialIndex = ExistingFracturedMesh->OutsideMaterialIndex;
+#endif
 		
 		BackupCoreOffset = ExistingFracturedMesh->CoreMeshOffset;
+#if !UE3_RETAIL_TD
 		BackupCoreRotation = ExistingFracturedMesh->CoreMeshRotation;
+#endif
 		BackupCoreScale3D = ExistingFracturedMesh->CoreMeshScale3D;
 		BackupCoreScale = ExistingFracturedMesh->CoreMeshScale;
 
@@ -3707,9 +4034,19 @@ void WxStaticMeshEditor::SliceMesh()
 		// Need to re-attach all components using this mesh after this
 		FStaticMeshComponentReattachContext ComponentReattachContext(ExistingFracturedMesh);
 
-		// Source of existing static mesh triangles.
+#if UE3_RETAIL_TD
+		FlushRenderingCommands();
+		FStaticMeshTriangleBulkData& RawTriangles = SourceMesh->LODModels(0).RawTriangles;
+		const INT SourceTriangleCount = RawTriangles.GetElementCount();
+		if (SourceTriangleCount == 0)
+		{
+			return;
+		}
+		const FStaticMeshTriangle* StaticMeshTriangles = static_cast<const FStaticMeshTriangle*>(RawTriangles.Lock(LOCK_READ_ONLY));
+#else
 		TArray<FClipSMTriangle> StaticMeshTriangles;
 		GetClippableStaticMeshTriangles(StaticMeshTriangles,SourceMesh);
+#endif
 
 		GWarn->BeginSlowTask( *LocalizeUnrealEd("FracturingMesh"), TRUE );
 
@@ -3719,10 +4056,18 @@ void WxStaticMeshEditor::SliceMesh()
 
 		// Find the current max material number
 		INT MaxMatIndex = 0;
+#if UE3_RETAIL_TD
+		for (INT Index = 0; Index < SourceTriangleCount; ++Index)
+		{
+			const FStaticMeshTriangle& Triangle = StaticMeshTriangles[Index];
+			MaxMatIndex = Max(Triangle.MaterialIndex, MaxMatIndex);
+		}
+#else
 		for(INT i=0; i<StaticMeshTriangles.Num(); i++)
 		{
 			MaxMatIndex = Max(StaticMeshTriangles(i).MaterialIndex, MaxMatIndex);
 		}
+#endif
 		const INT InteriorMatIndex = MaxMatIndex + 1;
 
 		// Create a new element for this material
@@ -3733,6 +4078,20 @@ void WxStaticMeshEditor::SliceMesh()
 
 		// Find the convex hulls for the 'core' geometry, if present.
 		TArray<FPlane> CoreConvexPlanes;
+#if UE3_RETAIL_TD
+		if (ExistingFracturedMesh && ExistingFracturedMesh->SourceCoreMesh)
+		{
+			const URB_BodySetup* CoreBody = ExistingFracturedMesh->SourceCoreMesh->BodySetup;
+			if (CoreBody && CoreBody->AggGeom.ConvexElems.Num() == 1)
+			{
+				CoreConvexPlanes = CoreBody->AggGeom.ConvexElems(0).FacePlaneData;
+				for (INT Index = 0; Index < CoreConvexPlanes.Num(); ++Index)
+				{
+					CoreConvexPlanes(Index).W *= ExistingFracturedMesh->CoreMeshScale;
+				}
+			}
+		}
+#else
 		if( bBackupSliceUsingCoreCollision &&
 			ExistingFracturedMesh && 
 			ExistingFracturedMesh->SourceCoreMesh && 
@@ -3755,6 +4114,7 @@ void WxStaticMeshEditor::SliceMesh()
 				}
 			}
 		}
+#endif
 
 		TArray<FRawFragmentInfo> RawFragments; 
 
@@ -3773,7 +4133,12 @@ void WxStaticMeshEditor::SliceMesh()
 			TArray<FStaticMeshTriangle> ExteriorTris, InteriorTris;
 			TArray<INT> NewNeighbours;
 			TArray<FLOAT> NewNeighbourDims;
+#if UE3_RETAIL_TD
+			ClipMeshWithHull(StaticMeshTriangles, SourceTriangleCount, ConvexElem.FacePlaneData, Neighbours,
+				InteriorMatIndex, ExteriorTris, InteriorTris, NewNeighbours, NewNeighbourDims);
+#else
 			ClipMeshWithHull(StaticMeshTriangles, ConvexElem.FacePlaneData, Neighbours, InteriorMatIndex, ExteriorTris, InteriorTris, NewNeighbours, NewNeighbourDims);
+#endif
 
 			// Discard any chunks which have no exterior triangles!
 			if(ExteriorTris.Num() > 0)
@@ -3818,7 +4183,12 @@ void WxStaticMeshEditor::SliceMesh()
 						TArray<FLOAT> ClippedNeighbourDims;
 
 						// Re-clip using this hull - replace old results.
+#if UE3_RETAIL_TD
+						ClipMeshWithHull(StaticMeshTriangles, SourceTriangleCount, ClippedConvexElemPlanes, ClippedElemNeighbours,
+							InteriorMatIndex, ExteriorTris, InteriorTris, ClippedNeighbours, ClippedNeighbourDims);
+#else
 						ClipMeshWithHull(StaticMeshTriangles, ClippedConvexElemPlanes, ClippedElemNeighbours, InteriorMatIndex, ExteriorTris, InteriorTris, ClippedNeighbours, ClippedNeighbourDims);
+#endif
 					}
 				}
 
@@ -3837,7 +4207,11 @@ void WxStaticMeshEditor::SliceMesh()
 											NewNeighbourDims,
 											FractureInfos(ChunkIdx).bCanBeDestroyed, 
 											FractureInfos(ChunkIdx).bRootFragment, 
+#if UE3_RETAIL_TD
+											FALSE,
+#else
 											FractureInfos(ChunkIdx).bNeverSpawnPhysics, 
+#endif
 											ExteriorNormal, 
 											AllTris	);
 				RawFragments.AddItem(RawFrag);
@@ -3850,6 +4224,10 @@ void WxStaticMeshEditor::SliceMesh()
 				FractureChunks(ChunkIdx).NeighbourDims = NewNeighbourDims;
 			}
 		}
+
+#if UE3_RETAIL_TD
+		RawTriangles.Unlock();
+#endif
 
 		// Fix up neighbour tables - currently is working in 'tool' chunks, not final 'graphics' chunks
 		for(INT FragIdx=0; FragIdx<RawFragments.Num(); FragIdx++)
@@ -3897,7 +4275,9 @@ void WxStaticMeshEditor::SliceMesh()
 			FLOAT CoreMeshScale = ExistingFracturedMesh->CoreMeshScale;
 			FVector CoreMeshScale3D = ExistingFracturedMesh->CoreMeshScale3D;
 			FVector CoreMeshOffset = ExistingFracturedMesh->CoreMeshOffset;
+#if !UE3_RETAIL_TD
 			FRotator CoreMeshRotation = ExistingFracturedMesh->CoreMeshRotation;
+#endif
 
 			// Overwrite the existing fractured mesh by creating a new one with the same name
 			NewFracturedMesh = UFracturedStaticMesh::CreateFracturedStaticMesh(
@@ -3913,11 +4293,15 @@ void WxStaticMeshEditor::SliceMesh()
 			// Re-merge the core mesh in.
 			if(CoreMesh)
 			{
+#if UE3_RETAIL_TD
+				DoMergeStaticMesh(CoreMesh, CoreMeshOffset, CoreMeshScale, CoreMeshScale3D);
+#else
 				if (BackupLightMapResolution > 0 && (CoreMesh->LightMapCoordinateIndex <= 0 || CoreMesh->LODModels(0).VertexBuffer.GetNumTexCoords() < 2))
 				{
 					appMsgf( AMT_OK, *FString::Printf(LocalizeSecure(LocalizeUnrealEd("FractureCoreHasInvalidUVs"), *CoreMesh->GetPathName())) );
 				}
 				DoMergeStaticMesh(CoreMesh, CoreMeshOffset, CoreMeshRotation, CoreMeshScale, CoreMeshScale3D);
+#endif
 			}
 
 			// Update the content browser
@@ -3977,34 +4361,51 @@ void WxStaticMeshEditor::SliceMesh()
 			if(bHaveBackupData)
 			{
 				NewFracturedMesh->FragmentDestroyEffect = BackupFragmentDestroyEffect;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->FragmentDestroyEffects = BackupFragmentDestroyEffects;
+#endif
 				NewFracturedMesh->FragmentDestroyEffectScale = BackupFragmentDestroyEffectScale;
 				NewFracturedMesh->FragmentHealthScale = BackupFragmentHealthScale;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->FragmentMinHealth = BackupFragmentMinHealth;
 				NewFracturedMesh->FragmentMaxHealth = BackupFragmentMaxHealth;
 				NewFracturedMesh->bUniformFragmentHealth = bBackupUniformFragmentHealth;
+#endif
 				NewFracturedMesh->ChunkLinVel = BackupChunkLinVel;
 				NewFracturedMesh->ChunkAngVel = BackupChunkAngVel;
 				NewFracturedMesh->ChunkLinHorizontalScale = BackupChunkLinHorizontalScale;
+#if UE3_RETAIL_TD
+				NewFracturedMesh->ExplosionVelScale = BackupExplosionVelScale;
+#endif
 				NewFracturedMesh->bCompositeChunksExplodeOnImpact = bBackupCompositeChunksExplodeOnImpact;
 				NewFracturedMesh->bFixIsolatedChunks = bBackupFixIsolatedChunks;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->bAlwaysBreakOffIsolatedIslands = bBackupAlwaysBreakOffIsolatedIslands;
+#endif
 				NewFracturedMesh->MinConnectionSupportArea = BackupMinConnectionSupportArea;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->NormalChanceOfPhysicsChunk = BackupNormalChanceOfPhysicsChunk;
 				NewFracturedMesh->ExplosionChanceOfPhysicsChunk = BackupExplosionChanceOfPhysicsChunk;
 				NewFracturedMesh->NormalPhysicsChunkScaleMin = BackupNormalPhysicsChunkScaleMinMax.X;
 				NewFracturedMesh->NormalPhysicsChunkScaleMax = BackupNormalPhysicsChunkScaleMinMax.Y;
 				NewFracturedMesh->ExplosionPhysicsChunkScaleMin = BackupExplosionPhysicsChunkScaleMinMax.X;
 				NewFracturedMesh->ExplosionPhysicsChunkScaleMax = BackupExplosionPhysicsChunkScaleMinMax.Y;
+#endif
 				NewFracturedMesh->PlaneBias = BackupPlaneBias;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->bSliceUsingCoreCollision = bBackupSliceUsingCoreCollision;
+#endif
 
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->DynamicOutsideMaterial = BackupDynamicOutsideMaterial;
 				NewFracturedMesh->LoseChunkOutsideMaterial = BackupLoseChunkOutsideMaterial;
 				NewFracturedMesh->OutsideMaterialIndex = BackupOutsideMaterialIndex;
+#endif
 
 				NewFracturedMesh->CoreMeshOffset = BackupCoreOffset;
+#if !UE3_RETAIL_TD
 				NewFracturedMesh->CoreMeshRotation = BackupCoreRotation;
+#endif
 				NewFracturedMesh->CoreMeshScale3D = BackupCoreScale3D;
 				NewFracturedMesh->CoreMeshScale = BackupCoreScale;
 				
@@ -4017,6 +4418,7 @@ void WxStaticMeshEditor::SliceMesh()
 				NewFracturedMesh->LightMapCoordinateIndex = SourceMesh->LightMapCoordinateIndex;
 			}
 			
+#if !UE3_RETAIL_TD
 			// Copy light-map info.
 			if(NewFracturedMesh->LightMapResolution > 0)
 			{
@@ -4031,9 +4433,12 @@ void WxStaticMeshEditor::SliceMesh()
 				D3D9MeshUtilities::GenerateUVs(NewFracturedMesh, 0, NewFracturedMesh->LightMapCoordinateIndex, TRUE, MinChartSpacingPercent, BorderSpacingPercent, bUseMaxStretch, NULL, MaxCharts, MaxStretch );
 			}
 
+#endif
+#if !UE3_RETAIL_TD
 			// Update slicing version number
 			NewFracturedMesh->NonCriticalBuildVersion = FSMNonCriticalBuildVersion;
 			NewFracturedMesh->LicenseeNonCriticalBuildVersion = LicenseeFSMNonCriticalBuildVersion;
+#endif
 		}
 	}
 
@@ -4251,6 +4656,7 @@ WxFractureToolOptions::WxFractureToolOptions( WxStaticMeshEditor* InSME )
 				RootChunkBox->Enable(FALSE);
 				SliderGrid->Add(RootChunkBox, 0, wxGROW|wxALIGN_CENTER_VERTICAL|wxALL, 3);
 
+#if !UE3_RETAIL_TD
 				// NoPhysics
 				wxStaticText* NoPhysText = new wxStaticText( this, wxID_STATIC, *LocalizeUnrealEd("NoPhysChunk"), wxDefaultPosition, wxDefaultSize, 0 );
 				SliderGrid->Add(NoPhysText, 0, wxALIGN_RIGHT|wxALIGN_CENTER_VERTICAL|wxALL|wxADJUST_MINSIZE, 3);
@@ -4258,6 +4664,7 @@ WxFractureToolOptions::WxFractureToolOptions( WxStaticMeshEditor* InSME )
 				NoPhysBox = new wxCheckBox( this, ID_FRAC_CHANGEOPT, TEXT(""), wxDefaultPosition, wxDefaultSize, wxCHK_3STATE );
 				NoPhysBox->Enable(FALSE);
 				SliderGrid->Add(NoPhysBox, 0, wxGROW|wxALIGN_CENTER_VERTICAL|wxALL, 3);
+#endif
 			}
 			ChunkOptSizerH->Add(SliderGrid, 1, wxGROW|wxALL, 3);
 		}
@@ -4342,7 +4749,9 @@ WxFractureToolOptions::WxFractureToolOptions( WxStaticMeshEditor* InSME )
 				ColorModeCombo->Append( *LocalizeUnrealEd("Random") );
 				ColorModeCombo->Append( *LocalizeUnrealEd("SupportChunks") );
 				ColorModeCombo->Append( *LocalizeUnrealEd("DestroyableChunks") );
+#if !UE3_RETAIL_TD
 				ColorModeCombo->Append( *LocalizeUnrealEd("NoPhysChunks") );
+#endif
 				ColorModeCombo->SetSelection(0);
 				SliderGrid->Add(ColorModeCombo, 0, wxGROW|wxALIGN_CENTER_VERTICAL|wxALL, 3);
 
@@ -4541,10 +4950,12 @@ void WxFractureToolOptions::OnColorModeChange( wxCommandEvent& In )
 	{
 		ColorMode = ESCM_DestroyableChunks;
 	}
+#if !UE3_RETAIL_TD
 	else if(NewMode == 3)
 	{
 		ColorMode = ESCM_NoPhysChunks;
 	}
+#endif
 
 	Editor->ViewportClient->Viewport->Invalidate();
 }
@@ -4623,12 +5034,14 @@ void WxFractureToolOptions::OnChunkOptChange( wxCommandEvent& In )
 				Editor->FractureInfos(SelectedChunk).bRootFragment = (RootChunkState == wxCHK_CHECKED) ? TRUE : FALSE;
 			}
 
+#if !UE3_RETAIL_TD
 			wxCheckBoxState NoPhysChunkState = NoPhysBox->Get3StateValue();
 			if(NoPhysChunkState != wxCHK_UNDETERMINED)
 			{
 				Editor->FractureInfos(SelectedChunk).bNeverSpawnPhysics = (NoPhysChunkState == wxCHK_CHECKED) ? TRUE : FALSE;
 			}
 
+#endif
 			// Propagate to actual mesh if possible (if mapping is still present)
 			UFracturedStaticMesh* FracMesh = Cast<UFracturedStaticMesh>(Editor->StaticMesh);
 			if(FracMesh && Editor->FinalToToolMap.Num() != 0)
@@ -4638,7 +5051,9 @@ void WxFractureToolOptions::OnChunkOptChange( wxCommandEvent& In )
 				{
 					FracMesh->SetFragmentDestroyable(FinalChunkIndex, Editor->FractureInfos(SelectedChunk).bCanBeDestroyed);
 					FracMesh->SetIsRootFragment(FinalChunkIndex, Editor->FractureInfos(SelectedChunk).bRootFragment);
+#if !UE3_RETAIL_TD
 					FracMesh->SetIsNoPhysFragment(FinalChunkIndex, Editor->FractureInfos(SelectedChunk).bNeverSpawnPhysics);
+#endif
 				}
 			}
 		}
@@ -4807,7 +5222,12 @@ void WxStaticMeshEditor::BeginAddCore(UBOOL bUseExistingCoreTransform, UStaticMe
 		UFracturedStaticMesh* FracMesh = Cast<UFracturedStaticMesh>(StaticMesh);
 		check(FracMesh);
 		CurrentCoreOffset = FracMesh->CoreMeshOffset;
+#if !UE3_RETAIL_TD
 		CurrentCoreRotation = FracMesh->CoreMeshRotation;
+#endif
+#if UE3_RETAIL_TD
+		CurrentCoreRotation = FRotator(0, 0, 0);
+#endif
 		CurrentCoreScale = FracMesh->CoreMeshScale;
 		CurrentCoreScale3D = FracMesh->CoreMeshScale3D;
 	}
@@ -4827,7 +5247,11 @@ void WxStaticMeshEditor::BeginAddCore(UBOOL bUseExistingCoreTransform, UStaticMe
 	INT NumMaterials = ViewportClient->StaticMeshComponent->StaticMesh->LODInfo(0).Elements.Num();
 	for(INT i=0; i<NumMaterials; i++)
 	{
+#if UE3_RETAIL_TD
+		ViewportClient->StaticMeshComponent->SetMaterial(i, ViewportClient->SolidChunkMaterial);
+#else
 		ViewportClient->StaticMeshComponent->SetMaterial(i, ViewportClient->FracMeshMaterial);
+#endif
 	}
 
 
@@ -4859,7 +5283,11 @@ void WxStaticMeshEditor::AcceptAddCore()
 		return;
 	}
 
+#if UE3_RETAIL_TD
+	DoMergeStaticMesh(PendingCoreMesh, CurrentCoreOffset, CurrentCoreScale, CurrentCoreScale3D);
+#else
 	DoMergeStaticMesh(PendingCoreMesh, CurrentCoreOffset, CurrentCoreRotation, CurrentCoreScale, CurrentCoreScale3D);
+#endif
 
 	CancelAddCore();
 }
@@ -5086,11 +5514,13 @@ FColor WxStaticMeshEditor::GetChunkColor(INT ChunkIndex)
 	{
 		return FractureInfos(ChunkIndex).bCanBeDestroyed ? StaticMeshEditor_FilterTrueColor : StaticMeshEditor_FilterFalseColor;
 	}
+#if !UE3_RETAIL_TD
 	// Colorise no-physics chunks
 	else if(FractureOptions->ColorMode == ESCM_NoPhysChunks)
 	{
 		return FractureInfos(ChunkIndex).bNeverSpawnPhysics ? StaticMeshEditor_FilterTrueColor : StaticMeshEditor_FilterFalseColor;
 	}
+#endif
 	// Fallback case
 	else
 	{
@@ -5141,7 +5571,9 @@ void WxStaticMeshEditor::UpdateChunkUI()
 		{
 			FractureOptions->DestroyableBox->Enable(FALSE);
 			FractureOptions->RootChunkBox->Enable(FALSE);
+#if !UE3_RETAIL_TD
 			FractureOptions->NoPhysBox->Enable(FALSE);
+#endif
 		}
 		// When selecting chunk, update info.
 		else
@@ -5150,7 +5582,9 @@ void WxStaticMeshEditor::UpdateChunkUI()
 			INT SelectedChunk = SelectedChunks(0);
 			wxCheckBoxState DestroyableState = FractureInfos(SelectedChunk).bCanBeDestroyed ? wxCHK_CHECKED : wxCHK_UNCHECKED;
 			wxCheckBoxState RootChunkState = FractureInfos(SelectedChunk).bRootFragment ? wxCHK_CHECKED : wxCHK_UNCHECKED;
+#if !UE3_RETAIL_TD
 			wxCheckBoxState NoPhysChunkState = FractureInfos(SelectedChunk).bNeverSpawnPhysics ? wxCHK_CHECKED : wxCHK_UNCHECKED;
+#endif
 
 			for(INT SelIndex=1; SelIndex<SelectedChunks.Num(); SelIndex++)
 			{
@@ -5167,11 +5601,13 @@ void WxStaticMeshEditor::UpdateChunkUI()
 					RootChunkState = wxCHK_UNDETERMINED;
 				}
 
+#if !UE3_RETAIL_TD
 				wxCheckBoxState ThisNoPhysChunkState = FractureInfos(SelectedChunk).bNeverSpawnPhysics ? wxCHK_CHECKED : wxCHK_UNCHECKED;
 				if(NoPhysChunkState != ThisNoPhysChunkState)
 				{
 					NoPhysChunkState = wxCHK_UNDETERMINED;
 				}
+#endif
 			}
 
 			// Enable and set state on check boxes
@@ -5181,13 +5617,20 @@ void WxStaticMeshEditor::UpdateChunkUI()
 			FractureOptions->RootChunkBox->Enable(TRUE);
 			FractureOptions->RootChunkBox->Set3StateValue(RootChunkState);
 
+#if !UE3_RETAIL_TD
 			FractureOptions->NoPhysBox->Enable(TRUE);
 			FractureOptions->NoPhysBox->Set3StateValue(NoPhysChunkState);
+#endif
 		}
 	}
 }
 
 /** Do the actual merging work. */
+#if UE3_RETAIL_TD
+void WxStaticMeshEditor::DoMergeStaticMesh(UStaticMesh* OtherMesh, const FVector& InOffset, FLOAT InScale, const FVector& InScale3D)
+{
+	MergeStaticMesh(StaticMesh, OtherMesh, InOffset, InScale, InScale3D);
+#else
 void WxStaticMeshEditor::DoMergeStaticMesh(UStaticMesh* OtherMesh, const FVector& InOffset, const FRotator& InRotation, FLOAT InScale, const FVector& InScale3D)
 {
 	FMergeStaticMeshParams Params;
@@ -5196,11 +5639,17 @@ void WxStaticMeshEditor::DoMergeStaticMesh(UStaticMesh* OtherMesh, const FVector
 	Params.ScaleFactor = InScale;
 	Params.ScaleFactor3D = InScale3D;
 	MergeStaticMesh(StaticMesh, OtherMesh, Params);
+#endif
 
 	UpdateToolbars();
 
-	// Update the content browser since the poly count will have changed
+#if UE3_RETAIL_TD
+	WxBrowser* Browser = GUnrealEd->GetBrowserManager()->GetBrowserPane(TEXT("GenericBrowser"));
+	check(Browser);
+	Browser->Update();
+#else
 	GCallbackEvent->Send( FCallbackEventParameters( NULL, CALLBACK_RefreshContentBrowser, CBR_UpdateAssetListUI ) );
+#endif
 
 	//Update the fragment view slider if the fracture tools dialog is open, since the number of fragments may have changed
 	UFracturedStaticMesh* FracturedMesh = Cast<UFracturedStaticMesh>(StaticMesh);
@@ -5264,3 +5713,34 @@ FVector WxFractureToolOptions::GetPlaneBiasFromDialog()
 	return PlaneBias;
 }
 
+
+#if UE3_RETAIL_TD
+#include "RetailAssetEditorLaunch.h"
+
+class UStaticMeshEditorComponent : public UStaticMeshComponent
+{
+	DECLARE_BASE_CLASS(UStaticMeshEditorComponent, UStaticMeshComponent, 0, CASTCLASS_None, UnrealEd)
+	DECLARE_SERIALIZER_AND_DTOR(UStaticMeshEditorComponent)
+	enum { IsIntrinsic = 0 };
+	static void InternalConstructor(void* Memory) { new (static_cast<EInternal*>(Memory)) UStaticMeshEditorComponent; }
+
+	FPointer StaticMeshEditor;
+};
+
+static_assert(sizeof(UStaticMeshEditorComponent) == 0x210);
+static_assert(offsetof(UStaticMeshEditorComponent, StaticMeshEditor) == 0x208);
+IMPLEMENT_CLASS(UStaticMeshEditorComponent);
+
+namespace UE3::RetailUnrealEd
+{
+UClass* StaticClassStaticMeshEditorComponent()
+{
+	return UStaticMeshEditorComponent::StaticClass();
+}
+}
+
+void UE3::RetailUnrealEd::OpenStaticMeshEditor(wxWindow* Parent, UStaticMesh* Mesh)
+{
+	(new WxStaticMeshEditor(Parent, wxID_ANY, Mesh))->Show(TRUE);
+}
+#endif

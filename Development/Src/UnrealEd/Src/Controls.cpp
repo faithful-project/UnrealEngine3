@@ -2,7 +2,14 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailEditorResourceIds.h"
+#else
 #include "UnrealEd.h"
+#endif
+#include <commctrl.h>
+
 #include "Controls.h"
 #include "DlgSelectGroup.h"
 
@@ -112,6 +119,7 @@ void WxToolBar::OnToolEnter( wxCommandEvent& In )
 	WxStatusBar.
 -----------------------------------------------------------------------------*/
 
+#if !UE3_RETAIL_TD
 WxStatusBar::WxStatusBar()
 	: wxStatusBar()
 {
@@ -121,6 +129,8 @@ WxStatusBar::WxStatusBar( wxWindow* parent, wxWindowID id )
 	: wxStatusBar( parent, id )
 {
 }
+
+#endif
 
 /*-----------------------------------------------------------------------------
 	WxTextCtrl.
@@ -147,7 +157,7 @@ void WxTextCtrl::OnChar( wxKeyEvent& In )
 		case WXK_DOWN:
 		case WXK_UP:
 		case WXK_TAB:
-			GetParent()->AddPendingEvent( In );
+			wxPostEvent(GetParent(), In);
 			break;
 
 		default:
@@ -182,6 +192,7 @@ wxDragResult WxTextCtrl::OnData(wxCoord x, wxCoord y, wxDragResult def)
 	return def;
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Constructor
  *
@@ -228,12 +239,32 @@ WxNameTextValidator::WxNameTextValidator( wxString* StorageLocation, DWORD NameV
 }
 
 
+#endif
+
+/** For runtime creation of WxComboBox items */
+IMPLEMENT_DYNAMIC_CLASS(WxComboBox,wxComboBox);
+
 /*-----------------------------------------------------------------------------
 	WxPkgGrpNameCtrl.
 -----------------------------------------------------------------------------*/
 
+namespace PackageGroupControl
+{
+#if UE3_RETAIL_TD
+constexpr wxWindowID Package = UE3::RetailUnrealEd::IDCB_PACKAGE;
+constexpr wxWindowID Group = UE3::RetailUnrealEd::IDEC_GROUP;
+constexpr wxWindowID Browse = UE3::RetailUnrealEd::IDPB_BROWSE;
+constexpr wxWindowID Name = UE3::RetailUnrealEd::IDEC_NAME;
+#else
+constexpr wxWindowID Package = IDCB_PACKAGE;
+constexpr wxWindowID Group = IDEC_GROUP;
+constexpr wxWindowID Browse = IDPB_BROWSE;
+constexpr wxWindowID Name = IDEC_NAME;
+#endif
+}
+
 BEGIN_EVENT_TABLE( WxPkgGrpNameCtrl, wxPanel )
-	EVT_BUTTON( IDPB_BROWSE, WxPkgGrpNameCtrl::OnBrowse )
+	EVT_BUTTON( PackageGroupControl::Browse, WxPkgGrpNameCtrl::OnBrowse )
 END_EVENT_TABLE()
 
 WxPkgGrpNameCtrl::WxPkgGrpNameCtrl( wxWindow* parent, wxWindowID id, wxSizer* InParentSizer, UBOOL bDeferLocalization )
@@ -245,7 +276,7 @@ WxPkgGrpNameCtrl::WxPkgGrpNameCtrl( wxWindow* parent, wxWindowID id, wxSizer* In
 		PkgLabel = new wxStaticText( this,	 wxID_STATIC, TEXT("Package") );
 		FlexGridSizer->Add(PkgLabel, 0, wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL|wxALL|wxADJUST_MINSIZE, 5);
 
-		PkgCombo = new WxComboBox( this, IDCB_PACKAGE, TEXT(""), wxDefaultPosition, wxDefaultSize, 0, NULL, wxCB_DROPDOWN|wxCB_SORT );
+		PkgCombo = new WxComboBox( this, PackageGroupControl::Package, TEXT(""), wxDefaultPosition, wxDefaultSize, 0, NULL, wxCB_DROPDOWN|wxCB_SORT );
 		
 		TArray<FString> PackageFiles = GPackageFileCache->GetPackageFileList();
 		for ( TArray<FString>::TConstIterator PkgIter( PackageFiles ); PkgIter; ++PkgIter )
@@ -261,17 +292,17 @@ WxPkgGrpNameCtrl::WxPkgGrpNameCtrl( wxWindow* parent, wxWindowID id, wxSizer* In
 		GrpLabel = new wxStaticText( this, wxID_STATIC, TEXT("Group") );
 		FlexGridSizer->Add( GrpLabel, 0, wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL|wxALL|wxADJUST_MINSIZE|wxEXPAND, 5 );
 
-		GrpEdit = new wxTextCtrl( this, IDEC_GROUP, TEXT(""), wxDefaultPosition, wxSize(200, -1) );
+		GrpEdit = new wxTextCtrl( this, PackageGroupControl::Group, TEXT(""), wxDefaultPosition, wxSize(200, -1) );
 		FlexGridSizer->Add( GrpEdit, 0, wxGROW|wxALIGN_CENTER_VERTICAL|wxALL, 5 );
 
 		BrowseB.Load( TEXT("Search") );
-		BrowseButton = new WxBitmapButton( this, IDPB_BROWSE, BrowseB, wxDefaultPosition, wxSize(24, -1) );
+		BrowseButton = new WxBitmapButton( this, PackageGroupControl::Browse, BrowseB, wxDefaultPosition, wxSize(24, -1) );
 		FlexGridSizer->Add( BrowseButton, 0, wxALIGN_CENTER_HORIZONTAL|wxALIGN_CENTER_VERTICAL|wxALL, 5 );
 
 		NameLabel = new wxStaticText( this, wxID_STATIC, TEXT("Name"));
 		FlexGridSizer->Add( NameLabel, 0, wxALIGN_LEFT|wxALIGN_CENTER_VERTICAL|wxALL|wxADJUST_MINSIZE|wxEXPAND, 5 );
 
-		NameEdit = new wxTextCtrl( this, IDEC_NAME, TEXT("") );
+		NameEdit = new wxTextCtrl( this, PackageGroupControl::Name, TEXT("") );
 		FlexGridSizer->Add( NameEdit, 0, wxALIGN_LEFT|wxGROW|wxALL, 5 );
 	}
 	if( InParentSizer )
@@ -303,6 +334,7 @@ void WxPkgGrpNameCtrl::OnBrowse( wxCommandEvent& In )
 	}
 }
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	WxPkgGrpNameSbsCtrl.
 -----------------------------------------------------------------------------*/
@@ -391,21 +423,31 @@ void WxPkgGrpNameSbsCtrl::OnBrowse( wxCommandEvent& In )
 	}
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	WxTreeCtrl.
 -----------------------------------------------------------------------------*/
 
 IMPLEMENT_DYNAMIC_CLASS(WxTreeCtrl,wxTreeCtrl)
 
+#if UE3_RETAIL_TD
+BEGIN_EVENT_TABLE(WxTreeCtrl, wxWindow)
+	EVT_RIGHT_DOWN(WxTreeCtrl::OnRightButtonDownCallback)
+END_EVENT_TABLE()
+#endif
+
 WxTreeCtrl::WxTreeCtrl( wxWindow* InParent, wxWindowID InID, wxMenu* InMenu, LONG InStyle )
 :	wxTreeCtrl( InParent, InID, wxDefaultPosition, wxDefaultSize, InStyle ),
-ContextMenu( InMenu ),
-bInSetFocus(FALSE)
+bInSetFocus(FALSE),
+ContextMenu( InMenu )
 {
+#if !UE3_RETAIL_TD
 	Connect(
 		InID,												//	id
 		wxEVT_COMMAND_TREE_ITEM_MENU,						//	event type
 		wxTreeEventHandler(WxTreeCtrl::OnShowContextMenu));
+#endif
 }
 
 WxTreeCtrl::~WxTreeCtrl()
@@ -420,8 +462,9 @@ UBOOL WxTreeCtrl::Create( wxWindow* InParent, wxWindowID InID, wxMenu* InMenu, L
 {
 	ContextMenu = InMenu;
 
-	bool bResult = wxTreeCtrl::Create(InParent, InID,  wxDefaultPosition, wxDefaultSize, style);
+	bool bResult = wxTreeCtrl::Create(InParent, InID, wxDefaultPosition, wxDefaultSize, style);
 
+#if !UE3_RETAIL_TD
 	if ( ContextMenu != NULL )
 	{
 		Connect(
@@ -429,9 +472,9 @@ UBOOL WxTreeCtrl::Create( wxWindow* InParent, wxWindowID InID, wxMenu* InMenu, L
 			wxEVT_COMMAND_TREE_ITEM_MENU,					//	event type
 			wxTreeEventHandler(WxTreeCtrl::OnShowContextMenu));
 	}
+#endif
 
 	return bResult;
-
 }
 
 /**
@@ -444,8 +487,11 @@ UBOOL WxTreeCtrl::Create( wxWindow* InParent, wxWindowID InID, wxMenu* InMenu, L
 void WxTreeCtrl::SortChildren(const wxTreeItemId& item)
 {
     wxCHECK_RET( item.IsOk(), wxT("invalid tree item") );
-	// Just use the default sorting code
-	TreeView_SortChildren(GetHwnd(), item.m_pItem, 0);
+#if UE3_RETAIL_TD
+	::SendMessageW(static_cast<HWND>(GetHandle()), TVM_SORTCHILDREN, FALSE, reinterpret_cast<LPARAM>(item.m_pItem));
+#else
+	TreeView_SortChildren(static_cast<HWND>(GetHandle()), item.m_pItem, 0);
+#endif
 }
 
 /**
@@ -473,6 +519,25 @@ void WxTreeCtrl::SetFocus(void)
 	bInSetFocus = FALSE;
 }
 
+#if UE3_RETAIL_TD
+void WxTreeCtrl::OnRightButtonDownCallback(wxMouseEvent& Event)
+{
+	const wxTreeItemId Item = HitTest(wxPoint(Event.GetX(), Event.GetY()));
+	if (Item.IsOk())
+	{
+		WxTreeObjectWrapper* ItemData = static_cast<WxTreeObjectWrapper*>(GetItemData(Item));
+		if (ItemData)
+		{
+			ShowPopupMenu(ItemData);
+			if (ContextMenu)
+			{
+				return;
+			}
+		}
+	}
+	Event.Skip();
+}
+#else
 void WxTreeCtrl::OnShowContextMenu( wxTreeEvent& Event )
 {
 	if ( ContextMenu != NULL )
@@ -485,6 +550,7 @@ void WxTreeCtrl::OnShowContextMenu( wxTreeEvent& Event )
 		tpm.Show(pt.x, pt.y);
 	}
 }
+#endif
 
 /**
  * Activates the context menu associated with this tree control.
@@ -495,8 +561,12 @@ void WxTreeCtrl::ShowPopupMenu( WxTreeObjectWrapper* ItemData )
 {
 	if ( ContextMenu != NULL )
 	{
-		FTrackPopupMenu tpm( this, ContextMenu );
-		tpm.Show();
+#if UE3_RETAIL_TD
+		FTrackPopupMenu Popup(GetParent(), ContextMenu);
+#else
+		FTrackPopupMenu Popup(this, ContextMenu);
+#endif
+		Popup.Show();
 	}
 }
 
@@ -635,9 +705,6 @@ void WxTreeCtrl::RestoreSelectionExpansionStateRecurse(wxTreeItemId& Item)
 }
 
 
-/** For runtime creation of WxComboBox items */
-IMPLEMENT_DYNAMIC_CLASS(WxComboBox,wxComboBox);
-
 
 /*-----------------------------------------------------------------------------
 WxListView.
@@ -660,6 +727,7 @@ wxString WxListView::GetColumnItemText(long Index, long Column)
 	return ListItem.GetText();
 }
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	WxSpinCtrlReal
 -----------------------------------------------------------------------------*/
@@ -1259,3 +1327,5 @@ wxSize WxSearchControlNextPrev::DoGetBestSize() const
 	wxSize ButtonSize = ButtonNext->GetBestSize();
 	return wxSize( ParentSize.GetWidth() + ButtonSize.GetWidth()*2, ParentSize.GetHeight() );
 } 
+
+#endif

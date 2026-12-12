@@ -2,17 +2,21 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#else
 #include "UnrealEd.h"
 #include "UnFracturedStaticMesh.h"
 
 #if _WINDOWS
 #pragma pack(push,8)
 // Needed for showing balloon messages
-#include <ShellAPI.h>
+#include <shellapi.h>
 #pragma pack(pop)
 #endif
 
 extern INT GEditorIcon;
+#endif
 
 FLOAT UnrealEd_WidgetSize = 0.15f; // Proportion of the viewport the widget should fill
 
@@ -153,212 +157,9 @@ void FUnrealEdUtils::DrawWidget(const FSceneView* View,FPrimitiveDrawInterface* 
 	}
 }
 
-/**
- * Localizes a window and all of its child windows.
- *
- * @param	InWin	The window to localize
- * @param	bOptional	TRUE to skip controls which do not have localized text (otherwise the <?int?bleh.bleh> string is assigned to the label)
- * @param	bFixUnderscores	TRUE to replace & characters with _ characters (workaround for .wxrc loading bug)
- */
-void FLocalizeWindow( wxWindow* InWin, UBOOL bOptional, UBOOL bFixUnderscores )
-{
-	FLocalizeWindowLabel( InWin, bOptional, bFixUnderscores );
-	FLocalizeChildren( InWin, bOptional, bFixUnderscores );
-}
-
-/**
- * Localizes a window Label.
- *
- * @param	InWin		The window to localize.  Must be valid.
- * @param	bOptional	TRUE to skip controls which do not have localized text (otherwise the <?int?bleh.bleh> string is assigned to the label)
- * @param	bFixUnderscores	TRUE to replace & characters with _ characters (workaround for .wxrc loading bug)
- */
-void FLocalizeWindowLabel( wxWindow* InWin, UBOOL bOptional, UBOOL bFixUnderscores )
-{
-	check( InWin );
-	FString label = InWin->GetLabel().c_str();
-	if( label.Len() )
-	{
-		if( bFixUnderscores )
-		{
-			// Replace '&' characters with '_' characters, since they get mangled by
-			// WxWidgets when loading from .xrc files
-			label.ReplaceInline( TEXT( "&" ), TEXT( "_" ) );
-		}
-		FString WindowLabel = Localize( "UnrealEd", TCHAR_TO_ANSI( *label ), GPackage, NULL, bOptional );
-
-		// if bOptional is TRUE, and this control's label isn't localized, WindowLabel should be empty
-		if ( WindowLabel.Len() > 0 || !bOptional )
-		{
-			InWin->SetLabel( *WindowLabel );
-		}
-	}
-}
-
-/**
- * Localizes the child controls within a window, but not the window itself.
- *
- * @param	InWin		The window whose children to localize.  Must be valid.
- * @param	bOptional	TRUE to skip controls which do not have localized text (otherwise the <?int?bleh.bleh> string is assigned to the label)
- * @param	bFixUnderscores	TRUE to replace & characters with _ characters (workaround for .wxrc loading bug)
- */
-void FLocalizeChildren( wxWindow* InWin, UBOOL bOptional, UBOOL bFixUnderscores )
-{
-	wxWindow* child;
-
-    for( wxWindowList::compatibility_iterator node = InWin->GetChildren().GetFirst() ; node ; node = node->GetNext() )
-    {
-        child = node->GetData();
-		FLocalizeWindowLabel( child, bOptional, bFixUnderscores );
-
-		if( child->GetChildren().GetFirst() != NULL )
-		{
-			FLocalizeChildren( child, bOptional, bFixUnderscores );
-		}
-    }
-}
-
-
-
-/*-----------------------------------------------------------------------------
-	FWindowUtil.
------------------------------------------------------------------------------*/
-
-// Returns the width of InA as a percentage in relation to InB.
-FLOAT FWindowUtil::GetWidthPct( const wxRect& InA, const wxRect& InB )
-{
-	check( (FLOAT)InB.GetWidth() );
-	return InA.GetWidth() / (FLOAT)InB.GetWidth();
-}
-
-// Returns the height of InA as a percentage in relation to InB.
-FLOAT FWindowUtil::GetHeightPct( const wxRect& InA, const wxRect& InB )
-{
-	check( (FLOAT)InB.GetHeight() );
-	return InA.GetHeight() / (FLOAT)InB.GetHeight();
-}
-
-// Returns the real client area of this window, minus any toolbars and other docked controls.
-wxRect FWindowUtil::GetClientRect( const wxWindow& InThis, const wxToolBar* InToolBar )
-{
-	wxRect rc = InThis.GetClientRect();
-
-	if( InToolBar )
-	{
-		rc.y += InToolBar->GetClientRect().GetHeight();
-		rc.height -= InToolBar->GetClientRect().GetHeight();
-	}
-
-	return rc;
-}
-
-// Loads the position/size and other information about InWindow from the INI file
-// and applies them.
-
-void FWindowUtil::LoadPosSize( const FString& InName, wxTopLevelWindow* InWindow, INT InX, INT InY, INT InW, INT InH )
-{
-	check( InWindow );
-
-	FString Wk;
-	GConfig->GetString( TEXT("WindowPosManager"), *InName, Wk, GEditorUserSettingsIni );
-
-	TArray<FString> Args;
-	wxRect rc(InX,InY,InW,InH);
-	UBOOL Maximized = FALSE, Minimized = FALSE;
-	if( Wk.ParseIntoArray( &Args, TEXT(","), 0 ) >= 3 )
-	{
-		// Break out the arguments
-
-		INT X = appAtoi( *Args(0) );
-		INT Y = appAtoi( *Args(1) );
-		const INT W = appAtoi( *Args(2) );
-		const INT H = appAtoi( *Args(3) );
-
-		FString MaxName = InName+TEXT("Maximized");
-		FString MinName = InName+TEXT("Minimized");
-		GConfig->GetBool( TEXT("WindowPosManager"), *MaxName, Maximized, GEditorUserSettingsIni );
-		GConfig->GetBool( TEXT("WindowPosManager"), *MinName, Minimized, GEditorUserSettingsIni );
-		
-		// Make sure that the window is going to be on the visible screen
-		const INT Threshold = 20;
-		INT vleft = ::GetSystemMetrics( SM_XVIRTUALSCREEN )-Threshold;
-		INT vtop = ::GetSystemMetrics( SM_YVIRTUALSCREEN )-Threshold;
-		ForceTopLeftPosOffToolbar( vleft, vtop );
-		const INT vright = vleft + ::GetSystemMetrics( SM_CXVIRTUALSCREEN )+Threshold;
-		const INT vbottom = vtop + ::GetSystemMetrics( SM_CYVIRTUALSCREEN )+Threshold;
-
-		if( X < vleft || X >= vright )		X = vleft;
-		if( Y < vtop || Y >= vbottom )		Y = vtop;
-
-		// Set the windows attributes
-
-		rc.SetX( X );
-		rc.SetY( Y );
-		rc.SetWidth( W );
-		rc.SetHeight( H );
-	}
-
-	InWindow->SetSize( rc );
-	if( Maximized )
-	{
-		InWindow->Maximize();
-	}
-	else if( Minimized )
-	{
-		InWindow->Iconize( TRUE );
-	}
-}
-
-/**
-* If vLeft or vTop are under the windows toolbar, they are moved out from under it
-*
-* @param	vLeft			The default left position.
-* @param	vTop			The default top position
-*/
-void FWindowUtil::ForceTopLeftPosOffToolbar( INT& vLeft, INT& vTop )
-{
-	// Get the window's current rectangle ...
-	HWND Desktop = GetDesktopWindow();
-	RECT rcWnd;
-	GetWindowRect( Desktop, &rcWnd );
-
-	// Figure out the best monitor for that window.
-	HMONITOR hBestMonitor = MonitorFromRect( &rcWnd, MONITOR_DEFAULTTONEAREST );
-
-	// Get information about that monitor
-	MONITORINFO MonitorInfo;
-	MonitorInfo.cbSize = sizeof(MonitorInfo);
-	GetMonitorInfo( hBestMonitor, &MonitorInfo);
-
-	// Figure out the work area not covered by taskbar
-	RECT rcWorkArea = MonitorInfo.rcWork;
-
-	vLeft =  ( (vLeft < rcWorkArea.left) && (vLeft >= 0) ) ? rcWorkArea.left : vLeft;
-	vTop =  ( (vTop < rcWorkArea.top)  && (vTop >= 0) ) ? rcWorkArea.top : vTop;
-}
-
-// Saves the position/size and other relevant info about InWindow to the INI file.
-void FWindowUtil::SavePosSize( const FString& InName, const wxTopLevelWindow* InWindow )
-{
-	check( InWindow );
-
-	UBOOL Maximized = InWindow->IsMaximized() ? TRUE: FALSE;
-	UBOOL Minimized = InWindow->IsIconized() ? TRUE: FALSE;
-
-	FString MaxName = InName+TEXT("Maximized");
-	FString MinName = InName+TEXT("Minimized");
-
-	GConfig->SetBool( TEXT("WindowPosManager"), *MaxName, Maximized, GEditorUserSettingsIni );
-	GConfig->SetBool( TEXT("WindowPosManager"), *MinName, Minimized, GEditorUserSettingsIni );
-
-	//If the window is not Maximized or Minimized save position and dimensions of window
-	if( !Minimized && !Maximized )
-	{
-		wxRect rc = InWindow->GetRect();
-		FString Wk = *FString::Printf( TEXT("%d,%d,%d,%d"), rc.GetX(), rc.GetY(), rc.GetWidth(), rc.GetHeight() );
-		GConfig->SetString( TEXT("WindowPosManager"), *InName, *Wk, GEditorUserSettingsIni );
-	}
-}
+#if !UE3_RETAIL_TD
+#include "WindowLocalization.inl"
+#endif
 
 /*-----------------------------------------------------------------------------
 	FTrackPopupMenu.
@@ -382,12 +183,15 @@ void FTrackPopupMenu::Show( INT InX, INT InY )
 		pt = Window->ScreenToClient( wxGetMousePosition() );
 	}
 
+#if !UE3_RETAIL_TD
 	// Prevent context menu from locking cursor within bounds of the window
 	ClipCursor(NULL);
+#endif
 
 	Window->PopupMenu( Menu, pt );
 }
 
+#if !UE3_RETAIL_TD
 /** Util to find currently loaded fractured versions of a particular StaticMesh. */
 TArray<UFracturedStaticMesh*> FindFracturedVersionsOfMesh(UStaticMesh* InMesh)
 {
@@ -537,5 +341,4 @@ void FShowBalloonNotification::DeleteNotification()
 	}
 #endif
 }
-
-
+#endif

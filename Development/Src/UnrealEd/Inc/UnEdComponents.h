@@ -3,6 +3,8 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#pragma once
+
 /**
  * Implements some basic functionality used by all editor viewports.
  */
@@ -52,6 +54,10 @@ public:
 	ESceneDepthPriorityGroup DepthPriorityGroup;
 };
 
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "../../Editor/Inc/UnEdComponents.h"
+#else
 
 /*------------------------------------------------------------------------------
     UEditorComponent
@@ -105,6 +111,8 @@ class UEdModeComponent : public UEditorComponent
 
 	virtual void Draw(const FSceneView* View,FPrimitiveDrawInterface* PDI);
 };
+
+#endif
 
 namespace EditorActorSelectionDefs
 {

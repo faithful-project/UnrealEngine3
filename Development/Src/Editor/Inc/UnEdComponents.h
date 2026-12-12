@@ -6,6 +6,50 @@
 		* Created by Warren Marshall.
 =============================================================================*/
 
+#pragma once
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+
+namespace UE3::RetailUnrealEd { class FEdMode; }
+
+class UEditorComponent : public UPrimitiveComponent
+{
+	DECLARE_CLASS_NOEXPORT(UEditorComponent, UPrimitiveComponent, 0, Editor)
+
+	BITFIELD bDrawGrid:1;
+	BITFIELD bDrawPivot:1;
+	BITFIELD bDrawBaseInfo:1;
+	BITFIELD bDrawWorldBox:1;
+	BITFIELD bDrawColoredOrigin:1;
+	BITFIELD bDrawKillZ:1;
+
+	FColor GridColorHi;
+	FColor GridColorLo;
+	FLOAT PerspectiveGridSize;
+	FColor PivotColor;
+	FLOAT PivotSize;
+	FColor BaseBoxColor;
+
+	void StaticConstructor();
+	virtual void Draw(const FSceneView* View, FPrimitiveDrawInterface* PDI);
+	virtual FViewport* GetViewport() { return NULL; }
+
+private:
+	void DrawBaseInfo(FPrimitiveDrawInterface* PDI);
+	void DrawPivot(const FSceneView* View, FPrimitiveDrawInterface* PDI);
+	void DrawGrid(const FSceneView* View, FPrimitiveDrawInterface* PDI);
+	static void DrawGridSection(INT GridSize, INT LineAxis, INT OffsetAxis, INT AlphaCase,
+		const FSceneView* View, FPrimitiveDrawInterface* PDI);
+};
+
+class UEdModeComponent : public UEditorComponent
+{
+	DECLARE_CLASS_NOEXPORT(UEdModeComponent, UEditorComponent, 0, Editor)
+	friend class UE3::RetailUnrealEd::FEdMode;
+};
+
+#else
+
 /*------------------------------------------------------------------------------
     UEditorComponent.
 ------------------------------------------------------------------------------*/
@@ -59,3 +103,5 @@ class UEdModeComponent : public UEditorComponent
 	virtual void RenderBackground(const FSceneContext& Context,FPrimitiveRenderInterface* PRI);
 	virtual void Render(const FSceneContext& Context,FPrimitiveRenderInterface* PRI);
 };
+
+#endif

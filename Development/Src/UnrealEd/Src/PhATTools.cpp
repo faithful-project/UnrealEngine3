@@ -3,13 +3,38 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailUnrealEdEngine.h"
+#include "RetailEditorOptions.h"
+#include "Properties.h"
+#include "EnginePhysicsClasses.h"
+#include "PreviewScene.h"
+#include "UnEdComponents.h"
+#include "DockingParent.h"
+#include "ResourceIDs.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "PhAT.h"
 #include "EnginePhysicsClasses.h"
 #include "EngineAnimClasses.h"
 #include "ScopedTransaction.h"
+#if !UE3_RETAIL_TD
 #include "PropertyWindow.h"
+#endif
+#if !UE3_RETAIL_TD
 #include "..\..\Launch\Resources\resource.h"
+#endif
+
+void WxPhAT::SetPropertyObject(UObject* Object)
+{
+#if UE3_RETAIL_TD
+	PropertyWindow->SetObject(Object, TRUE, FALSE, TRUE, FALSE);
+#else
+	PropertyWindow->SetObject(Object, EPropertyWindowFlags::ShouldShowCategories);
+#endif
+}
 
 static const FLOAT	PhAT_TranslateSpeed = 0.25f;
 static const FLOAT  PhAT_RotateSpeed = static_cast<FLOAT>( 1.0*(PI/180.0) );
@@ -105,7 +130,9 @@ void WxPhAT::RecalcEntireAsset()
 
 		// Empty current asset data.
 		PhysicsAsset->BodySetup.Empty();
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		PhysicsAsset->BodySetupIndexMap.Empty();
+#endif
 		PhysicsAsset->ConstraintSetup.Empty();
 		PhysicsAsset->DefaultInstance->Bodies.Empty();
 		PhysicsAsset->DefaultInstance->Constraints.Empty();
@@ -182,8 +209,7 @@ void WxPhAT::SetSelectedBody(INT BodyIndex, EKCollisionPrimitiveType PrimitiveTy
 	if(SelectedBodyIndex == INDEX_NONE)
 	{
 		// No bone selected
-		//PropertyWindow->SetObject(PhysicsAsset, true, false, true);
-		PropertyWindow->SetObject(EditorSimOptions, EPropertyWindowFlags::ShouldShowCategories);
+		SetPropertyObject(EditorSimOptions);
 	}
 	else
 	{
@@ -192,11 +218,11 @@ void WxPhAT::SetSelectedBody(INT BodyIndex, EKCollisionPrimitiveType PrimitiveTy
 		// Set properties dialog to display selected bone (or bone instance) info.
 		if(bShowInstanceProps)
 		{
-			PropertyWindow->SetObject(PhysicsAsset->DefaultInstance->Bodies(SelectedBodyIndex), EPropertyWindowFlags::ShouldShowCategories);
+			SetPropertyObject(PhysicsAsset->DefaultInstance->Bodies(SelectedBodyIndex));
 		}
 		else
 		{
-			PropertyWindow->SetObject(PhysicsAsset->BodySetup(SelectedBodyIndex), EPropertyWindowFlags::ShouldShowCategories);
+			SetPropertyObject(PhysicsAsset->BodySetup(SelectedBodyIndex));
 		}
 	}
 
@@ -304,8 +330,7 @@ void WxPhAT::SetSelectedConstraint(INT ConstraintIndex)
 
 	if(SelectedConstraintIndex == INDEX_NONE)
 	{
-		//PropertyWindow->SetObject(PhysicsAsset, true, false, true);
-		PropertyWindow->SetObject(EditorSimOptions, EPropertyWindowFlags::ShouldShowCategories);
+		SetPropertyObject(EditorSimOptions);
 	}
 	else
 	{
@@ -315,11 +340,11 @@ void WxPhAT::SetSelectedConstraint(INT ConstraintIndex)
 		// Show instance or setup properties as desired.
 		if(bShowInstanceProps)
 		{
-			PropertyWindow->SetObject(PhysicsAsset->DefaultInstance->Constraints(SelectedConstraintIndex), EPropertyWindowFlags::ShouldShowCategories);
+			SetPropertyObject(PhysicsAsset->DefaultInstance->Constraints(SelectedConstraintIndex));
 		}
 		else
 		{
-			PropertyWindow->SetObject(PhysicsAsset->ConstraintSetup(SelectedConstraintIndex), EPropertyWindowFlags::ShouldShowCategories);
+			SetPropertyObject(PhysicsAsset->ConstraintSetup(SelectedConstraintIndex));
 		}
 	}	
 
@@ -719,11 +744,21 @@ void WxPhAT::ShowSimOptionsWindow()
 	if(!SimOptionsWindow)
 	{
 		SimOptionsWindow = new WxPropertyWindowFrame;
+#if UE3_RETAIL_TD
+		SimOptionsWindow->Create(this, wxID_ANY, FALSE, this);
+		SimOptionsWindow->SetAllowClose(FALSE);
+#else
 		SimOptionsWindow->Create( this, -1, this );
+#endif
 		SimOptionsWindow->SetSize( 64,64, 350,600 );
 	}
 
+#if UE3_RETAIL_TD
+	SimOptionsWindow->GetPropertyWindow().SetObject(EditorSimOptions, TRUE, FALSE, TRUE, FALSE);
+	SimOptionsWindow->UpdateTitle();
+#else
 	SimOptionsWindow->SetObject( EditorSimOptions, EPropertyWindowFlags::ShouldShowCategories );
+#endif
 	SimOptionsWindow->Show();
 }
 
@@ -744,11 +779,11 @@ void WxPhAT::ToggleInstanceProperties()
 			// Show the per-instance structure or shared setup structure as desired.
 			if(bShowInstanceProps)
 			{
-				PropertyWindow->SetObject(ConInstance, EPropertyWindowFlags::ShouldShowCategories);
+				SetPropertyObject(ConInstance);
 			}
 			else
 			{
-				PropertyWindow->SetObject(ConSetup, EPropertyWindowFlags::ShouldShowCategories);
+				SetPropertyObject(ConSetup);
 			}
 		}
 	}
@@ -762,11 +797,11 @@ void WxPhAT::ToggleInstanceProperties()
 			// Set properties dialog to display selected bone (or bone instance) info.
 			if(bShowInstanceProps)
 			{
-				PropertyWindow->SetObject(BodyInstance, EPropertyWindowFlags::ShouldShowCategories);
+				SetPropertyObject(BodyInstance);
 			}
 			else
 			{
-				PropertyWindow->SetObject(BodySetup, EPropertyWindowFlags::ShouldShowCategories);
+				SetPropertyObject(BodySetup);
 			}
 		}
 	}
@@ -958,7 +993,11 @@ void WxPhAT::Undo()
 	SetSelectedBody(INDEX_NONE, KPT_Unknown, INDEX_NONE);
 	SetSelectedConstraint(INDEX_NONE);
 
+#if UE3_RETAIL_TD
+	GEditor->Exec(TEXT("TRANSACTION UNDO"), *GLog);
+#else
 	GEditor->UndoTransaction();
+#endif
 	PhATViewportClient->Viewport->Invalidate();
 	FillTree();
 }
@@ -971,7 +1010,11 @@ void WxPhAT::Redo()
 	SetSelectedBody(INDEX_NONE, KPT_Unknown, INDEX_NONE);
 	SetSelectedConstraint(INDEX_NONE);
 
+#if UE3_RETAIL_TD
+	GEditor->Exec(TEXT("TRANSACTION REDO"), *GLog);
+#else
 	GEditor->RedoTransaction();
+#endif
 	PhATViewportClient->Viewport->Invalidate();
 	FillTree();
 }
@@ -1960,8 +2003,7 @@ void WxPhAT::ToggleSimulation()
 		EditorSkelComp->WakeRigidBody();
 
 		// Set the properties window to point at the simulation options object.
-		//PropertyWindow->SetObject(PhysicsAsset, true, false, true);
-		PropertyWindow->SetObject(EditorSimOptions, EPropertyWindowFlags::ShouldShowCategories);
+		SetPropertyObject(EditorSimOptions);
 
 		// empty the tree
 		TreeCtrl->DeleteAllItems();
@@ -1978,6 +2020,9 @@ void WxPhAT::ToggleSimulation()
 		check(bTerminated);
 		EditorSkelComp->PhysicsAssetInstance = NULL;
 
+#if UE3_GENERIC_EDITOR
+		PhATViewportClient->PreviewScene.ClearLineBatcher();
+#endif
 		// Force an update of the skeletal mesh to get it back to ref pose
 		EditorSkelComp->UpdateSkelPose();
 		EditorSkelComp->ConditionalUpdateTransform();

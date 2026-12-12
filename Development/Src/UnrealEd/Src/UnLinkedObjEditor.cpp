@@ -3,13 +3,50 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "../../Editor/Inc/EditorViewportInput.h"
+#else
 #include "UnrealEd.h"
-#include "UnLinkedObjEditor.h"
-#include "UnLinkedObjDrawUtils.h"
 #include "PropertyWindow.h"
-#include "EngineSequenceClasses.h"
 
 extern UBOOL GKismetRealtimeDebugging;
+#endif
+#include "UnLinkedObjEditor.h"
+#include "UnLinkedObjDrawUtils.h"
+#include "EngineSequenceClassesProfile.h"
+#include "UnUIKismet.h"
+
+#if UE3_RETAIL_TD
+#define ENABLE_DECLARECLASS_MACRO 1
+#include "UnObjBas.h"
+#undef ENABLE_DECLARECLASS_MACRO
+
+class UObjectEditorViewportInput : public UEditorViewportInput
+{
+public:
+	DECLARE_CLASS(UObjectEditorViewportInput, UEditorViewportInput, CLASS_Transient | CLASS_Config, UnrealEd)
+
+	UBOOL Exec(const TCHAR* Cmd, FOutputDevice& Ar) override
+	{
+		return UInput::Exec(Cmd, Ar);
+	}
+};
+
+#undef DECLARE_CLASS
+#undef DECLARE_ABSTRACT_CLASS
+
+IMPLEMENT_CLASS(UObjectEditorViewportInput);
+static_assert(sizeof(UObjectEditorViewportInput) == 0xe8);
+
+namespace UE3::RetailUnrealEd
+{
+UClass* StaticClassObjectEditorViewportInput()
+{
+	return UObjectEditorViewportInput::StaticClass();
+}
+}
+#endif
 
 const static FLOAT	LinkedObjectEditor_ZoomIncrement = 0.1f;
 const static FLOAT	LinkedObjectEditor_ZoomSpeed = 0.005f;
@@ -22,8 +59,14 @@ const static FLOAT	LinkedObjectEditor_ScrollBorderSpeed = 400.f;
 	FLinkedObjViewportClient
 -----------------------------------------------------------------------------*/
 
-FLinkedObjViewportClient::FLinkedObjViewportClient( FLinkedObjEdNotifyInterface* InEdInterface )
+FLinkedObjViewportClient::FLinkedObjViewportClient( FLinkedObjEdNotifyInterface* InEdInterface, wxWindow* InDialogParent )
+#if UE3_RETAIL_TD
+	: FEditorLevelViewportClient(UObjectEditorViewportInput::StaticClass())
+	, bAlwaysDrawInTick(FALSE)
+	, DialogParent(InDialogParent)
+#else
 	:	bAlwaysDrawInTick( FALSE )
+#endif
 {
 	// No postprocess.
 	ShowFlags			&= ~SHOW_PostProcess;
@@ -64,7 +107,9 @@ FLinkedObjViewportClient::FLinkedObjViewportClient( FLinkedObjEdNotifyInterface*
 	MouseOverObject		= NULL;
 	MouseOverTime		= 0.f;
 	ToolTipDelayMS		= -1;
+#if !UE3_RETAIL_TD
 	GConfig->GetInt( TEXT( "ToolTips" ), TEXT( "DelayInMS" ), ToolTipDelayMS, GEditorUserSettingsIni );
+#endif
 
 	SpecialIndex		= 0;
 	
@@ -75,6 +120,11 @@ FLinkedObjViewportClient::FLinkedObjViewportClient( FLinkedObjEdNotifyInterface*
 	SetRealtime( FALSE );
 
 	CachedRealTime		= 0.f;
+
+#if UE3_RETAIL_TD
+	bInvertMousePan = FALSE;
+	GConfig->GetBool(TEXT("LinkedObjectEditor"), TEXT("InvertMousePan"), bInvertMousePan, GEditorUserSettingsIni);
+#endif
 }
 
 void FLinkedObjViewportClient::Draw(FViewport* Viewport, FCanvas* Canvas)
@@ -173,6 +223,13 @@ UBOOL FLinkedObjViewportClient::InputKey(FViewport* Viewport, INT ControllerId, 
 		Viewport->LockMouseToWindow( FALSE );
 	}
 
+#if UE3_RETAIL_TD
+	if (Input->InputKey(ControllerId, Key, Event, 1.f, FALSE))
+	{
+		return TRUE;
+	}
+#endif
+
 	static EInputEvent LastEvent = IE_Pressed;
 
 	if( Key == KEY_LeftMouseButton )
@@ -217,6 +274,9 @@ UBOOL FLinkedObjViewportClient::InputKey(FViewport* Viewport, INT ControllerId, 
 								EdInterface->AddToSelection( Obj );
 								EdInterface->UpdatePropertyWindow();	
 								EdInterface->DoubleClickedObject( Obj );
+#if UE3_RETAIL_TD
+								UE3::RetailUnrealEd::HandleSequenceObjectDoubleClick(Obj, DialogParent);
+#endif
 								bMouseDown = FALSE;
 								return TRUE;
 							}
@@ -256,7 +316,11 @@ UBOOL FLinkedObjViewportClient::InputKey(FViewport* Viewport, INT ControllerId, 
 							{
 								EdInterface->DoubleClickedConnector( ConnProxy->Connector );
 							}
+#if UE3_RETAIL_TD
+							else
+#else
 							else if( !(GKismetRealtimeDebugging && GEditor->PlayWorld) )
+#endif
 							{
 								bMakingLine = TRUE;
 								NewX = HitX;
@@ -628,7 +692,12 @@ UBOOL FLinkedObjViewportClient::InputKey(FViewport* Viewport, INT ControllerId, 
 							Viewport->Invalidate();
 						}
 					
-						EdInterface->OpenObjectOptionsMenu();
+#if UE3_RETAIL_TD
+						if (!UE3::RetailUnrealEd::ShowSequenceObjectContextMenu(Obj, *EdInterface))
+#endif
+						{
+							EdInterface->OpenObjectOptionsMenu();
+						}
 					}
 				}
 			}
@@ -646,12 +715,14 @@ UBOOL FLinkedObjViewportClient::InputKey(FViewport* Viewport, INT ControllerId, 
 			//Default zooming to center of the viewport
 			FLOAT CenterOfZoomX = Viewport->GetSizeX()*0.5f;
 			FLOAT CenterOfZoomY= Viewport->GetSizeY()*0.5f;
+#if !UE3_RETAIL_TD
 			if (GEditorModeTools().GetCenterZoomAroundCursor())
 			{
 				//center of zoom is now around the mouse
 				CenterOfZoomX = OldMouseX;
 				CenterOfZoomY = OldMouseY;
 			}
+#endif
 			//Old offset
 			const FLOAT ViewCenterX = (CenterOfZoomX - Origin2D.X)/Zoom2D;
 			const FLOAT ViewCenterY = (CenterOfZoomY - Origin2D.Y)/Zoom2D;
@@ -916,6 +987,10 @@ UBOOL FLinkedObjViewportClient::InputAxis(FViewport* Viewport,INT ControllerId,F
 		}
 		else if(bAllowScroll && Viewport->HasMouseCapture())
 		{
+#if UE3_RETAIL_TD
+			const INT DeltaXForScroll = bInvertMousePan ? DeviceDeltaX : -DeviceDeltaX;
+			const INT DeltaYForScroll = bInvertMousePan ? DeviceDeltaY : -DeviceDeltaY;
+#else
 			//Default to using device delta
 			INT DeltaXForScroll;
 			INT DeltaYForScroll;
@@ -940,6 +1015,7 @@ UBOOL FLinkedObjViewportClient::InputAxis(FViewport* Viewport,INT ControllerId,F
 				DeltaXForScroll = -DeviceDeltaX;
 				DeltaYForScroll = -DeviceDeltaY;
 			}
+#endif
 
 			Origin2D.X += DeltaXForScroll;
 			Origin2D.Y += DeltaYForScroll;
@@ -964,6 +1040,7 @@ UBOOL FLinkedObjViewportClient::InputAxis(FViewport* Viewport,INT ControllerId,F
 
 EMouseCursor FLinkedObjViewportClient::GetCursor(FViewport* Viewport,INT X,INT Y)
 {
+#if !UE3_RETAIL_TD
 	UBOOL bLeftDown  = Viewport->KeyState(KEY_LeftMouseButton) ? TRUE : FALSE;
 	UBOOL bRightDown = Viewport->KeyState(KEY_RightMouseButton) ? TRUE : FALSE;
 
@@ -986,6 +1063,7 @@ EMouseCursor FLinkedObjViewportClient::GetCursor(FViewport* Viewport,INT X,INT Y
 		}
 	}
 
+#endif
 	return MC_Arrow;
 }
 
@@ -1029,17 +1107,24 @@ void FLinkedObjViewportClient::UpdateMousePosition(void)
  */
 UBOOL FLinkedObjViewportClient::ShouldCursorBeVisible (void)
 {
+#if !UE3_RETAIL_TD
 	UBOOL bLeftDown  = Viewport->KeyState(KEY_LeftMouseButton) ? TRUE : FALSE;
 	UBOOL bRightDown = Viewport->KeyState(KEY_RightMouseButton) ? TRUE : FALSE;
+#endif
 	UBOOL bCtrlDown = Viewport->KeyState(KEY_LeftControl) || Viewport->KeyState(KEY_RightControl);
 
+#if !UE3_RETAIL_TD
 	const INT SizeX = Viewport->GetSizeX();
 	const INT SizeY = Viewport->GetSizeY();
-
 	UBOOL bInViewport = IsWithin<INT>(OldMouseX, 1, SizeX-1) && IsWithin<INT>(OldMouseY, 1, SizeY-1);
+#endif
 
 	//both mouse button zoom hides mouse as well
+#if UE3_RETAIL_TD
+	const UBOOL bShowMouseOnScroll = !bAllowScroll;
+#else
 	UBOOL bShowMouseOnScroll = (!bAllowScroll) || GEditorModeTools().GetPanMovesCanvas() && (bLeftDown ^ bRightDown) && bInViewport;
+#endif
 	//if scrolling isn't allowed, or we're in "inverted" pan mode, lave the mouse visible
 	UBOOL bHideCursor = !bMakingLine && !bBoxSelecting && !bSpecialDrag && !(bCtrlDown && EdInterface->HaveObjectsSelected()) && !bShowMouseOnScroll;
 
@@ -1200,7 +1285,7 @@ END_EVENT_TABLE()
 WxLinkedObjVCHolder::WxLinkedObjVCHolder( wxWindow* InParent, wxWindowID InID, FLinkedObjEdNotifyInterface* InEdInterface )
 : wxWindow( InParent, InID )
 {
-	LinkedObjVC = new FLinkedObjViewportClient( InEdInterface );
+	LinkedObjVC = new FLinkedObjViewportClient( InEdInterface, InParent );
 	LinkedObjVC->Viewport = GEngine->Client->CreateWindowChildViewport(LinkedObjVC, (HWND)GetHandle());
 	LinkedObjVC->Viewport->CaptureJoystickInput(FALSE);
 }
@@ -1219,6 +1304,7 @@ void WxLinkedObjVCHolder::OnSize( wxSizeEvent& In )
 	::MoveWindow( (HWND)LinkedObjVC->Viewport->GetWindow(), 0, 0, rc.GetWidth(), rc.GetHeight(), 1 );
 }
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	FLinkedObjEdNavigationHistoryData
 -----------------------------------------------------------------------------*/
@@ -2010,3 +2096,4 @@ void WxLinkedObjEd::OnUpdateUIForHistory( wxUpdateUIEvent& InEvent )
 {
 	NavHistory.UpdateUI( InEvent );
 }
+#endif

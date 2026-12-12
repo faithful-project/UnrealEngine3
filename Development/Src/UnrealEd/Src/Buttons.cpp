@@ -2,7 +2,11 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#else
 #include "UnrealEd.h"
+#endif
 
 /*-----------------------------------------------------------------------------
 	WxBitmapButton.
@@ -16,53 +20,83 @@ END_EVENT_TABLE()
 
 WxBitmapButton::WxBitmapButton()
 {
-	bOnRightForward = TRUE;			// Default to TRUE, so forwards right click/button input to the parent
+#if !UE3_RETAIL_TD
+	bOnRightForward = TRUE;
+#endif
 }
 
-WxBitmapButton::WxBitmapButton( wxWindow* InParent, wxWindowID InID, WxBitmap InBitmap, const wxPoint& InPos, const wxSize& InSize, const UBOOL InOnRightForward )
+WxBitmapButton::WxBitmapButton( wxWindow* InParent, wxWindowID InID, WxBitmap InBitmap, const wxPoint& InPos, const wxSize& InSize
+#if !UE3_RETAIL_TD
+	, const UBOOL InOnRightForward
+#endif
+)
 	: wxBitmapButton( InParent, InID, InBitmap, InPos, InSize )
 {
+#if !UE3_RETAIL_TD
 	bOnRightForward = InOnRightForward;
+#endif
 }
 
 WxBitmapButton::~WxBitmapButton()
 {
 }
 
-void WxBitmapButton::Create( wxWindow* InParent, wxWindowID InID, WxBitmap* InBitmap, const wxPoint& InPos, const wxSize& InSize, const UBOOL InOnRightForward )
+void WxBitmapButton::Create( wxWindow* InParent, wxWindowID InID, WxBitmap* InBitmap, const wxPoint& InPos, const wxSize& InSize
+#if !UE3_RETAIL_TD
+	, const UBOOL InOnRightForward
+#endif
+)
 {
 	wxBitmapButton::Create( InParent, InID, *InBitmap, InPos, InSize );
 
+#if !UE3_RETAIL_TD
 	bOnRightForward = InOnRightForward;
+#endif
 }
 
 void WxBitmapButton::OnRightButtonDown( wxMouseEvent& In )
 {
-	// Only forward right click/button input to the parent if specified
-	if (bOnRightForward && GetParent())
+#if !UE3_RETAIL_TD
+	if (!bOnRightForward)
 	{
-		GetParent()->ProcessEvent(In);
+		return;
+	}
+#endif
+	if (GetParent())
+	{
+		GetParent()->GetEventHandler()->ProcessEvent(In);
 	}
 }
 
 void WxBitmapButton::OnRightButtonUp(wxMouseEvent& In)
 {
-	// Only forward right click/button input to the parent if specified
-	if (bOnRightForward && GetParent())
+#if !UE3_RETAIL_TD
+	if (!bOnRightForward)
 	{
-		GetParent()->ProcessEvent(In);
+		return;
+	}
+#endif
+	if (GetParent())
+	{
+		GetParent()->GetEventHandler()->ProcessEvent(In);
 	}
 }
 
 void WxBitmapButton::OnRightClick(wxCommandEvent& In)
 {
-	// Only forward right click/button input to the parent if specified
-	if (bOnRightForward && GetParent())
+#if !UE3_RETAIL_TD
+	if (!bOnRightForward)
 	{
-		GetParent()->ProcessEvent(In);
+		return;
+	}
+#endif
+	if (GetParent())
+	{
+		GetParent()->GetEventHandler()->ProcessEvent(In);
 	}
 }
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	WxMenuButton.
 -----------------------------------------------------------------------------*/
@@ -101,6 +135,8 @@ void WxMenuButton::OnClick( wxCommandEvent &In )
 	PopupMenu( Menu, 0, rc.GetHeight() );
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	FBitmapStateButtonState.
 -----------------------------------------------------------------------------*/
@@ -113,11 +149,18 @@ FBitmapStateButtonState::FBitmapStateButtonState()
 FBitmapStateButtonState::FBitmapStateButtonState( INT InID, wxBitmap* InBitmap )
 {
 	ID = InID;
+#if UE3_RETAIL_TD
+	Bitmap = new wxBitmap(*InBitmap);
+#else
 	Bitmap = InBitmap;
+#endif
 }
 
 FBitmapStateButtonState::~FBitmapStateButtonState()
 {
+#if UE3_RETAIL_TD
+	delete Bitmap;
+#endif
 }
 
 /*-----------------------------------------------------------------------------
@@ -145,7 +188,12 @@ WxBitmapStateButton::WxBitmapStateButton()
  * @param	InCycleOnLeftMouseDown	If TRUE, left mouse down on the button will cycle to the next bitmap state
  */
 WxBitmapStateButton::WxBitmapStateButton( wxWindow* InParent, wxWindow* InMsgTarget, wxWindowID InID, const wxPoint& InPos, const wxSize& InSize, const UBOOL InCycleOnLeftMouseDown, const UBOOL InOnRightForward )
-	: WxBitmapButton( InParent, InID, WxBitmap(8,8), InPos, InSize, InOnRightForward )
+	: WxBitmapButton( InParent, InID, WxBitmap(8,8), InPos, InSize
+#if !UE3_RETAIL_TD
+		, InOnRightForward
+#endif
+	)
+	, CurrentState(NULL)
 {
 	if ( InCycleOnLeftMouseDown )
 	{
@@ -157,7 +205,10 @@ WxBitmapStateButton::WxBitmapStateButton( wxWindow* InParent, wxWindow* InMsgTar
 /** Destruct a WxBitmapStateButton */
 WxBitmapStateButton::~WxBitmapStateButton()
 {
-	States.Empty();
+	for (INT Index = 0; Index < States.Num(); ++Index)
+	{
+		delete States(Index);
+	}
 }
 
 /**
@@ -274,7 +325,9 @@ void WxBitmapCheckButton::CycleState()
 		SetCurrentState( STATE_On );
 }
 
+#if UE3_RETAIL_TD
+IMPLEMENT_DYNAMIC_CLASS(WxBitmapCheckButton, wxBitmapButton);
+#else
 IMPLEMENT_DYNAMIC_CLASS(WxBitmapButton, wxBitmapButton);
 IMPLEMENT_DYNAMIC_CLASS(WxBitmapCheckButton, WxBitmapButton);
-
-
+#endif

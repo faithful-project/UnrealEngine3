@@ -2,12 +2,31 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailEditorModes.h"
+#include "RetailUnrealEdEngine.h"
+#include "../../Editor/Inc/EditorViewportInput.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "MouseDeltaTracker.h"
 #include "DragTool_BoxSelect.h"
 #include "DragTool_Measure.h"
 #include "DragTool_FrustumSelect.h"
 #include "ScopedTransaction.h"
+
+namespace
+{
+FWidget::EWidgetMode GetViewportWidgetMode()
+{
+#if UE3_RETAIL_TD
+	return static_cast<FWidget::EWidgetMode>(UE3::RetailUnrealEd::GEditorModeTools().GetWidgetMode());
+#else
+	return GEditorModeTools().GetWidgetMode();
+#endif
+}
+}
 
 ///////////////////////////////////////////////////////////////////////////////////////////////////////////////////////
 //
@@ -62,7 +81,7 @@ void FMouseDeltaTracker::DetermineCurrentAxis(FEditorLevelViewportClient* InView
 		{
 			InViewportClient->bWidgetAxisControlledByDrag = TRUE;
 
-			switch( GEditorModeTools().GetWidgetMode() )
+			switch( GetViewportWidgetMode() )
 			{
 				case FWidget::WM_Scale:
 					InViewportClient->Widget->SetCurrentAxis( AXIS_XYZ );
@@ -181,7 +200,12 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 	const UBOOL MiddleMouseButtonDown = InViewportClient->Viewport->KeyState(KEY_MiddleMouseButton);
 
 	// Begin transacting.  Give the current editor mode an opportunity to do the transacting.
+#if UE3_RETAIL_TD
+	UE3::RetailUnrealEd::FEdMode* Mode = UE3::RetailUnrealEd::GEditorModeTools().GetCurrentMode();
+	const UBOOL bTransactingHandledByEditorMode = Mode && Mode->StartTracking();
+#else
 	const UBOOL bTransactingHandledByEditorMode = GEditorModeTools().StartTracking();
+#endif
 
 	UBOOL bIsDragging =
 		((ControlDown || ShiftDown) && (LeftMouseButtonDown || RightMouseButtonDown || MiddleMouseButtonDown)) ||
@@ -191,14 +215,14 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 	if (InViewportClient->Widget)
 	{
 		InViewportClient->Widget->SetDragging (bIsDragging);
-		if (GEditorModeTools().GetWidgetMode() == FWidget::WM_Rotate)
+		if (GetViewportWidgetMode() == FWidget::WM_Rotate)
 		{
 			InViewportClient->Invalidate();
 		}
 
 		// If any actor in the selection requires snapping, they all need to be snapped.
 		UBOOL bNeedMovementSnapping = FALSE;
-		for ( FSelectionIterator It( GEditor->GetSelectedActorIterator() ) ; It ; ++It )
+		for ( FSelectionIterator It( *GEditor->GetSelectedActors() ) ; It ; ++It )
 		{
 			AActor* Actor = static_cast<AActor*>( *It );
 			checkSlow( Actor->IsA(AActor::StaticClass()) );
@@ -220,7 +244,7 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 		{
 			TransCount++;
 
-			switch( GEditorModeTools().GetWidgetMode() )
+			switch( GetViewportWidgetMode() )
 			{
 				case FWidget::WM_Translate:
 					BeginTransaction( TEXT("Move Actors (FMDT::ST)") );
@@ -266,7 +290,11 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 			GEditor->GetSelectedActors()->Modify();
 			GEditor->GetSelectedActors()->Select( GWorld->GetBrush() );	
 			// We need to note the selection change so that the pivot location will be updated to the newly selected builder.
+#if UE3_RETAIL_TD
+			GUnrealEd->NoteSelectionChange();
+#else
 			GEditor->NoteSelectionChange();
+#endif
 		}
 		else
 		{
@@ -291,6 +319,7 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 			DragTool = new FDragTool_Measure();
 		}
 	}
+#if !UE3_RETAIL_TD
 	else
 	{
 		// (ALT+CTRL) + LEFT/RIGHT mouse button invokes box selections
@@ -299,6 +328,7 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 			DragTool = new FDragTool_FrustumSelect();
 		}
 	}
+#endif
 
 
 	StartSnapped = Start = StartScreen = FVector( InX, InY, 0 );
@@ -312,7 +342,7 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 	else
 	{
 		// No drag tool is active, so handle snapping.
-		switch( GEditorModeTools().GetWidgetMode() )
+		switch( GetViewportWidgetMode() )
 		{
 			case FWidget::WM_Translate:
 				GEditor->Constraints.Snap( StartSnapped, FVector(GEditor->Constraints.GetGridSize(),GEditor->Constraints.GetGridSize(),GEditor->Constraints.GetGridSize()) );
@@ -344,7 +374,9 @@ void FMouseDeltaTracker::StartTracking(FEditorLevelViewportClient* InViewportCli
 
 	bExternalMovement = FALSE;	//no external movement has occured yet.
 	//reset delta angle
+#if !UE3_RETAIL_TD
 	GEditorModeTools().TotalDeltaRotation = 0;
+#endif
 }
 
 /**
@@ -373,7 +405,12 @@ UBOOL FMouseDeltaTracker::EndTracking(FEditorLevelViewportClient* InViewportClie
 	UBOOL bDidAnythingActuallyChange = FALSE;
 
 	// Stop transacting.  Give the current editor mode an opportunity to do the transacting.
+#if UE3_RETAIL_TD
+	UE3::RetailUnrealEd::FEdMode* Mode = UE3::RetailUnrealEd::GEditorModeTools().GetCurrentMode();
+	const UBOOL bTransactingHandledByEditorMode = Mode && Mode->EndTracking();
+#else
 	const UBOOL bTransactingHandledByEditorMode = GEditorModeTools().EndTracking();
+#endif
 	if( !bTransactingHandledByEditorMode )
 	{
 		if( TransCount > 0 )
@@ -387,7 +424,7 @@ UBOOL FMouseDeltaTracker::EndTracking(FEditorLevelViewportClient* InViewportClie
 	// Don't do this if AddDelta was never called.
 	if( bDidAnythingActuallyChange && bHasReceivedAddDelta )
 	{
-		for ( FSelectionIterator It( GEditor->GetSelectedActorIterator() ) ; It ; ++It )
+		for ( FSelectionIterator It( *GEditor->GetSelectedActors() ) ; It ; ++It )
 		{
 			AActor* Actor = static_cast<AActor*>( *It );
 			checkSlow( Actor->IsA(AActor::StaticClass()) );
@@ -402,6 +439,12 @@ UBOOL FMouseDeltaTracker::EndTracking(FEditorLevelViewportClient* InViewportClie
 		bTrackingTransactionStarted = FALSE;
 	}
 
+#if UE3_RETAIL_TD
+	if (Mode)
+	{
+		Mode->ActorMoveNotify();
+	}
+#else
 	TArray<FEdMode*> ActiveModes; 
 	GEditorModeTools().GetActiveModes( ActiveModes );
 	for( INT ModeIndex = 0; ModeIndex < ActiveModes.Num(); ++ModeIndex )
@@ -409,6 +452,7 @@ UBOOL FMouseDeltaTracker::EndTracking(FEditorLevelViewportClient* InViewportClie
 		// Also notify the current editing modes if they are interested.
 		ActiveModes(ModeIndex)->ActorMoveNotify();
 	}
+#endif
 
 	Start = StartSnapped = StartScreen = End = EndSnapped = EndScreen = FVector(0,0,0);
 	ReductionAmount = FVector(0,0,0);
@@ -422,7 +466,9 @@ UBOOL FMouseDeltaTracker::EndTracking(FEditorLevelViewportClient* InViewportClie
 	}
 
 	//reset delta angle
+#if !UE3_RETAIL_TD
 	GEditorModeTools().TotalDeltaRotation = 0;
+#endif
 
 	// Delete the drag tool if one exists.
 	if( DragTool )
@@ -483,7 +529,7 @@ void FMouseDeltaTracker::AddDelta(FEditorLevelViewportClient* InViewportClient, 
 	{
 		// Affect input delta by the camera speed
 
-		FWidget::EWidgetMode WidgetMode = GEditorModeTools().GetWidgetMode();
+		FWidget::EWidgetMode WidgetMode = GetViewportWidgetMode();
 		UBOOL bIsRotation = (WidgetMode == FWidget::WM_Rotate) || ((WidgetMode == FWidget::WM_TranslateRotateZ) && (InViewportClient->Widget->GetCurrentAxis()==AXIS_XY));
 		if (bIsRotation)
 		{
@@ -506,6 +552,7 @@ void FMouseDeltaTracker::AddDelta(FEditorLevelViewportClient* InViewportClient, 
 				Wk *= Scale;
 			}
 		}
+#if !UE3_RETAIL_TD
 		//if Absolute Translation, and not just moving the camera around
 		else if (InViewportClient->IsUsingAbsoluteTranslation())
 		{
@@ -522,6 +569,7 @@ void FMouseDeltaTracker::AddDelta(FEditorLevelViewportClient* InViewportClient, 
 			FVector TempScale;
 			InViewportClient->Widget->AbsoluteTranslationConvertMouseMovementToAxisMovement(View, InViewportClient, WidgetPosition, MousePosition, Wk, TempRot, TempScale );
 		}
+#endif
 	}
 
 	End += Wk;
@@ -558,7 +606,7 @@ void FMouseDeltaTracker::AddDelta(FEditorLevelViewportClient* InViewportClient, 
 	}
 	else
 	{
-		switch( GEditorModeTools().GetWidgetMode() )
+		switch( GetViewportWidgetMode() )
 		{
 			case FWidget::WM_Translate:
 				GEditor->Constraints.Snap( EndSnapped, FVector(GEditor->Constraints.GetGridSize(),GEditor->Constraints.GetGridSize(),GEditor->Constraints.GetGridSize()) );
@@ -659,7 +707,12 @@ void FMouseDeltaTracker::ConvertMovementDeltaToDragRot(FEditorLevelViewportClien
 
 	if( InViewportClient->Widget->GetCurrentAxis() != AXIS_None )
 	{
-		InViewportClient->Widget->ConvertMouseMovementToAxisMovement( InViewportClient, GEditorModeTools().PivotLocation, InDragDelta, InDrag, InRotation, InScale );
+#if UE3_RETAIL_TD
+		const FVector& Pivot = UE3::RetailUnrealEd::GEditorModeTools().PivotLocation;
+#else
+		const FVector& Pivot = GEditorModeTools().PivotLocation;
+#endif
+		InViewportClient->Widget->ConvertMouseMovementToAxisMovement(InViewportClient, Pivot, InDragDelta, InDrag, InRotation, InScale);
 	}
 	else
 	{
@@ -667,6 +720,7 @@ void FMouseDeltaTracker::ConvertMovementDeltaToDragRot(FEditorLevelViewportClien
 	}
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Absolute Translation conversion from mouse position on the screen to widget axis movement/rotation.
  */
@@ -684,6 +738,7 @@ void FMouseDeltaTracker::AbsoluteTranslationConvertMouseToDragRot(FSceneView* In
 
 	InViewportClient->Widget->AbsoluteTranslationConvertMouseMovementToAxisMovement(InView, InViewportClient, GEditorModeTools().PivotLocation, MousePosition, InDrag, InRotation, InScale );
 }
+#endif
 
 /**
  * Subtracts the specified value from End and EndSnapped.

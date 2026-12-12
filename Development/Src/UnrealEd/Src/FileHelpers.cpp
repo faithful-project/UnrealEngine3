@@ -2,8 +2,70 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+
+#include "RetailEditorFrame.h"
+#include "BusyCursor.h"
+#include "EditorLevelDocument.h"
+#include "FileHelpers.h"
+#include "MRUList.h"
+#include "RetailEditorModes.h"
+#include "RetailUnrealEdEngine.h"
+
+void FEditorFileUtils::LoadMap(const FFilename& Filename)
+{
+	const FScopedBusyCursor BusyCursor;
+	if (GEditor->PlayWorld)
+	{
+		if (!appMsgf(AMT_YesNo, *LocalizeUnrealEd("Prompt_ThisActionWillTerminatePIEContinue")))
+		{
+			return;
+		}
+		GEditor->EndPlayMap();
+	}
+
+	namespace Retail = UE3::RetailUnrealEd;
+	Retail::FEditorModeTools& Modes = Retail::GEditorModeTools();
+	if (Modes.GetCurrentModeID() == Retail::EM_InterpEdit)
+	{
+		Modes.SetCurrentMode(Retail::EM_Default);
+	}
+
+	const TArray<wxWindow*> KismetWindows = GApp->KismetWindows;
+	for (INT Index = 0; Index < KismetWindows.Num(); ++Index)
+	{
+		KismetWindows(Index)->Close(true);
+	}
+
+	GUnrealEd->Exec(*FString::Printf(TEXT("MAP LOAD FILE=\"%s\""), *Filename), *GLog);
+	UE3::EditorLevelDocument::ResetLevelFilenames();
+	UE3::EditorLevelDocument::RegisterLevelFilename(GWorld, Filename);
+	GApp->LastDir[LD_UNR] = Filename.GetPath();
+	GApp->EditorFrame->GetMRUFiles()->AddMRUItem(Filename);
+
+	const FViewportConfig_Data& Config = *GApp->EditorFrame->ViewportConfigData;
+	for (INT Index = 0; Index < ARRAY_COUNT(Config.Viewports); ++Index)
+	{
+		WxLevelViewportWindow* Window = Config.Viewports[Index].ViewportWindow;
+		if (Window && Window->ViewportType != LVT_None)
+		{
+			const FLevelViewportInfo& View = GWorld->EditorViews[Window->ViewportType];
+			Window->ViewLocation = View.CamPosition;
+			Window->ViewRotation = View.CamRotation;
+			Window->OrthoZoom = View.CamOrthoZoom;
+		}
+	}
+
+	GCallbackEvent->Send(CALLBACK_RefreshEditor_AllBrowsers);
+	GEditor->Exec(TEXT("MAP CHECKDEP DONTCLEARMESSAGES"), *GLog);
+	GWarn->MapCheck_ShowConditionally();
+}
+
+#else
+
 #include "UnrealEd.h"
 #include "FileHelpers.h"
+#include "EditorLevelDocument.h"
 #include "LevelUtils.h"
 #include "UnLinkedObjEditor.h"
 #include "Kismet.h"
@@ -21,6 +83,8 @@
 #include "NewMapShared.h"
 #include "NewProjectShared.h"
 #endif	//#if WITH_MANAGED_CODE
+
+using namespace UE3::EditorLevelDocument;
 
 //definition of flag used to do special work when we're attempting to load the "startup map"
 UBOOL FEditorFileUtils::bIsLoadingSimpleStartupMap = FALSE;
@@ -46,65 +110,6 @@ static UBOOL InInterpEditMode()
 	}
 	return FALSE;
 }
-
-/**
- * Maps loaded level packages to the package filenames.
- */
-static TMap<FName, FFilename> LevelFilenames;
-
-static void RegisterLevelFilename(UObject* Object, const FFilename& NewLevelFilename)
-{
-	const FName PackageName(*Object->GetOutermost()->GetName());
-	//debugf(TEXT("RegisterLevelFilename: package %s to name %s"), *PackageName, *NewLevelFilename );
-	FFilename* ExistingFilenamePtr = LevelFilenames.Find( PackageName );
-	if ( ExistingFilenamePtr )
-	{
-		// Update the existing entry with the new filename.
-		*ExistingFilenamePtr = NewLevelFilename;
-	}
-	else
-	{
-		// Set for the first time.
-		LevelFilenames.Set( PackageName, NewLevelFilename );
-	}
-
-	// Mirror the world's filename to UnrealEd's title bar.
-	if ( Object == GWorld )
-	{
-		GApp->EditorFrame->RefreshCaption( &NewLevelFilename );
-	}
-}
-
-///////////////////////////////////////////////////////////////////////////////
-
-static FFilename GetFilename(const FName& PackageName)
-{
-	FFilename* Result = LevelFilenames.Find( PackageName );
-	if ( !Result )
-	{
-		//debugf(TEXT("GetFilename with package %s, returning EMPTY"), *PackageName );
-		return FFilename(TEXT(""));
-	}
-	// Verify that the file still exists, if it does not, reset the level filename
-	else if ( GFileManager->FileSize( **Result ) == INDEX_NONE )
-	{
-		*Result = FFilename(TEXT(""));
-		if ( GWorld && GWorld->GetOutermost()->GetFName() == PackageName )
-		{
-			GApp->EditorFrame->RefreshCaption( Result );
-		}
-	}
-
-	//debugf(TEXT("GetFilename with package %s, returning %s"), *PackageName, **Result );
-	return *Result;
-}
-
-static FFilename GetFilename(UObject* LevelObject)
-{
-	return GetFilename( LevelObject->GetOutermost()->GetFName() );
-}
-
-///////////////////////////////////////////////////////////////////////////////
 
 static const FString& GetDefaultDirectory()
 {
@@ -164,28 +169,6 @@ FString FEditorFileUtils::GetFilterString(EFileInteraction Interaction)
 }
 
 ///////////////////////////////////////////////////////////////////////////////
-
-/**
- * Writes current viewport views into the specified world in preparation for saving.
- */
-static void SaveViewportViews(UWorld* World)
-{
-	// @todo: Support saving and restoring floating viewports with level?
-
-	// Check that this world is GWorld to avoid stomping on the saved views of sub-levels.
-	if ( World == GWorld )
-	{
-		for(INT i=0; i<4; i++)
-		{
-			WxLevelViewportWindow* VC = GApp->EditorFrame->ViewportConfigData->Viewports[i].ViewportWindow;
-			if(VC && (VC->ViewportType != LVT_None))
-			{
-				check(VC->ViewportType >= 0 && VC->ViewportType < 4);
-				World->EditorViews[VC->ViewportType] = FLevelViewportInfo( VC->ViewLocation, VC->ViewRotation, VC->OrthoZoom );	
-			}
-		}
-	}
-}
 
 /**
  * Reads views from the specified world into the current views.
@@ -329,9 +312,24 @@ static UBOOL SaveWorld(UWorld* World,
 		CleanFilename	= PackageName + TEXT(".") + FURL::DefaultMapExt;
 	}
 
-	const FString Directory = OverridePath ? FString(OverridePath) : Path;
-	const FString Filename = FString(FilenamePrefix ? FilenamePrefix : TEXT("")) + CleanFilename;
-	FinalFilename = Directory * Filename;
+	// Optionally override path.
+	if ( OverridePath )
+	{
+		FinalFilename = FString(OverridePath) + PATH_SEPARATOR;
+	}
+	else
+	{
+		FinalFilename = Path + PATH_SEPARATOR;
+	}
+
+	// Apply optional filename prefix.
+	if ( FilenamePrefix )
+	{
+		FinalFilename += FString(FilenamePrefix);
+	}
+
+	// Munge remaining clean filename minus path + extension with path and optional prefix.
+	FinalFilename += CleanFilename;
 
 	// Before doing any work, check to see if 1) the package name is in use by another object; and 2) the file is writable.
 	UBOOL bSuccess = FALSE;
@@ -1931,15 +1929,7 @@ void FEditorFileUtils::NewProjectInteractive()
  */
 void FEditorFileUtils::ResetLevelFilenames()
 {
-	// Empty out any existing filenames.
-	LevelFilenames.Empty();
-
-	// Register a blank filename
-	const FName PackageName(*GWorld->GetOutermost()->GetName());
-	const FFilename EmptyFilename;
-	LevelFilenames.Set( PackageName, EmptyFilename );
-
-	GApp->EditorFrame->RefreshCaption( &EmptyFilename );
+	UE3::EditorLevelDocument::ResetLevelFilenames();
 }
 
 /**
@@ -2910,5 +2900,4 @@ void FEditorFileUtils::LoadSimpleMapAtStartup ()
 	FEditorFileUtils::LoadMap( GetSimpleMapName() );
 //	bIsLoadingSimpleStartupMap = FALSE;
 }
-
-
+#endif

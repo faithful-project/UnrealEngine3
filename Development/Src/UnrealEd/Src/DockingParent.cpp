@@ -3,7 +3,11 @@ DockingParent.cpp: This file holds the FDockingParent class that should be inher
 Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "DockingParent.h"
 
 
@@ -103,7 +107,7 @@ void FDockingParent::SaveDockingLayout()
 	GetLayoutFileName(LayoutFileName);
 
 	// Save layout info
-	FString SavedPerspectiveString = AUIManager.SavePerspective().c_str();
+	FString SavedPerspectiveString = AUIManager.SavePerspective().wc_str();
 	if( SavedPerspectiveString.Len() > 0 )
 	{
 		if( appSaveStringToFile(*SavedPerspectiveString, *LayoutFileName) )
@@ -154,7 +158,7 @@ void FDockingParent::AddDockingWindow( wxWindow* ClientWindow, EDockHost DockHos
 	wxAuiPaneInfo PaneInfo;
 
 	PaneInfo.caption = WindowTitle != NULL ? WindowTitle : wxEmptyString;
-	PaneInfo.name = WindowName != NULL ? WindowName : PaneInfo.caption;
+	PaneInfo.name = WindowName != NULL ? wxString(WindowName) : PaneInfo.caption;
 	// PaneInfo.window = ???;
 	// PaneInfo.frame = ???;
 

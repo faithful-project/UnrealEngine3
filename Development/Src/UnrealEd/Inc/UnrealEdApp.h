@@ -18,6 +18,8 @@ class WxDlgGeometryTools;
 class WxDlgStaticMeshTools;
 class WxDlgMapCheck;
 class WxDlgLightingResults;
+class WxDlgLoadErrors;
+class WxDlgSurfaceProperties;
 class WxDlgLightingBuildInfo;
 class WxDlgStaticMeshLightingInfo;
 class WxStartupTipDialog;
@@ -36,7 +38,7 @@ class WxDlgCreateMeshProxy;
 	typedef _HOOK_TRACE_INFO_* TRACED_HOOK_HANDLE;
 #endif
 
-#include "../../Unrealed/src/ConvexDecompTool.h"
+#include "../Src/ConvexDecompTool.h"
 
 /*-----------------------------------------------------------------------------
 	FAutoConvexCollision
@@ -77,6 +79,11 @@ class WxUnrealEdApp :
 	 */
 	WxEditorFrame* CreateEditorFrame(void);
 
+#if UE3_RETAIL_TD
+	void CreateTransformDialog();
+	void LoadMaterialEditorResources();
+#endif
+
 public:
 
 	enum EAutosaveState
@@ -106,11 +113,32 @@ public:
 	WxStartupTipDialog* StartupTipDialog;
 	FAutoConvexCollision* AutoConvexHelper;
 
+#if UE3_RETAIL_TD
+	UTexture2D* MaterialEditor_RightHandleOn;
+	UTexture2D* MaterialEditor_RightHandle;
+	UTexture2D* MaterialEditor_RGBA;
+	UTexture2D* MaterialEditor_R;
+	UTexture2D* MaterialEditor_G;
+	UTexture2D* MaterialEditor_B;
+	UTexture2D* MaterialEditor_A;
+	UTexture2D* MaterialEditor_LeftHandle;
+	UTexture2D* MaterialEditor_ControlPanelFill;
+	UTexture2D* MaterialEditor_ControlPanelCap;
+	UTexture2D* UpArrow;
+	UTexture2D* DownArrow;
+	UTexture2D* MaterialEditor_LabelBackground;
+	UTexture2D* MaterialEditor_Delete;
+#endif
+
 	TMap<INT,UClass*> ShaderExpressionMap;		// For relating menu ID's to shader expression classes
 
 	WxPropertyWindowFrame*	ObjectPropertyWindow;
 
+#if UE3_RETAIL_TD
+	TArray<wxWindow*> KismetWindows;
+#else
 	TArray<class WxKismet*>	KismetWindows;
+#endif
 
 	/** Pointer to Sentinel stats-viewing tool. */
 	class WxSentinel* SentinelTool;
@@ -359,7 +387,9 @@ private:
 	*/
 	void NavKeyPressed(wxNavigationKeyEvent& Event);
 
+#if !UE3_RETAIL_TD
 	DECLARE_EVENT_TABLE()
+#endif
 };
 
 #endif // __UNREALEDAPP_H__

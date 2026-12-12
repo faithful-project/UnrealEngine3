@@ -3,25 +3,33 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "Engine.h"
+#include "EngineSequenceClassesProfile.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "UnLinkedObjDrawUtils.h"
 
 #define LO_CIRCLE_SIDES			16
-#define DEBUG_ACTIVE_BORDER_WIDTH 2
 
 static const FColor SelectedColor(255,255,0);
 static const FColor MouseOverLogicColor(225,225,0);
 static const FColor	TitleBkgColor(112,112,112);
 static const FColor	SequenceTitleBkgColor(112,112,200);
+static const FLOAT	MouseOverColorScale(0.8f);
+
+#if !UE3_RETAIL_TD
+#define DEBUG_ACTIVE_BORDER_WIDTH 2
 static const FColor	MatineeTitleBkgColor(200,112,0);
 static const FColor	DebuggerActiveColor(255,255,255);
-static const FLOAT	MouseOverColorScale(0.8f);
 static const FLOAT	DebugColorFadeEndTime(10.0f);
 
 /** Background color when a node has been deprecated */
 static const FColor KismetDeprecatedBGColor(200,0,0);
 
 extern UBOOL GKismetRealtimeDebugging;
+#endif
 
 //-----------------------------------------------------------------------------
 //	USequence
@@ -67,8 +75,10 @@ void USequence::DrawSequence(FCanvas* Canvas, TArray<USequenceObject*>& Selected
 		SequenceObjects(i)->DrawVariableLinks(Canvas, SelectedSeqObjs, MouseOverSeqObj, MouseOverConnType, MouseOverConnIndex);
 	}
 
-	// draw final layer, for variables etc
+	// Draw variables and other foreground objects last.
+#if !UE3_RETAIL_TD
 	if (!GKismetRealtimeDebugging)
+#endif
 	{
 		for(INT i=0; i<SequenceObjects.Num(); i++)
 		{
@@ -80,6 +90,7 @@ void USequence::DrawSequence(FCanvas* Canvas, TArray<USequenceObject*>& Selected
 			}
 		}
 	}
+#if !UE3_RETAIL_TD
 	else
 	{
 		// draw non-sequence op objects first
@@ -112,6 +123,7 @@ void USequence::DrawSequence(FCanvas* Canvas, TArray<USequenceObject*>& Selected
 			}
 		}
 	}
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -138,7 +150,7 @@ FColor USequenceObject::GetBorderColor(UBOOL bSelected, UBOOL bMouseOver)
 		}
 	}
 
-#if _WINDOWS
+#if _WINDOWS && !UE3_RETAIL_TD
 	// If Kismet realtime debugging is active
 	if( GKismetRealtimeDebugging && GEditor->PlayWorld && PIESequenceObject)
 	{
@@ -201,11 +213,15 @@ FColor USequenceObject::GetBorderColor(UBOOL bSelected, UBOOL bMouseOver)
 
 FIntPoint USequenceObject::GetTitleBarSize(FCanvas* Canvas)
 {
-	// remove the category from the title
-	FString Title = GetDisplayTitle();
+#if UE3_RETAIL_TD
+	return FLinkedObjDrawUtils::GetTitleBarSize(Canvas, *ObjName);
+#else
+	const FString Title = GetDisplayTitle();
 	return FLinkedObjDrawUtils::GetTitleBarSize(Canvas, *Title);
+#endif
 }
 
+#if !UE3_RETAIL_TD
 FString USequenceObject::GetDisplayTitle() const
 {
 	return ObjName;
@@ -402,6 +418,20 @@ void USequenceObject::SnapPosition(INT Gridsize, INT MaxSequenceSize)
 	ObjPosY = ::Clamp<INT>(ObjPosY, -MaxSequenceSize, MaxSequenceSize - BoundsSize.Y);
 }
 
+#else
+void USequenceObject::DrawTitleBar(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, const FIntPoint& Pos, const FIntPoint& Size)
+{
+	TArray<FString> Comments;
+	if (ObjComment.Len())
+	{
+		Comments.AddItem(ObjComment);
+	}
+	const FColor Background = IsA(USequence::StaticClass()) ? SequenceTitleBkgColor : TitleBkgColor;
+	FLinkedObjDrawUtils::DrawTitleBar(Canvas, Pos, Size, FColor(255, 255, 128),
+		GetBorderColor(bSelected, bMouseOver), Background, *ObjName, Comments);
+}
+#endif
+
 //-----------------------------------------------------------------------------
 //	USequenceOp
 //-----------------------------------------------------------------------------
@@ -410,7 +440,7 @@ FColor USequenceOp::GetConnectionColor( INT ConnType, INT ConnIndex, INT MouseOv
 {
 	if( ConnType == LOC_INPUT )
 	{
-#if _WINDOWS
+#if _WINDOWS && !UE3_RETAIL_TD
 		if( GKismetRealtimeDebugging && GEditor->PlayWorld )
 		{
 			return FColor(0,0,0);
@@ -432,7 +462,7 @@ FColor USequenceOp::GetConnectionColor( INT ConnType, INT ConnIndex, INT MouseOv
 	}
 	else if( ConnType == LOC_OUTPUT )
 	{
-#if _WINDOWS
+#if _WINDOWS && !UE3_RETAIL_TD
 		if( GKismetRealtimeDebugging && GEditor->PlayWorld )
 		{
 			return FColor(0,0,0);
@@ -484,12 +514,14 @@ FColor USequenceOp::GetConnectionColor( INT ConnType, INT ConnIndex, INT MouseOv
 /** 
  * Sets a pending connector position recalculation on this sequence object.
  */
+#if !UE3_RETAIL_TD
 void USequenceOp::SetPendingConnectorRecalc()
 {
 	bPendingVarConnectorRecalc = TRUE;
 	bPendingInputConnectorRecalc = TRUE;
 	bPendingOutputConnectorRecalc = TRUE;
 }
+#endif
 
 void USequenceOp::MakeLinkedObjDrawInfo(FLinkedObjDrawInfo& ObjInfo, INT MouseOverConnType, INT MouseOverConnIndex)
 {
@@ -501,7 +533,11 @@ void USequenceOp::MakeLinkedObjDrawInfo(FLinkedObjDrawInfo& ObjInfo, INT MouseOv
 		if (!InputLinks(i).bHidden)
 		{
 			const FColor ConnColor = GetConnectionColor( LOC_INPUT, i, MouseOverConnType, MouseOverConnIndex );
+#if UE3_RETAIL_TD
+			ObjInfo.Inputs.AddItem(FLinkedObjConnInfo(*InputLink.LinkDesc, ConnColor));
+#else
 			ObjInfo.Inputs.AddItem( FLinkedObjConnInfo(*InputLink.LinkDesc, ConnColor, InputLink.bMoving, InputLink.OverrideDelta==0, InputLink.OverrideDelta) );
+#endif
 		}
 	}
 	// add all output Links
@@ -515,7 +551,11 @@ void USequenceOp::MakeLinkedObjDrawInfo(FLinkedObjDrawInfo& ObjInfo, INT MouseOv
 			// Setup connection info
 			// Note: if the connector has a delta offset of zero then it is considered a new connection and its postion is recalculated.
 			// No connector should have an offset of zero since the offset is relative to the sequence object position, and 0 would be a the edge of the object
+#if UE3_RETAIL_TD
+			ObjInfo.Outputs.AddItem(FLinkedObjConnInfo(*OutputLink.LinkDesc, ConnColor));
+#else
 			ObjInfo.Outputs.AddItem( FLinkedObjConnInfo(*OutputLink.LinkDesc, ConnColor, OutputLink.bMoving, OutputLink.OverrideDelta==0, OutputLink.OverrideDelta ) );
+#endif
 		}
 	}
 	// add all variable Links
@@ -529,7 +569,11 @@ void USequenceOp::MakeLinkedObjDrawInfo(FLinkedObjDrawInfo& ObjInfo, INT MouseOv
 			// Setup connection info
 			// Note: if the connector has a delta offset of zero then it is considered a new connection and its postion is recalculated.
 			// No connector should have an offset of zero since the offset is relative to the sequence object position, and 0 would be a the edge of the object
+#if UE3_RETAIL_TD
+			ObjInfo.Variables.AddItem(FLinkedObjConnInfo(*VarLink.LinkDesc, ConnColor, FALSE, TRUE, 0, VarLink.bWriteable));
+#else
 			ObjInfo.Variables.AddItem( FLinkedObjConnInfo(*VarLink.LinkDesc, ConnColor, VarLink.bMoving, VarLink.OverrideDelta==0, VarLink.OverrideDelta, VarLink.bWriteable) );
+#endif
 		}
 	}
 	// add all event Links
@@ -543,19 +587,23 @@ void USequenceOp::MakeLinkedObjDrawInfo(FLinkedObjDrawInfo& ObjInfo, INT MouseOv
 			// Setup connection info
 			// Note: if the connector has a delta offset of zero then it is considered a new connection and its postion is recalculated.
 			// No connector should have an offset of zero since the offset is relative to the sequence object position, and 0 would be a the edge of the object
+#if UE3_RETAIL_TD
+			ObjInfo.Events.AddItem(FLinkedObjConnInfo(*EventLink.LinkDesc, ConnColor));
+#else
 			ObjInfo.Events.AddItem( FLinkedObjConnInfo(*EventLink.LinkDesc, ConnColor, EventLink.bMoving, EventLink.OverrideDelta==0, EventLink.OverrideDelta ) );
+#endif
 		}
 	}
 	// set the object reference to this object, for later use
 	ObjInfo.ObjObject = this;
 
-	
+#if !UE3_RETAIL_TD
 	ObjInfo.bPendingVarConnectorRecalc = bPendingVarConnectorRecalc;
 	ObjInfo.bPendingInputConnectorRecalc = bPendingInputConnectorRecalc;
 	ObjInfo.bPendingOutputConnectorRecalc = bPendingOutputConnectorRecalc;
+#endif
 }
 
-/** Utility for converting the 'visible' index of a connector to its actual connector index. */
 INT USequenceOp::VisibleIndexToActualIndex(INT ConnType, INT VisibleIndex)
 {
 	INT CurrentVisIndex = -1;
@@ -624,6 +672,7 @@ INT USequenceOp::VisibleIndexToActualIndex(INT ConnType, INT VisibleIndex)
 	return 0;
 }
 
+#if !UE3_RETAIL_TD
 void USequenceOp::GetRealtimeComments(TArray<FString> &OutComments)
 {
 	OutComments.AddItem(FString::Printf(TEXT("Activation count : %d"), ActivateCount));
@@ -631,6 +680,7 @@ void USequenceOp::GetRealtimeComments(TArray<FString> &OutComments)
 
 	Super::GetRealtimeComments(OutComments);
 }
+#endif
 
 FIntPoint USequenceOp::GetLogicConnectorsSize(FCanvas* Canvas, INT* InputY, INT* OutputY)
 {
@@ -655,12 +705,16 @@ void USequenceOp::DrawLogicConnectors(FCanvas* Canvas, const FIntPoint& Pos, con
 	FLinkedObjDrawInfo ObjInfo;
 	MakeLinkedObjDrawInfo(ObjInfo, MouseOverConnType, MouseOverConnIndex);
 
+#if UE3_RETAIL_TD
+	FLinkedObjDrawUtils::DrawLogicConnectors(Canvas, ObjInfo, Pos, Size);
+#else
 	const UBOOL bShouldGhostNonMoving = bHaveMovingVarConnector || bHaveMovingInputConnector || bHaveMovingOutputConnector;
 	FLinkedObjDrawUtils::DrawLogicConnectorsWithMoving( Canvas, ObjInfo, Pos, Size, NULL, bHaveMovingInputConnector, bHaveMovingOutputConnector, bShouldGhostNonMoving );
 
 	// Save off the state of pending connector recalculations
 	bPendingInputConnectorRecalc = ObjInfo.bPendingInputConnectorRecalc;
 	bPendingOutputConnectorRecalc = ObjInfo.bPendingOutputConnectorRecalc;
+#endif
 
 	INT LinkIdx = 0;
 	for(INT i=0; i<InputLinks.Num(); i++)
@@ -669,10 +723,12 @@ void USequenceOp::DrawLogicConnectors(FCanvas* Canvas, const FIntPoint& Pos, con
 		{
 			InputLinks(i).DrawY = ObjInfo.InputY(LinkIdx);
 
+#if !UE3_RETAIL_TD
 			// Store back this information on the actual link.
 			InputLinks(i).OverrideDelta = ObjInfo.Inputs(LinkIdx).OverrideDelta;
 			InputLinks(i).bClampedMax = ObjInfo.Inputs(LinkIdx).bClampedMax;
 			InputLinks(i).bClampedMin = ObjInfo.Inputs(LinkIdx).bClampedMin;
+#endif
 
 			LinkIdx++;
 		}
@@ -685,10 +741,12 @@ void USequenceOp::DrawLogicConnectors(FCanvas* Canvas, const FIntPoint& Pos, con
 		{
 			OutputLinks(i).DrawY = ObjInfo.OutputY(LinkIdx);
 
+#if !UE3_RETAIL_TD
 			// Store back this information on the actual link.
 			OutputLinks(i).OverrideDelta = ObjInfo.Outputs(LinkIdx).OverrideDelta;
 			OutputLinks(i).bClampedMax = ObjInfo.Outputs(LinkIdx).bClampedMax;
 			OutputLinks(i).bClampedMin = ObjInfo.Outputs(LinkIdx).bClampedMin;
+#endif
 
 			LinkIdx++;
 		}
@@ -721,11 +779,15 @@ void USequenceOp::DrawVariableConnectors(FCanvas* Canvas, const FIntPoint& Pos, 
 	FLinkedObjDrawInfo ObjInfo;
 	MakeLinkedObjDrawInfo(ObjInfo, MouseOverConnType, MouseOverConnIndex);
 
+#if UE3_RETAIL_TD
+	FLinkedObjDrawUtils::DrawVariableConnectors(Canvas, ObjInfo, Pos, Size, VarWidth);
+#else
 	const UBOOL bShouldGhostNonMoving = bHaveMovingVarConnector || bHaveMovingInputConnector || bHaveMovingOutputConnector;
 	FLinkedObjDrawUtils::DrawVariableConnectorsWithMoving( Canvas, ObjInfo, Pos, Size, VarWidth, bHaveMovingVarConnector, bShouldGhostNonMoving );
 
 	// Save off the state of pending connector recalculations
 	bPendingVarConnectorRecalc = ObjInfo.bPendingVarConnectorRecalc;
+#endif
 
 	INT idx, LinkIdx = 0;
 	for (idx = 0; idx < VariableLinks.Num(); idx++)
@@ -734,10 +796,12 @@ void USequenceOp::DrawVariableConnectors(FCanvas* Canvas, const FIntPoint& Pos, 
 		{
 			VariableLinks(idx).DrawX = ObjInfo.VariableX(LinkIdx);
 	
+#if !UE3_RETAIL_TD
 			// Store back this information on the actual link.
 			VariableLinks(idx).OverrideDelta = ObjInfo.Variables(LinkIdx).OverrideDelta;
 			VariableLinks(idx).bClampedMax = ObjInfo.Variables(LinkIdx).bClampedMax;
 			VariableLinks(idx).bClampedMin = ObjInfo.Variables(LinkIdx).bClampedMin;
+#endif
 
 			LinkIdx++;
 		}
@@ -752,10 +816,12 @@ void USequenceOp::DrawVariableConnectors(FCanvas* Canvas, const FIntPoint& Pos, 
 		{
 			EventLinks(idx).DrawX = ObjInfo.EventX(LinkIdx);	
 
+#if !UE3_RETAIL_TD
 			// Store back this information on the actual link.
 			EventLinks(idx).OverrideDelta = ObjInfo.Events(LinkIdx).OverrideDelta;
 			EventLinks(idx).bClampedMax = ObjInfo.Events(LinkIdx).bClampedMax;
 			EventLinks(idx).bClampedMin = ObjInfo.Events(LinkIdx).bClampedMin;
+#endif
 
 			LinkIdx++;
 		}
@@ -838,6 +904,7 @@ void USequenceOp::DrawLogicLinks(FCanvas* Canvas, TArray<USequenceObject*> &Sele
 					LineColor = FColor(0,255,0);
 				}
 
+#if !UE3_RETAIL_TD
 				if( GKismetRealtimeDebugging && GEditor->PlayWorld )
 				{
 					USequenceOp* SequenceOp = Cast<USequenceOp>(PIESequenceObject);
@@ -888,6 +955,7 @@ void USequenceOp::DrawLogicLinks(FCanvas* Canvas, TArray<USequenceObject*> &Sele
 						}
 					}
 				}
+#endif
 
 				if (Canvas->IsHitTesting())
 				{
@@ -1031,6 +1099,7 @@ FIntPoint USequenceOp::GetConnectionLocation(INT Type, INT ConnIndex)
 	return FIntPoint(0,0);
 }
 
+#if !UE3_RETAIL_TD
 /**
  * Adjusts the postions of a connector based on the Delta position passed in.
  * Currently only variable, event, and output connectors can be moved. 
@@ -1042,7 +1111,7 @@ FIntPoint USequenceOp::GetConnectionLocation(INT Type, INT ConnIndex)
  */
 void USequenceOp::MoveConnectionLocation(INT ConnType, INT ConnIndex, INT DeltaX, INT DeltaY)
 {
-#if _WINDOWS
+#if _WINDOWS && !UE3_RETAIL_TD
 	// Do not move in Kismet Debugging mode
 	if( GKismetRealtimeDebugging && GEditor->PlayWorld )
 	{
@@ -1170,6 +1239,8 @@ void USequenceOp::SetConnectorMoving( INT ConnType, INT ConnIndex, UBOOL bMoving
 	}	
 }
 
+#endif
+
 void USequenceOp::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, INT MouseOverConnType, INT MouseOverConnIndex, FLOAT MouseOverTime)
 {
 	const UBOOL bHitTesting = Canvas->IsHitTesting();
@@ -1182,8 +1253,12 @@ void USequenceOp::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver,
 	const INT Height = TitleSize.Y + LogicSize.Y + VarSize.Y + 3;
 
 	FColor BorderColor = GetBorderColor(bSelected, bMouseOver);
+#if UE3_RETAIL_TD
+	const INT BorderWidth = 0;
+#else
 	UBOOL bIsDebuggingActiveBorder = GKismetRealtimeDebugging && (BorderColor == DebuggerActiveColor);
 	INT BorderWidth = bIsDebuggingActiveBorder? DEBUG_ACTIVE_BORDER_WIDTH: 0;
+#endif
 	INT DBorderWidth = BorderWidth * 2;
 
 	if(Canvas->IsHitTesting()) Canvas->SetHitProxy( new HLinkedObjProxy(this) );
@@ -1193,7 +1268,9 @@ void USequenceOp::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver,
 	DrawTile(Canvas,ObjPosX - BorderWidth,	ObjPosY + TitleSize.Y + 1 - BorderWidth,	Width + DBorderWidth,	LogicSize.Y + VarSize.Y + DBorderWidth,	0.0f,0.0f,0.0f,0.0f, BorderColor );
 	DrawTile(Canvas,ObjPosX + 1,			ObjPosY + TitleSize.Y + 2,					Width - 2,				LogicSize.Y + VarSize.Y - 2,			0.0f,0.0f,0.0f,0.0f, FColor(140,140,140) );
 
+#if !UE3_RETAIL_TD
 	DrawExtraInfo(Canvas,FVector(ObjPosX + (Width/2),ObjPosY + (LogicSize.Y + VarSize.Y + TitleSize.Y)/2,0));
+#endif
 
 	if(Canvas->IsHitTesting()) Canvas->SetHitProxy( NULL );
 
@@ -1208,6 +1285,7 @@ void USequenceOp::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver,
 		DrawVariableConnectors(	Canvas, FIntPoint(ObjPosX, ObjPosY + TitleSize.Y + 1 + LogicSize.Y),	FIntPoint(Width, VarSize.Y), -1, INDEX_NONE, VarSize.X);
 	}
 
+#if !UE3_RETAIL_TD
 	if( bIsBreakpointSet )
 	{
 		FLOAT BreakpointImagePosX = ObjPosX - 20.f;
@@ -1231,6 +1309,7 @@ void USequenceOp::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver,
 			);
 		DrawTile(Canvas, ObjPosX - 19.0f, ObjPosY + 6.0f, 8.0f, 4.0f, 0.f, 0.f, 0.f, 0.f, FColor(255,192,0));
 	}
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1242,10 +1321,12 @@ FIntPoint USequenceEvent::GetCenterPoint(FCanvas* Canvas)
 	return FIntPoint(ObjPosX + MaxWidth / 2, ObjPosY);
 }
 
+#if !UE3_RETAIL_TD
 FIntRect USequenceEvent::GetSeqObjBoundingBox()
 {
 	return FIntRect(ObjPosX, ObjPosY, ObjPosX + MaxWidth, ObjPosY + DrawHeight);
-}	
+}
+#endif
 
 void USequenceEvent::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, INT MouseOverConnType, INT MouseOverConnIndex, FLOAT MouseOverTime)
 {
@@ -1256,8 +1337,12 @@ void USequenceEvent::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOv
 	const FIntPoint LogicSize = GetLogicConnectorsSize(Canvas);
 	const FIntPoint VarSize = GetVariableConnectorsSize(Canvas);
 
+#if UE3_RETAIL_TD
+	const INT BorderWidth = 0;
+#else
 	UBOOL bIsDebuggingActiveBorder = GKismetRealtimeDebugging && (BorderColor == DebuggerActiveColor);
 	INT BorderWidth = bIsDebuggingActiveBorder? DEBUG_ACTIVE_BORDER_WIDTH: 0;
+#endif
 	INT DBorderWidth = BorderWidth * 2;
 
 	MaxWidth = Max3(TitleSize.X, LogicSize.X, VarSize.X);
@@ -1353,7 +1438,9 @@ void USequenceEvent::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOv
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	DrawExtraInfo(Canvas,FVector(CenterX,TriangleTop + TRIANGLE_SIZE,0));
+#endif
 
 	// If there are any variable connectors visible, draw the the box under the event that contains them.
 	INT NumVisibleVarLinks = 0;
@@ -1394,6 +1481,7 @@ void USequenceEvent::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOv
 	}
 	DrawWidth = (MaxWidth + LogicSize.X) / 2 + 1;
 
+#if !UE3_RETAIL_TD
 	if( bIsBreakpointSet )
 	{
 		FLOAT BreakpointImagePosX = ObjPosX - 20.f;
@@ -1417,6 +1505,7 @@ void USequenceEvent::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOv
 			);
 		DrawTile(Canvas, ObjPosX - 19.0f, ObjPosY + 6.0f, 8.0f, 4.0f, 0.f, 0.f, 0.f, 0.f, FColor(255,192,0));
 	}
+#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -1455,11 +1544,14 @@ void USequenceVariable::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMous
 	FLinkedObjDrawUtils::DrawNGon( Canvas, CircleCenter, FColor(140,140,140), LO_CIRCLE_SIDES, LO_MIN_SHAPE_SIZE / 2 -1 );
 
 	// Give subclasses a chance to draw extra stuff
+#if !UE3_RETAIL_TD
 	DrawExtraInfo(Canvas, CircleCenter);
+#endif
 
 	// Draw the actual value of the variable in the middle of the circle
 	FString VarString = GetValueStr();
 
+#if !UE3_RETAIL_TD
 	// Display realtime value when debugging is active
 	if ( GKismetRealtimeDebugging )
 	{
@@ -1469,6 +1561,7 @@ void USequenceVariable::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMous
 			VarString = PIEVar->GetValueStr();
 		}
 	}
+#endif
 
 	INT XL, YL;
 	StringSize(FontToUse, XL, YL, *VarString);
@@ -1511,6 +1604,7 @@ FIntPoint USequenceVariable::GetVarConnectionLocation()
 	return FIntPoint(DrawWidth + ObjPosX, DrawHeight + ObjPosY);
 }
 
+#if !UE3_RETAIL_TD
 FIntRect USequenceVariable::GetSeqObjBoundingBox()
 {
 	return FIntRect(ObjPosX, ObjPosY, ObjPosX + LO_MIN_SHAPE_SIZE, ObjPosY + LO_MIN_SHAPE_SIZE);
@@ -1752,172 +1846,6 @@ void USeqAct_PrepareMapChange::DrawExtraInfo(FCanvas* Canvas, const FVector& Box
 }
 
 
-//-----------------------------------------------------------------------------
-//	USequenceFrame
-//-----------------------------------------------------------------------------
-
-void USequenceFrame::DrawFrameBox(FCanvas* Canvas, UBOOL bSelected)
-{
-	// Draw filled center if desired.
-	if(bFilled)
-	{
-		// If texture, use it...
-		if(FillMaterial)
-		{
-			// Tiling is every 64 pixels.
-			if(bTileFill)
-			{
-				DrawTile(Canvas, ObjPosX, ObjPosY, SizeX, SizeY, 0.f, 0.f, (FLOAT)SizeX/64.f, (FLOAT)SizeY/64.f, FillMaterial->GetRenderProxy(0) );
-			}
-			else
-			{
-				DrawTile(Canvas, ObjPosX, ObjPosY, SizeX, SizeY, 0.f, 0.f, 1.f, 1.f, FillMaterial->GetRenderProxy(0) );
-			}
-		}
-		else if(FillTexture)
-		{
-			if(bTileFill)
-			{
-				DrawTile(Canvas, ObjPosX, ObjPosY, SizeX, SizeY, 0.f, 0.f, (FLOAT)SizeX/64.f, (FLOAT)SizeY/64.f, FillColor, FillTexture->Resource );
-			}
-			else
-			{
-				DrawTile(Canvas, ObjPosX, ObjPosY, SizeX, SizeY, 0.f, 0.f, 1.f, 1.f, FillColor, FillTexture->Resource );
-			}
-		}
-		// .. otherwise just use a solid color.
-		else
-		{
-			DrawTile(Canvas, ObjPosX, ObjPosY, SizeX, SizeY, 0.f, 0.f, 1.f, 1.f, FillColor );
-		}
-	}
-
-	// Draw frame
-	const FColor FrameColor = bSelected ? FColor(255,255,0) : BorderColor;
-
-	const INT MinDim = Min(SizeX, SizeY);
-	const INT UseBorderWidth = Clamp( BorderWidth, 0, (MinDim/2)-3 );
-
-	for(INT i=0; i<UseBorderWidth; i++)
-	{
-		DrawLine2D(Canvas, FVector2D(ObjPosX,				ObjPosY + i),			FVector2D(ObjPosX + SizeX,		ObjPosY + i),			FrameColor );
-		DrawLine2D(Canvas, FVector2D(ObjPosX + SizeX - i,	ObjPosY),				FVector2D(ObjPosX + SizeX - i,	ObjPosY + SizeY),		FrameColor );
-		DrawLine2D(Canvas, FVector2D(ObjPosX + SizeX,		ObjPosY + SizeY - i),	FVector2D(ObjPosX,				ObjPosY + SizeY - i),	FrameColor );
-		DrawLine2D(Canvas, FVector2D(ObjPosX + i,			ObjPosY + SizeY),		FVector2D(ObjPosX + i,			ObjPosY - 1),			FrameColor );
-	}
-
-	// Draw little sizing triangle in bottom left.
-	const INT HandleSize = 16;
-	const FIntPoint A(ObjPosX + SizeX,				ObjPosY + SizeY);
-	const FIntPoint B(ObjPosX + SizeX,				ObjPosY + SizeY - HandleSize);
-	const FIntPoint C(ObjPosX + SizeX - HandleSize,	ObjPosY + SizeY);
-	const BYTE TriangleAlpha = (bSelected) ? 255 : 32; // Make it more transparent if comment is not selected.
-
-	const UBOOL bHitTesting = Canvas->IsHitTesting();
-
-	if(bHitTesting)  Canvas->SetHitProxy( new HLinkedObjProxySpecial(this, 1) );
-	DrawTriangle2D(Canvas, A, FVector2D(0,0), B, FVector2D(0,0), C, FVector2D(0,0), FColor(0,0,0,TriangleAlpha) );
-	if(bHitTesting)  Canvas->SetHitProxy( NULL );
-}
-
-void USequenceFrame::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, INT MouseOverConnType, INT MouseOverConnIndex, FLOAT MouseOverTime)
-{
-	// Draw box
-	if(bDrawBox)
-	{
-		DrawFrameBox(Canvas, bSelected);
-	}
-
-	// Draw comment text
-
-	// Check there are some valid chars in string. If not - we can't select it! So we force it back to default.
-	INT NumProperChars = 0;
-	for(INT i=0; i<ObjComment.Len(); i++)
-	{
-		if(ObjComment[i] != ' ')
-		{
-			NumProperChars++;
-		}
-	}
-
-	if(NumProperChars == 0)
-	{
-		ObjComment = TEXT("Comment");
-	}
-
-	const FLOAT OldZoom2D = FLinkedObjDrawUtils::GetUniformScaleFromMatrix(Canvas->GetTransform());
-	UFont* FontToUse = FLinkedObjDrawUtils::GetFont();
-
-	FTextSizingParameters Parameters(FontToUse, 1.f, 1.f);
-	FLOAT& XL = Parameters.DrawXL, &YL = Parameters.DrawYL;
-
-	UCanvas::CanvasStringSize( Parameters, *ObjComment );
-
-	// We always draw comment-box text at normal size (don't scale it as we zoom in and out.)
-	const INT x = appTrunc(ObjPosX*OldZoom2D + 2);
-	const INT y = appTrunc(ObjPosY*OldZoom2D - YL - 2);
-
-
-	// Viewport cull at a zoom of 1.0, because that's what we'll be drawing with.
-	if ( FLinkedObjDrawUtils::AABBLiesWithinViewport( Canvas, ObjPosX, ObjPosY-YL-2, SizeX * OldZoom2D, YL ) )
-	{
-		Canvas->PushRelativeTransform(FScaleMatrix(1.0f / OldZoom2D));
-		{
-			const UBOOL bHitTesting = Canvas->IsHitTesting();
-
-			DrawString(Canvas, x, y, *ObjComment, FontToUse, FColor(64,64,192) );
-
-			// We only set the hit proxy for the area above the comment box with the height of the comment text
-			if(bHitTesting)
-			{
-				Canvas->SetHitProxy(new HLinkedObjProxy(this));
-
-				// account for the +2 when x was assigned
-				DrawTile(Canvas, x - 2, y, SizeX * OldZoom2D, YL, 0.f, 0.f, 1.f, 1.f, FLinearColor(1.0f, 0.0f, 0.0f));
-
-				Canvas->SetHitProxy(NULL);
-			}
-		}
-		Canvas->PopTransform();
-	}
-
-	// Fill in base SequenceObject rendering info (used by bounding box calculation).
-	DrawWidth = SizeX;
-	DrawHeight = SizeY;
-}
-
-void USequenceFrameWrapped::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, INT MouseOverConnType, INT MouseOverConnIndex, FLOAT MouseOverTime)
-{
-	// Draw box
-	if(bDrawBox)
-	{
-		DrawFrameBox(Canvas, bSelected);
-	}
-
-	FString CommentText = ObjComment;
-
-	// Ensure there is at least one word!
-	if(CommentText.Len() == 0)
-	{
-		CommentText = TEXT("Comment");
-	}
-
-	const UBOOL bHitTesting = Canvas->IsHitTesting();
-	if(bHitTesting)  
-	{
-		Canvas->SetHitProxy( new HLinkedObjProxy(this) );
-	}
-
-	FLOAT W = SizeX - 10, H = SizeY - 10;
-
-	FLinkedObjDrawUtils::DisplayComment( Canvas, TRUE, ObjPosX+10, ObjPosY+10, 1.0f, W, H, FLinkedObjDrawUtils::GetFont(), *CommentText, FColor(255,255,255) );
-
-	if(bHitTesting) 
-	{
-		Canvas->SetHitProxy( NULL );
-	}
-}
-
 /**
  * Returns the color that should be used for an input, variable, or output link connector in the kismet editor.
  *
@@ -1935,6 +1863,7 @@ void USequenceFrameWrapped::DrawSeqObj(FCanvas* Canvas, UBOOL bSelected, UBOOL b
  *						INDEX_NONE if the user is not currently mousing over the specified link connector.  The index for the
  *						link being moused over otherwise.
  */
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FColor USeqCond_SwitchBase::GetConnectionColor( INT ConnType, INT ConnIndex, INT MouseOverConnType, INT MouseOverConnIndex )
 {
 	if( ConnType == LOC_OUTPUT )
@@ -1948,6 +1877,7 @@ FColor USeqCond_SwitchBase::GetConnectionColor( INT ConnType, INT ConnIndex, INT
 	return Super::GetConnectionColor( ConnType, ConnIndex, MouseOverConnType, MouseOverConnIndex );
 }
 
+#endif
 /** Overridden to append ExtraDelay information to comment area. */
 void USeqAct_PlaySound::DrawTitleBar(FCanvas* Canvas, UBOOL bSelected, UBOOL bMouseOver, const FIntPoint& Pos, const FIntPoint& Size)
 {
@@ -1965,6 +1895,7 @@ void USeqAct_PlaySound::DrawTitleBar(FCanvas* Canvas, UBOOL bSelected, UBOOL bMo
 }
 
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FString USeqAct_Delay::GetDisplayTitle() const
 {
 	FString Title = Super::GetDisplayTitle();
@@ -1987,6 +1918,8 @@ void USeqAct_Delay::GetRealtimeComments(TArray<FString> &OutComments)
 
 	Super::GetRealtimeComments(OutComments);
 }
+
+#endif
 
 FString USequenceEvent::GetDisplayTitle() const
 {
@@ -2041,6 +1974,7 @@ FString USeqEvent_SequenceActivated::GetDisplayTitle() const
 	return Title;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 // Display the current damage accumulated by TakeDamage events.
 void USeqEvent_TakeDamage::GetRealtimeComments(TArray<FString> &OutComments)
 {
@@ -2052,6 +1986,9 @@ void USeqEvent_TakeDamage::GetRealtimeComments(TArray<FString> &OutComments)
 	Super::GetRealtimeComments(OutComments);
 }
 
+#endif
+
+#if !UE3_RETAIL_NATIVE_LOOKUP
 #if WITH_EDITOR
 FString USeqAct_Gate::GetAutoComment() const
 {
@@ -2087,3 +2024,5 @@ void USeqAct_Gate::GetRealtimeComments(TArray<FString> &OutComments)
 
 	Super::GetRealtimeComments(OutComments);
 }
+#endif
+#endif

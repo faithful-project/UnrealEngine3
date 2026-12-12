@@ -178,6 +178,9 @@ class UStaticMeshFactory : public UFactory
 	UObject* FactoryCreateText( ULevel* InLevel, UClass* Class, UObject* InParent, FName Name, DWORD Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "../Inc/SkeletalMeshFactory.h"
+#else
 class USkeletalMeshFactory : public UFactory
 {
 	DECLARE_CLASS(USkeletalMeshFactory,UFactory,0,Editor)	
@@ -186,6 +189,7 @@ class USkeletalMeshFactory : public UFactory
 	void StaticConstructor();	
 	UObject* FactoryCreateBinary( UClass* Class, UObject* InParent, FName Name, DWORD Flags, UObject* Context, const TCHAR* Type, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn );
 };
+#endif
 
 class USoundFactory : public UFactory
 {
@@ -209,19 +213,7 @@ class UParticleSystemFactoryNew : public UFactory
 	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,DWORD Flags,UObject* Context,FFeedbackContext* Warn);
 };
 
-class UAnimSetFactoryNew : public UFactory
-{
-	DECLARE_CLASS(UAnimSetFactoryNew,UFactory,0,Editor)
-	void StaticConstructor();
-	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,DWORD Flags,UObject* Context,FFeedbackContext* Warn);
-};
-
-class UAnimTreeFactoryNew : public UFactory
-{
-	DECLARE_CLASS(UAnimTreeFactoryNew,UFactory,0,Editor)
-	void StaticConstructor();
-	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,DWORD Flags,UObject* Context,FFeedbackContext* Warn);
-};
+#include "AnimationFactories.h"
 
 class UPrefabFactory : public UFactory
 {
@@ -333,25 +325,13 @@ class USequenceFactory : public UFactory
 	Exporters.
 -----------------------------------------------------------------------------*/
 
-class UTextBufferExporterTXT : public UExporter
-{
-	DECLARE_CLASS(UTextBufferExporterTXT,UExporter,0,Editor)
-	void StaticConstructor();
-	UBOOL ExportText( UObject* Object, const TCHAR* Type, FOutputDevice& Out, FFeedbackContext* Warn );
-};
+#include "ScriptExporters.h"
 
 class USoundExporterWAV : public UExporter
 {
 	DECLARE_CLASS(USoundExporterWAV,UExporter,0,Editor)
 	void StaticConstructor();
 	UBOOL ExportBinary( UObject* Object, const TCHAR* Type, FArchive& Ar, FFeedbackContext* Warn );
-};
-
-class UClassExporterUC : public UExporter
-{
-	DECLARE_CLASS(UClassExporterUC,UExporter,0,Editor)
-	void StaticConstructor();
-	UBOOL ExportText( UObject* Object, const TCHAR* Type, FOutputDevice& Ar, FFeedbackContext* Warn );
 };
 
 class UObjectExporterT3D : public UExporter

@@ -3,9 +3,12 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailInterpEditor.inl"
+#else
 #include "UnrealEd.h"
 #include "CurveEd.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "InterpEditor.h"
 #include "UnLinkedObjDrawUtils.h"
@@ -4532,7 +4535,4 @@ void WxCameraAnimEd::OnClose(wxCloseEvent& In)
 
 	WxInterpEd::OnClose(In);
 }
-
-
-
-
+#endif

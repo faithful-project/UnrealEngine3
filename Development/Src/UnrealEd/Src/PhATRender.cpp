@@ -3,12 +3,25 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "RetailEditorFrame.h"
+#include "RetailEditorOptions.h"
+#include "EnginePhysicsClasses.h"
+#include "PreviewScene.h"
+#include "UnEdComponents.h"
+#include "DockingParent.h"
+#include "ResourceIDs.h"
+#include "../../Editor/Inc/EditorViewportInput.h"
+#else
 #include "UnrealEd.h"
+#endif
 #include "PhAT.h"
 #include "EnginePhysicsClasses.h"
 #include "EngineAnimClasses.h"
 #include "ScopedTransaction.h"
+#if !UE3_RETAIL_TD
 #include "..\..\Launch\Resources\resource.h"
+#endif
 
 static const FColor BoneUnselectedColor(170,155,225);
 static const FColor BoneSelectedColor(185,70,0);
@@ -21,7 +34,11 @@ static const FColor ConstraintBone2Color(0,0,255);
 static const FColor HeirarchyDrawColor(220, 255, 220);
 static const FColor AnimSkelDrawColor(255, 64, 64);
 
-extern FLOAT UnrealEd_WidgetSize; // Proportion of the viewport the widget should fill
+#if UE3_RETAIL_TD
+static constexpr FLOAT UnrealEd_WidgetSize = 0.15f;
+#else
+extern FLOAT UnrealEd_WidgetSize;
+#endif
 
 static const FLOAT	COMRenderSize(5.0f);
 static const FColor	COMRenderColor(255,255,100);
@@ -184,11 +201,15 @@ void FPhATViewportClient::Draw(FViewport* Viewport, FCanvas* Canvas)
 	PhATFont->GetCharSize( TEXT('L'), W, H );
 
 	// Write body/constraint count at top.
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const FString StatusString = AssetEditor->PhysicsAsset->GetDesc();
+#else
 	FString StatusString = FString::Printf( LocalizeSecure(LocalizeUnrealEd("BodiesConstraints_F"),
 		  AssetEditor->PhysicsAsset->BodySetup.Num()
 		, AssetEditor->PhysicsAsset->BoundsBodies.Num()
 		, static_cast<FLOAT>(AssetEditor->PhysicsAsset->BoundsBodies.Num())/static_cast<FLOAT>(AssetEditor->PhysicsAsset->BodySetup.Num())
 		, AssetEditor->PhysicsAsset->ConstraintSetup.Num()) );
+#endif
 	
 	DrawString(Canvas, 3, 3, *StatusString, PhATFont, FLinearColor::White );
 
@@ -560,8 +581,12 @@ void WxPhAT::DrawConstraint(INT ConstraintIndex, const FSceneView* View, FPrimit
 	FMatrix Con1Frame = GetConstraintMatrix(ConstraintIndex, 0, 1.f);
 	FMatrix Con2Frame = GetConstraintMatrix(ConstraintIndex, 1, 1.f);
 
+#if UE3_RETAIL_TD
+	const FLOAT DrawScale = 1.f;
+#else
 	FLOAT ZoomFactor = Min<FLOAT>(View->ProjectionMatrix.M[0][0], View->ProjectionMatrix.M[1][1]);
 	FLOAT DrawScale = View->Project(Con1Frame.GetOrigin()).W * (EditorSimOptions->ConstraintDrawSize / ZoomFactor);
+#endif
 
 	cs->DrawConstraint(PDI, 1.f, DrawScale, bDrawLimits, bDrawSelected, PhATViewportClient->JointLimitMaterial, Con1Frame, Con2Frame, bDrawAsPoint);
 }
@@ -884,7 +909,7 @@ void WxPhAT::DrawCurrentWidget(const FSceneView* View, FPrimitiveDrawInterface* 
 		WidgetTM = GetConstraintMatrix(SelectedConstraintIndex, 1, 1.f);
 	}
 
-	FVector WidgetOrigin = WidgetTM.GetOrigin();
+	const FVector WidgetOrigin = WidgetTM.GetOrigin();
 
 	FLOAT ZoomFactor = Min<FLOAT>(View->ProjectionMatrix.M[0][0], View->ProjectionMatrix.M[1][1]);
 	FLOAT WidgetRadius = View->Project(WidgetOrigin).W * (UnrealEd_WidgetSize / ZoomFactor);

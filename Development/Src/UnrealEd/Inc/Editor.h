@@ -16,7 +16,7 @@
 #undef ENUMS_ONLY
 
 #include "EngineAIClasses.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "PersistentMapInfo.h"
 #include "UnContentCookers.h"
@@ -24,6 +24,7 @@
 #include "AnalyzeReferencedContent.h"
 #include "EditorCommandlets.h"
 #include "EditorClassHierarchy.h"
+#include "UnEdComponents.h"
 
 #define CAMERA_ROTATION_SPEED		32.0f
 #define CAMERA_ZOOM_DAMPEN			200.f
@@ -39,6 +40,10 @@ class FGeomVertex;
 class FGeomEdge;
 class FGeomPoly;
 class FGeomObject;
+class AGroupActor;
+class UEditorUserSettings;
+class wxMenu;
+struct FObjectSupportedCommandType;
 
 /*-----------------------------------------------------------------------------
 	Editor public.
@@ -46,6 +51,17 @@ class FGeomObject;
 
 /** Max Unrealed->Editor Exec command string length. */
 #define MAX_EDCMD 512
+
+//
+// Things to set in mapSetBrush.
+//
+enum EMapSetBrushFlags
+{
+	MSB_BrushColor	= 1,			// Set brush color.
+	MSB_Group		= 2,			// Set group.
+	MSB_PolyFlags	= 4,			// Set poly flags.
+	MSB_CSGOper		= 8,			// Set CSG operation.
+};
 
 /** The editor object. */
 extern class UEditorEngine* GEditor;
@@ -157,6 +173,21 @@ const TCHAR* ImportDefaultProperties(
 	);
 
 
+#if UE3_RETAIL_TD
+class FT3DArchetypeDefaults
+{
+public:
+	struct FState;
+	FT3DArchetypeDefaults();
+	~FT3DArchetypeDefaults();
+	static UBOOL Resolve(FFeedbackContext* Warn);
+};
+#endif
+
+enum ET3DObjectPass { T3D_Normal, T3D_Allocate, T3D_Apply };
+UBOOL ImportT3DHierarchy(UObject* Owner, const TCHAR* Text, ET3DObjectPass Pass,
+	FFeedbackContext* Warn, TArray<UObject*>* Imported = NULL);
+
 /**
  * Parameters for ImportObjectProperties
  */
@@ -267,6 +298,9 @@ extern UBOOL GBuildStaticMeshCollision;
 //
 UStaticMesh* CreateStaticMesh(TArray<FStaticMeshTriangle>& Triangles,TArray<FStaticMeshElement>& Materials,UObject* Outer,FName Name);
 
+#if UE3_RETAIL_TD
+void MergeStaticMesh(UStaticMesh* DestMesh, UStaticMesh* SourceMesh, const FVector& Offset, FLOAT Scale, const FVector& Scale3D);
+#else
 struct FMergeStaticMeshParams
 {
 	/**
@@ -308,6 +342,7 @@ struct FMergeStaticMeshParams
  * @param Params Settings for the merge
  */
 void MergeStaticMesh(UStaticMesh* DestMesh, UStaticMesh* SourceMesh, const FMergeStaticMeshParams& Params);
+#endif
 
 //
 // Converting models to static meshes.
@@ -406,7 +441,9 @@ public:
 	INT			CurrentGridSz;				// Index into GridSizes.
 	BITFIELD	RotGridEnabled:1;			// Rotation grid on/off.
 	FRotator	RotGridSize;				// Rotation grid.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	INT			AngleSnapType;			// Angle snap type
+#endif
 
 	FLOAT GetGridSize();
 	void SetGridSz( INT InIndex );
@@ -430,6 +467,9 @@ private:
 	UEditorEngine definition.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "../../Editor/Inc/EditorEngine.h"
+#else
 class UEditorEngine : public UEngine, public IInterface_PylonGeometryProvider, public FCallbackEventDevice
 {
 	DECLARE_CLASS_NOEXPORT(UEditorEngine,UEngine,CLASS_Transient|CLASS_Config|0,UnrealEd)
@@ -698,34 +738,13 @@ class UEditorEngine : public UEngine, public IInterface_PylonGeometryProvider, p
 	virtual FViewport* GetAViewport();
 
 	/** Returns the global instance of the editor user settings class. */
-	const UEditorUserSettings& GetUserSettings()
-	{
-		if( UserSettings == NULL )
-		{
-			UserSettings = ConstructObject<UEditorUserSettings>( UEditorUserSettings::StaticClass() );
-		}
-
-		check( UserSettings != NULL );
-		return *UserSettings;
-	}
+	const UEditorUserSettings& GetUserSettings();
 
 	/** Returns the global instance of the editor user settings class. */
-	UEditorUserSettings& AccessUserSettings()
-	{
-		if( UserSettings == NULL )
-		{
-			UserSettings = ConstructObject<UEditorUserSettings>( UEditorUserSettings::StaticClass() );
-		}
-
-		check( UserSettings != NULL );
-		return *UserSettings;
-	}
+	UEditorUserSettings& AccessUserSettings();
 
 	/** Saves the user settings to disk. */
-	void SaveUserSettings()
-	{
-		AccessUserSettings().SaveConfig();
-	}
+	void SaveUserSettings();
 
 	/**
 	 * Updates a single viewport
@@ -1851,6 +1870,7 @@ private:
 	 */
 	void DoMoveSelectedActorsToCurrentLevel( const UBOOL bUseCurrentLevelGridVolume );
 };
+#endif
 
 /*-----------------------------------------------------------------------------
 	Parameter parsing functions.
@@ -1973,22 +1993,7 @@ public:
 	BYTE*		DecompressedPS3;
 };
 
-/**
- * Cooks SoundNodeWave to a specific platform
- *
- * @param	SoundNodeWave			Wave file to cook
- * @param	SoundCooker				Platform specific cooker object to cook with
- * @param	DestinationData			Destination bulk data
- */
-UBOOL CookSoundNodeWave( USoundNodeWave* SoundNodeWave, class FConsoleSoundCooker* SoundCooker, FByteBulkData& DestinationData );
-
-/**
- * Cooks SoundNodeWave to all available platforms
- *
- * @param	SoundNodeWave			Wave file to cook
- * @param	Platform				Platform to cook for, PLATFORM_Unknown for all platforms
- */
-UBOOL CookSoundNodeWave( USoundNodeWave* SoundNodeWave, UE3::EPlatformType Platform = UE3::PLATFORM_Unknown );
+#include "UnAudioCompress.h"
 
 /**
  * Compresses SoundNodeWave for all available platforms, and then decompresses to PCM 
@@ -2084,17 +2089,6 @@ UBOOL ConditionalCacheETCTextures(UTexture2D* Texture, UBOOL bForceCompression =
  * @return TRUE if any work was completed (no early out was taken)
  */
 UBOOL ConditionalCacheFlashTextures(UTexture2D* Texture, UBOOL bUseFastCompression = FALSE, UBOOL bForceCompression = FALSE, TArray<FColor>* SourceArtOverride = NULL);
-
-//
-// Things to set in mapSetBrush.
-//
-enum EMapSetBrushFlags				
-{
-	MSB_BrushColor	= 1,			// Set brush color.
-	MSB_Group		= 2,			// Set group.
-	MSB_PolyFlags	= 4,			// Set poly flags.
-	MSB_CSGOper		= 8,			// Set CSG operation.
-};
 
 // Byte describing effects for a mesh triangle.
 enum EJSMeshTriType
@@ -2199,7 +2193,11 @@ class UClassExporterUC : public UExporter
 
 class UObjectExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UObjectExporterT3D,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UObjectExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2210,7 +2208,11 @@ class UObjectExporterT3D : public UExporter
 
 class UPolysExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UPolysExporterT3D,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UPolysExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2221,7 +2223,11 @@ class UPolysExporterT3D : public UExporter
 
 class UModelExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UModelExporterT3D,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UModelExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2232,21 +2238,34 @@ class UModelExporterT3D : public UExporter
 
 class ULevelExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(ULevelExporterT3D,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(ULevelExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
 	 */
 	void InitializeIntrinsicPropertyValues();
 	UBOOL ExportText( const FExportObjectInnerContext* Context, UObject* Object, const TCHAR* Type, FOutputDevice& Ar, FFeedbackContext* Warn, DWORD PortFlags=0 );
+#if !UE3_RETAIL_TD
 	virtual void ExportPackageObject(FExportPackageParams& ExpPackageParams);
 	virtual void ExportPackageInners(FExportPackageParams& ExpPackageParams);
 	virtual void ExportComponentExtra( const FExportObjectInnerContext* Context, const TArray<UComponent*>& Components, FOutputDevice& Ar, DWORD PortFlags);
+#endif
 };
 
 class ULevelExporterSTL : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(ULevelExporterSTL, UExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(ULevelExporterSTL)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(ULevelExporterSTL)
+#else
 	DECLARE_CLASS_INTRINSIC(ULevelExporterSTL,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2257,20 +2276,31 @@ class ULevelExporterSTL : public UExporter
 
 class UPackageExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UPackageExporterT3D,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UPackageExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
 	 */
 	void InitializeIntrinsicPropertyValues();
 	UBOOL ExportText( const FExportObjectInnerContext* Context, UObject* Object, const TCHAR* Type, FOutputDevice& Ar, FFeedbackContext* Warn, DWORD PortFlags=0 );
+#if !UE3_RETAIL_TD
 	virtual void ExportPackageObject(FExportPackageParams& ExpPackageParams);
 	virtual void ExportPackageInners(FExportPackageParams& ExpPackageParams);
+#endif
 };
 
 class UTextureExporterPCX : public UExporter
 {
+
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UTextureExporterPCX,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UTextureExporterPCX,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2281,7 +2311,12 @@ class UTextureExporterPCX : public UExporter
 
 class UTextureExporterBMP : public UExporter
 {
+
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UTextureExporterBMP,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UTextureExporterBMP,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2292,7 +2327,12 @@ class UTextureExporterBMP : public UExporter
 };
 class UTextureExporterTGA : public UExporter
 {
+
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UTextureExporterTGA,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UTextureExporterTGA,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2302,7 +2342,11 @@ class UTextureExporterTGA : public UExporter
 };
 class UStaticMeshExporterOBJ : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(UStaticMeshExporterOBJ,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(UStaticMeshExporterOBJ,UExporter,0,UnrealEd)
+#endif
 	/**
 	* Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	* is initialized against its archetype, but before any objects of this class are created.
@@ -2334,7 +2378,11 @@ class USkeletalMeshExporterFBX : public UExporter
 /** exports a render target's surface to a targa formatted file or archive */
 class URenderTargetExporterTGA : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(URenderTargetExporterTGA,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(URenderTargetExporterTGA,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2346,7 +2394,11 @@ class URenderTargetExporterTGA : public UExporter
 /** exports a single face of the cube render target's surfaces to a targa formatted file or archive */
 class URenderTargetCubeExporterTGA : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_CLASS_INTRINSIC(URenderTargetCubeExporterTGA,UExporter,0,Editor)
+#else
 	DECLARE_CLASS_INTRINSIC(URenderTargetCubeExporterTGA,UExporter,0,UnrealEd)
+#endif
 
 	/** cube map face to export - see ECubeTargetFace */
 	BYTE	CubeFace;
@@ -2372,7 +2424,14 @@ class ULevelExporterLOD : public UExporter
 };
 class ULevelExporterOBJ : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(ULevelExporterOBJ, UExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(ULevelExporterOBJ)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(ULevelExporterOBJ)
+#else
 	DECLARE_CLASS_INTRINSIC(ULevelExporterOBJ,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2402,7 +2461,14 @@ class UPolysExporterOBJ : public UExporter
 };
 class USequenceExporterT3D : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(USequenceExporterT3D, UExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(USequenceExporterT3D)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(USequenceExporterT3D)
+#else
 	DECLARE_CLASS_INTRINSIC(USequenceExporterT3D,UExporter,0,UnrealEd)
+#endif
 
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
@@ -2428,7 +2494,14 @@ class UTerrainExporterT3D : public UExporter
 	UObjectExporterT3D*		ObjectExporter;
 	UBOOL					bExportingTerrainOnly;
 
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(UTerrainExporterT3D, UExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(UTerrainExporterT3D)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(UTerrainExporterT3D)
+#else
 	DECLARE_CLASS_INTRINSIC(UTerrainExporterT3D,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2457,7 +2530,14 @@ struct FTerrainLayer;
 
 class UTerrainHeightMapExporter : public UExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(UTerrainHeightMapExporter, UExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(UTerrainHeightMapExporter)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(UTerrainHeightMapExporter)
+#else
 	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapExporter,UExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2471,7 +2551,14 @@ class UTerrainHeightMapExporter : public UExporter
 
 class UTerrainHeightMapExporterTextT3D : public UTerrainHeightMapExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(UTerrainHeightMapExporterTextT3D, UTerrainHeightMapExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(UTerrainHeightMapExporterTextT3D)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(UTerrainHeightMapExporterTextT3D)
+#else
 	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapExporterTextT3D,UTerrainHeightMapExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2485,7 +2572,14 @@ class UTerrainHeightMapExporterTextT3D : public UTerrainHeightMapExporter
 
 class UTerrainHeightMapExporterG16BMPT3D : public UTerrainHeightMapExporter
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(UTerrainHeightMapExporterG16BMPT3D, UTerrainHeightMapExporter, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(UTerrainHeightMapExporterG16BMPT3D)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(UTerrainHeightMapExporterG16BMPT3D)
+#else
 	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapExporterG16BMPT3D,UTerrainHeightMapExporter,0,UnrealEd)
+#endif
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
 	 * is initialized against its archetype, but before any objects of this class are created.
@@ -2645,6 +2739,9 @@ static inline void FTexCoordsToVectors(const FVector& V0, const FVector& UV0,
 	Misc.
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "../../Editor/Inc/EditorPlayer.h"
+#else
 class UEditorPlayer : public ULocalPlayer
 {
 	DECLARE_CLASS_INTRINSIC(UEditorPlayer,ULocalPlayer,0,UnrealEd);
@@ -2653,5 +2750,6 @@ class UEditorPlayer : public ULocalPlayer
 	virtual UBOOL Exec(const TCHAR* Cmd,FOutputDevice& Ar);
 };
 
+#endif
 
 #endif // __EDITOR_H__

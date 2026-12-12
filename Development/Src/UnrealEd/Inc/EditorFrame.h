@@ -14,6 +14,13 @@ class USeqAct_Interp;
 #include "SimplygonMeshUtilities.h"
 #endif // #if WITH_SIMPLYGON
 
+typedef struct
+{
+	INT iValue;
+	FString String;
+	UClass*	pClass;
+} FGetInfoRet;
+
 class WxEditorFrame : public wxFrame, public FCallbackEventDevice
 {
 	// Used for dynamic creation of the window. This must be declared for any
@@ -47,10 +54,17 @@ protected:
 	 * Returns the localized caption for this frame window. It looks in the
 	 * editor's INI file to determine which localization file to use
 	 */
+#if UE3_RETAIL_TD
+	virtual FString GetLocalizedCaption();
+#else
 	virtual FString GetLocalizedCaption(FString levelName = TEXT(""));
+#endif
 
 public:
 	class WxButtonBar* ButtonBar;
+#if UE3_RETAIL_TD
+	class WxModeBar* ModeBar;
+#endif
 
 	/** Holds all open level editing viewports. */
 	WxViewportsContainer* ViewportContainer;
@@ -135,6 +149,10 @@ public:
 	void UpdateUI();
 	void UpdateDirtiedUI();
 	virtual void SetUp();
+#if UE3_RETAIL_TD
+	void OptionProxyInit();
+	TMap<INT, class UOptionsProxy*>* OptionProxies = NULL;
+#endif
 	void SetStatusBarType( EStatusBar InStatusBar );
 	void SetViewportConfig( EViewportConfig InConfig );
 	FGetInfoRet GetInfo( INT Item );
@@ -212,7 +230,11 @@ public:
 	 *
 	 * @return	MRU/Favorites list
 	 */
+#if UE3_RETAIL_TD
+	class FMRUList* GetMRUFiles();
+#else
 	class FMainMRUFavoritesList* GetMRUFavoritesList();
+#endif
 
 	/**
 	 * Process events the editor frame is registered to.
@@ -224,7 +246,9 @@ public:
 	/**
 	 * Process events the editor frame is registered to (file change notifications)
 	 */
+#if !UE3_RETAIL_TD
 	void Send( ECallbackEventType InType, const FString& InString, UObject* InObject);
+#endif
 
 	/**
 	 * Helper function to enable and disable file listening that puts the file extensions local to one function
@@ -272,6 +296,10 @@ public:
 
 	void OnSize( wxSizeEvent& InEvent );
 	void OnMove( wxMoveEvent& InEvent );
+#if UE3_RETAIL_TD
+	void OnActivate(wxActivateEvent& Event);
+	void OnHotkey(wxKeyEvent& Event);
+#endif
 	void OnSplitterChanging( wxSplitterEvent& InEvent );
 	void OnSplitterDblClk( wxSplitterEvent& InEvent );
 
@@ -340,7 +368,9 @@ private:
 	/**
 	 * Override for handling custom windows messages from a wxWidget window.  We need to handle custom balloon notification messages.
 	 */
+#if !UE3_RETAIL_TD
 	virtual WXLRESULT MSWWindowProc(WXUINT nMsg, WXWPARAM wParam, WXLPARAM lParam);
+#endif
 
 	/**
 	 * Adds Matinees in the specified level to the Matinee list menu
@@ -955,6 +985,13 @@ private:
 	//Hidden bitmaps that are loaded on demand
 	WxBitmap WizardB;
 	WxBitmap DownArrowB, ArrowDown, ArrowUp;
+#if UE3_RETAIL_TD
+	WxBitmap WhitePlaceholderB;
+	WxBitmap MaterialEditorRGBA, MaterialEditorR, MaterialEditorG, MaterialEditorB, MaterialEditorA;
+	WxBitmap MaterialEditorControlPanelFill, MaterialEditorControlPanelCap;
+	WxBitmap MaterialEditorLeftHandle, MaterialEditorRightHandle, MaterialEditorRightHandleOn;
+	WxBitmap ArrowRight;
+#endif
 
 	DECLARE_EVENT_TABLE();
 };
@@ -975,8 +1012,30 @@ public:
 	/** Destructor */
 	virtual ~WxMainMenu();
 
+#if UE3_RETAIL_TD
+private:
+	wxMenu* FileMenu;
+	wxMenu* ImportMenu;
+	wxMenu* ExportMenu;
+	wxMenu* EditMenu;
+	wxMenu* ViewMenu;
+	wxMenu* BrowserMenu;
+	wxMenu* ViewportConfigMenu;
+	wxMenu* OpenNewFloatingViewportMenu;
+	wxMenu* DetailModeMenu;
+	wxMenu* BrushMenu;
+	wxMenu* VolumeMenu;
+	wxMenu* BuildMenu;
+	wxMenu* ToolsMenu;
+	wxMenu* HelpMenu;
+	wxMenu* PropertyWindowMenu;
+
+public:
+	class FMRUList* MRUFiles;
+	wxMenu* MRUMenu;
+#else
 	/** List of MRU and favorite files */
-	class FMainMRUFavoritesList*	MRUFavoritesList;
+	class FMainMRUFavoritesList* MRUFavoritesList;
 
 	/** Menu of MRU files */
 	wxMenu*							MRUMenu;
@@ -1012,6 +1071,7 @@ private:
 	wxMenu*		ToolsMenu;
 	wxMenu*		RenderModeMenu;
 	wxMenu*		HelpMenu;
+#endif
 };
 
 

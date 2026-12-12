@@ -16,7 +16,10 @@ class FCameraControllerConfig;
 class FObserverInterface;
 struct HLevelSocketProxy;
 
-struct FEditorLevelViewportClient : public FViewportClient, public FViewElementDrawer, public FCallbackEventDevice, public FObserverInterface
+struct FEditorLevelViewportClient : public FViewportClient, public FViewElementDrawer
+#if !UE3_RETAIL_TD
+	, public FCallbackEventDevice, public FObserverInterface
+#endif
 {
 public:
 	////////////////////////////
@@ -341,8 +344,10 @@ public:
 	 */
 	virtual ~FEditorLevelViewportClient();
 
+#if !UE3_RETAIL_TD
 	/** FCallbackEventDevice: Called when a registered global event is fired */
 	virtual void Send( ECallbackEventType InType );
+#endif
 
 	////////////////////////////
 	// FViewElementDrawer interface
@@ -357,7 +362,9 @@ public:
 	* @param	Viewport - The viewport which the keyboard input is from.
 	* @param	KeyName - The key that was pressed
 	*/
+#if !UE3_RETAIL_TD
 	virtual void CheckIfGlobalHotkey(FViewport* Viewport, FName KeyName);
+#endif
 
 	virtual void RedrawRequested(FViewport* Viewport);
 	virtual void Draw(FViewport* Viewport,FCanvas* Canvas);
@@ -375,7 +382,9 @@ public:
 	 * @param InControllID - Unique ID of the joystick
 	 * @param bInConnected - TRUE, if the joystick is valid for input
 	 */
+#if !UE3_RETAIL_TD
 	virtual void OnJoystickPlugged(const UINT InControllerID, const UINT InType, const UINT bInConnected);
+#endif
 
 	virtual void GetViewportDimensions( FIntPoint& out_Origin, FIntPoint& out_Size );
 	virtual void MouseMove(FViewport* Viewport,INT x, INT y);
@@ -436,7 +445,9 @@ public:
 	 * @param	InMouseX	New mouse cursor X coordinate
 	 * @param	InMouseY	New mouse cursor Y coordinate
 	 */
+#if !UE3_RETAIL_TD
 	virtual void CapturedMouseMove( FViewport* InViewport, INT InMouseX, INT InMouseY );
+#endif
 
 
 	virtual EMouseCursor GetCursor(FViewport* Viewport,INT X,INT Y);
@@ -571,6 +582,9 @@ public:
 	 * Restores realtime setting to stored value. This will only enable realtime and 
 	 * never disable it (unless bAllowDisable is TRUE)
 	 */
+#if UE3_RETAIL_TD
+	void RestoreRealtime();
+#else
 	void RestoreRealtime( const UBOOL bAllowDisable = FALSE )
 	{
 		if( bAllowDisable )
@@ -582,6 +596,7 @@ public:
 			bIsRealtime |= bStoredRealtime;
 		}
 	}
+#endif
 
 	/** Restores the audio realtime setting to stored value. */
 	void RestoreAudioRealtime()
@@ -647,7 +662,9 @@ public:
 	void UpdateMousePositionTextUsingDelta( UBOOL bUseSnappedDelta );
 
 	/** Determines whether this viewport is currently allowed to use Absolute Movement */
+#if !UE3_RETAIL_TD
 	UBOOL IsUsingAbsoluteTranslation (void);
+#endif
 
 	/**
 	 * Returns the horizontal axis for this viewport.
@@ -787,11 +804,13 @@ public:
 	 */
 	static void ClearHoverFromObjects();
 
+#if !UE3_RETAIL_TD
 	// FObserverInterface interface
 	virtual FVector	GetObserverViewLocation()
 	{
 		return ViewLocation;
 	}
+#endif
 
 	/**
 	 * Returns whether the provided unlocalized sprite category is visible in the viewport or not
