@@ -47,12 +47,12 @@ defaultproperties
 		WidgetTag="BufferText"
 		PrimaryStyle=(DefaultStyleTag="ConsoleBufferStyle")
 		OnCreate=Default__UIScriptConsoleScene.OnCreateChild
-		Position=(Value(2)=1.0,ScaleType(2)=EVALPOS_PercentageOwner)
+		Position=(Value[2]=1.0,ScaleType[2]=EVALPOS_PercentageOwner)
 	End Object
 	BufferText=BufferTextTemplate
 	BufferBackground=BufferBackgroundTemplate
 	CommandRegion=CommandRegionTemplate
 	SceneTag="ConsoleScene"
-	Position=(Value(3)=0.75,ScaleType(2)=EVALPOS_PercentageViewport,ScaleType(3)=EVALPOS_PercentageViewport)
+	Position=(Value[3]=0.75,ScaleType[2]=EVALPOS_PercentageViewport,ScaleType[3]=EVALPOS_PercentageViewport)
 	EventProvider=SceneEventComponent
 }

@@ -61,6 +61,6 @@ defaultproperties
 	StringRenderComponent=LabelStringRenderer
 	PrimaryStyle=(RequiredStyleClass=Class'Engine.UIStyle_Combo')
 	bSupportsPrimaryStyle=false
-	Position=(Value(2)=100.0,Value(3)=40.0,ScaleType(2)=EVALPOS_PixelOwner,ScaleType(3)=EVALPOS_PixelOwner)
+	Position=(Value[2]=100.0,Value[3]=40.0,ScaleType[2]=EVALPOS_PixelOwner,ScaleType[3]=EVALPOS_PixelOwner)
 	EventProvider=WidgetEventComponent
 }

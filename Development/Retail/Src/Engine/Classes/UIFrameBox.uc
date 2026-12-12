@@ -44,7 +44,7 @@ defaultproperties
 	End Object
 	EventProvider=WidgetEventComponent
 
-	BackgroundCornerSizes=(TopLeft(0)=16.0,TopLeft(1)=16.0,TopRight(0)=16.0,TopRight(1)=16.0,BottomLeft(0)=16.0,BottomLeft(1)=16.0,BottomRight(0)=16.0,BottomRight(1)=16.0,TopHeight=16.0,BottomHeight=16.0,CenterLeftWidth=16.0,CenterRightWidth=16.0)
+	BackgroundCornerSizes=(TopLeft[0]=16.0,TopLeft[1]=16.0,TopRight[0]=16.0,TopRight[1]=16.0,BottomLeft[0]=16.0,BottomLeft[1]=16.0,BottomRight[0]=16.0,BottomRight[1]=16.0,TopHeight=16.0,BottomHeight=16.0,CenterLeftWidth=16.0,CenterRightWidth=16.0)
 	PrimaryStyle=(DefaultStyleTag=PanelBackground,RequiredStyleClass=class'UIStyle_Image')
 	bSupportsPrimaryStyle=False
 

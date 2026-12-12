@@ -502,7 +502,7 @@ struct native UIImageAdjustmentData
 
 	structdefaultproperties
 	{
-		ProtectedRegion=(ScaleType(0)=EVALPOS_PixelOwner,ScaleType(1)=EVALPOS_PixelOwner)
+		ProtectedRegion=(ScaleType[0]=EVALPOS_PixelOwner,ScaleType[1]=EVALPOS_PixelOwner)
 		AdjustmentType=ADJUST_Normal
 	}
 };

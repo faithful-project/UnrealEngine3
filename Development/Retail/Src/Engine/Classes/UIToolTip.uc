@@ -34,7 +34,7 @@ defaultproperties
 	End Object
 	Begin Object Name=LabelStringRenderer
 		StyleResolverTag="ToolTip String Style"
-		AutoSizeParameters(0)=(Extent=(Value(1)=0.3,EvalType(1)=UIEXTENTEVAL_PercentScene),bAutoSizeEnabled=true)
+		AutoSizeParameters(0)=(Extent=(Value[1]=0.3,EvalType[1]=UIEXTENTEVAL_PercentScene),bAutoSizeEnabled=true)
 		AutoSizeParameters(1)=(bAutoSizeEnabled=true)
 		TextStyleCustomization=(ClipMode=CLIP_Normal,bOverrideClipMode=true)
 		StringStyle=(DefaultStyleTag="DefaultToolTipStringStyle")

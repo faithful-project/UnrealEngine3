@@ -101,7 +101,7 @@ defaultproperties
 	ScrollbarOrientation=UIORIENT_Vertical
 	bAddCornerPadding=true
 	bInitializeMarker=true
-	MousePosition=(ScaleType=EVALPOS_PixelOwner,ScaleType(1)=EVALPOS_PixelOwner)
+	MousePosition=(ScaleType=EVALPOS_PixelOwner,ScaleType[1]=EVALPOS_PixelOwner)
 	PrimaryStyle=(DefaultStyleTag="DefaultScrollZoneStyle",RequiredStyleClass=class'UIStyle_Image')
 	DefaultStates(0)=class'UIState_Enabled'
 	DefaultStates(1)=class'UIState_Disabled'

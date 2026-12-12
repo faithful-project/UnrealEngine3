@@ -204,7 +204,7 @@ defaultproperties
 	CaptionDataSource=(RequiredFieldType=DATATYPE_Property,BindingIndex=2)
 	PrivateFlags=1024
 	bSupportsPrimaryStyle=false
-	Position=(Value(2)=256,Value(3)=32,ScaleType(2)=EVALPOS_PixelOwner,ScaleType(3)=EVALPOS_PixelOwner)
+	Position=(Value[2]=256,Value[3]=32,ScaleType[2]=EVALPOS_PixelOwner,ScaleType[3]=EVALPOS_PixelOwner)
 	DefaultStates=(class'UIState_Enabled',class'UIState_Disabled',class'UIState_Active',class'UIState_Focused',class'UIState_Pressed')
 
 	Begin Object Name=WidgetEventComponent

@@ -52,17 +52,17 @@ defaultproperties
 		WidgetTag="InputBox"
 		PrimaryStyle=(DefaultStyleTag="ConsoleStyle")
 		OnCreate=Default__ScriptConsoleEntry.OnCreateChild
-		Position=(Value(3)=16.0,ScaleType(3)=EVALPOS_PixelOwner)
+		Position=(Value[3]=16.0,ScaleType[3]=EVALPOS_PixelOwner)
 	End Object
 	Begin Object Class=Engine.UIImage Name=UpperBorderTemplate
 		WidgetTag="UpperConsoleBorder"
 		PrimaryStyle=(DefaultStyleTag="ConsoleImageStyle")
-		Position=(Value(2)=1.0,Value(3)=2.0,ScaleType(2)=EVALPOS_PercentageOwner)
+		Position=(Value[2]=1.0,Value[3]=2.0,ScaleType[2]=EVALPOS_PercentageOwner)
 	End Object
 	Begin Object Class=Engine.UIImage Name=LowerBorderTemplate
 		WidgetTag="LowerConsoleBorder"
 		PrimaryStyle=(DefaultStyleTag="ConsoleImageStyle")
-		Position=(Value(2)=1.0,Value(3)=2.0,ScaleType(2)=EVALPOS_PercentageOwner)
+		Position=(Value[2]=1.0,Value[3]=2.0,ScaleType[2]=EVALPOS_PercentageOwner)
 	End Object
 	Begin Object Name=PanelBackgroundTemplate
 		ImageStyle=(DefaultStyleTag="ConsoleBackgroundStyle")
