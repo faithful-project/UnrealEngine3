@@ -41,6 +41,29 @@ public:
 	virtual ~FTextureResource() {}
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace UE3::RetailTextureCompression
+{
+	/** Writes one natively encoded BC1/BC2/BC3 mip, without a DDS container. */
+	void EncodeTextureMip(UTexture2D& Texture, const FColor* Pixels, INT SizeX, INT SizeY, EPixelFormat Format);
+
+#if UE3_RETAIL_TD
+	/** Writes a single linear-DXT5 surface into a DDS stream for the Windows compatibility assessment. */
+	void EncodeCompatibilityTexture(const FLinearColor* Pixels, INT SizeX, INT SizeY, TArray<BYTE>& Output);
+
+	/** Writes the block-aligned, float-input mip without a DDS wrapper. */
+	void EncodeLinearDxt5Mip(const FLinearColor* Pixels, INT SizeX, INT SizeY, BYTE* Dest);
+#endif
+}
+#endif
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailTextureCompression
+{
+	void FinishSourceEdit(UTexture& Texture, UBOOL bRebuildMips);
+}
+#endif
+
 /**
  * FTextureResource implementation for streamable 2D textures.
  */
@@ -469,7 +492,9 @@ public:
 	{
 		return NULL;
 	}
+#if !UE3_RETAIL_TD
 	virtual void ClampSize(INT SizeX,INT SizeY) {}
+#endif
 
 	// FRenderTarget interface.
 	virtual UINT GetSizeX() const = 0;
@@ -517,7 +542,9 @@ public:
 	 * @param MaxSizeX max allowed width
 	 * @param MaxSizeY max allowed height
 	 */
+#if !UE3_RETAIL_TD
 	virtual void ClampSize(INT SizeX,INT SizeY);
+#endif
 	
 	// FRenderResource interface.
 
@@ -554,7 +581,9 @@ public:
 	 *
 	 * @return display gamma expected for rendering to this render target 
 	 */
+#if !UE3_RETAIL_TD
 	virtual FLOAT GetDisplayGamma() const;
+#endif
 
 	/** 
 	 * @return TextureRHI for rendering 
@@ -568,7 +597,9 @@ private:
     FTexture2DRHIRef Texture2DRHI;
 	/** the color the texture is cleared to */
 	FLinearColor ClearColor;
+#if !UE3_RETAIL_TD
 	INT TargetSizeX,TargetSizeY;
+#endif
 };
 
 /**
@@ -734,7 +765,9 @@ struct FTextureLODSettings
 	*/
 	void ComputeInGameMaxResolution(INT LODBias, UTexture& Texture, UINT& OutSizeX, UINT& OutSizeY) const;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	void GetMipGenSettings(UTexture& Texture, FLOAT& OutSharpen, UINT& OutKernelSize, UBOOL& bOutDownsampleWithAverage, UBOOL& bOutSharpenWithoutColorShift, UBOOL &bOutBorderColorBlack) const;
+#endif
 
 	/**
 	 * Will return the LODBias for a passed in LODGroup

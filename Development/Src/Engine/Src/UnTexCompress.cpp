@@ -4,6 +4,335 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include <array>
+
+namespace
+{
+	constexpr FLOAT TextureGamma = 2.2f;
+	constexpr INT DxtBlockSize = 4;
+
+	FLinearColor DecodeTextureColor(const FColor& Color, UBOOL bSRGB, UBOOL bRGBE)
+	{
+		if (bRGBE)
+		{
+			return Color.FromRGBE();
+		}
+
+		constexpr FLOAT InvByteMax = 1.0f / 255.0f;
+		if (!bSRGB)
+			return FLinearColor(Color.R * InvByteMax, Color.G * InvByteMax, Color.B * InvByteMax, Color.A * InvByteMax);
+
+		// Preserve the retail float multiplication and exponent exactly; the
+		// general-purpose FLinearColor table uses slightly different rounding.
+		static const auto Gamma = []
+		{
+			std::array<FLOAT, 256> Table;
+			for (INT I = 0; I < 256; ++I)
+				Table[I] = FLOAT(pow(DOUBLE(FLOAT(I) * InvByteMax), DOUBLE(TextureGamma)));
+			return Table;
+		}();
+		return FLinearColor(Gamma[Color.R], Gamma[Color.G], Gamma[Color.B], Color.A * InvByteMax);
+	}
+
+	FColor EncodeTextureColor(FLinearColor Linear, UBOOL bSRGB, UBOOL bRGBE)
+	{
+		if (bRGBE)
+		{
+			return Linear.ToRGBE();
+		}
+		if (!bSRGB)
+		{
+			return Linear.Quantize();
+		}
+
+		constexpr FLOAT InvTextureGamma = 1.0f / TextureGamma;
+		const auto EncodeGamma = [](FLOAT Channel) -> BYTE
+		{
+			return BYTE(Clamp(appTrunc(FLOAT(pow(DOUBLE(Channel), DOUBLE(InvTextureGamma)) * 255.0)), 0, 255));
+		};
+		return FColor(EncodeGamma(Linear.R), EncodeGamma(Linear.G), EncodeGamma(Linear.B),
+			BYTE(Clamp(appTrunc(Linear.A * 255.0f), 0, 255)));
+	}
+
+	void DownsampleTextureMip(const UTexture2D& Texture, const FColor* Source, INT SourceX, INT SourceY,
+		FColor* Dest, INT DestX, INT DestY)
+	{
+		const INT BoxWidth = SourceX / DestX;
+		const INT BoxHeight = SourceY / DestY;
+		const FLOAT InvBoxSize = 1.0f / FLOAT(BoxWidth * BoxHeight);
+		const UBOOL bPreserveBorder = Texture.bPreserveBorderR || Texture.bPreserveBorderG
+			|| Texture.bPreserveBorderB || Texture.bPreserveBorderA;
+		FRandomStream DitherRandom(0);
+
+		for (INT Y = 0; Y < DestY; ++Y)
+		{
+			for (INT X = 0; X < DestX; ++X)
+			{
+				const UBOOL bBorderTexel = bPreserveBorder && (X == 0 || X + 1 == DestX || Y == 0 || Y + 1 == DestY);
+				FLinearColor Sum(0, 0, 0, 0);
+				INT BorderSamples = 0;
+				for (INT DX = 0; DX < BoxWidth; ++DX)
+				{
+					for (INT DY = 0; DY < BoxHeight; ++DY)
+					{
+						const INT SX = X * BoxWidth + DX;
+						const INT SY = Y * BoxHeight + DY;
+						if (bBorderTexel && SX != 0 && SX + 1 != SourceX && SY != 0 && SY + 1 != SourceY)
+						{
+							continue;
+						}
+
+						FLinearColor Sample = DecodeTextureColor(Source[SY * SourceX + SX], Texture.SRGB, Texture.RGBE);
+						if (bBorderTexel)
+						{
+							Sample.R = Texture.bPreserveBorderR ? Sample.R : 0.0f;
+							Sample.G = Texture.bPreserveBorderG ? Sample.G : 0.0f;
+							Sample.B = Texture.bPreserveBorderB ? Sample.B : 0.0f;
+							Sample.A = Texture.bPreserveBorderA ? Sample.A : 0.0f;
+							++BorderSamples;
+						}
+						Sum += Sample;
+					}
+				}
+
+				const FLOAT InvSampleCount = bBorderTexel ? 1.0f / FLOAT(BorderSamples) : InvBoxSize;
+				FLinearColor Average = Sum * InvSampleCount;
+				if (Texture.bDitherMipMapAlpha && Average.A > 5.0f / 255.0f)
+				{
+					constexpr FLOAT MinDitherAlpha = 1.0f / 3.0f;
+					Average.A = MinDitherAlpha + (1.0f - MinDitherAlpha) * DitherRandom.GetFraction();
+				}
+				Dest[Y * DestX + X] = EncodeTextureColor(Average, Texture.SRGB, Texture.RGBE);
+			}
+		}
+	}
+
+	void AppendUncompressedTextureMips(UTexture2D& Texture)
+	{
+		for (;;)
+		{
+			FTexture2DMipMap& Source = Texture.Mips(Texture.Mips.Num() - 1);
+			if (Source.SizeX == 1 && Source.SizeY == 1)
+			{
+				break;
+			}
+			FTexture2DMipMap& Dest = *new(Texture.Mips) FTexture2DMipMap;
+			Dest.SizeX = Max(1, Source.SizeX >> 1);
+			Dest.SizeY = Max(1, Source.SizeY >> 1);
+			const FColor* SourcePixels = static_cast<const FColor*>(Source.Data.Lock(LOCK_READ_ONLY));
+			Dest.Data.Lock(LOCK_READ_WRITE);
+			FColor* DestPixels = static_cast<FColor*>(Dest.Data.Realloc(Dest.SizeX * Dest.SizeY * sizeof(FColor)));
+			DownsampleTextureMip(Texture, SourcePixels, Source.SizeX, Source.SizeY, DestPixels, Dest.SizeX, Dest.SizeY);
+			Dest.Data.Unlock();
+			Source.Data.Unlock();
+		}
+	}
+
+	void AppendCompressedTextureMips(UTexture2D& Texture, const FColor* Pixels, EPixelFormat TargetFormat)
+	{
+		if (Texture.Mips.Num())
+		{
+			FlushRenderingCommands();
+			Texture.Mips.Empty();
+		}
+
+		INT Width = Texture.SizeX;
+		INT Height = Texture.SizeY;
+		TArray<FColor> Generated;
+		for (;;)
+		{
+			UE3::RetailTextureCompression::EncodeTextureMip(Texture, Pixels, Width, Height, TargetFormat);
+
+			if (Width == 1 && Height == 1)
+			{
+				break;
+			}
+
+			const INT NextWidth = Max(1, Width >> 1);
+			const INT NextHeight = Max(1, Height >> 1);
+			TArray<FColor> NextPixels;
+			NextPixels.Add(NextWidth * NextHeight);
+			DownsampleTextureMip(Texture, Pixels, Width, Height, NextPixels.GetData(), NextWidth, NextHeight);
+			Exchange(Generated, NextPixels);
+			Pixels = Generated.GetData();
+			Width = NextWidth;
+			Height = NextHeight;
+		}
+		Texture.Format = TargetFormat;
+	}
+
+#if UE3_RETAIL_TD
+	struct FDdsPixelFormat
+	{
+		DWORD Size;
+		DWORD Flags;
+		DWORD FourCC;
+		DWORD RGBBitCount;
+		DWORD RMask;
+		DWORD GMask;
+		DWORD BMask;
+		DWORD AMask;
+	};
+
+	struct FDdsSurfaceHeader
+	{
+		DWORD Size;
+		DWORD Flags;
+		DWORD Height;
+		DWORD Width;
+		DWORD LinearSize;
+		DWORD Depth;
+		DWORD MipCount;
+		DWORD Reserved[11];
+		FDdsPixelFormat PixelFormat;
+		DWORD Caps;
+		DWORD Caps2;
+		DWORD Caps3;
+		DWORD Caps4;
+		DWORD Reserved2;
+	};
+
+	static_assert(sizeof(FDdsPixelFormat) == 32 && sizeof(FDdsSurfaceHeader) == 124);
+
+	enum EDdsSurfaceFlags : DWORD
+	{
+		DdsHasCaps = 0x000001,
+		DdsHasHeight = 0x000002,
+		DdsHasWidth = 0x000004,
+		DdsHasPixelFormat = 0x001000,
+		DdsHasLinearSize = 0x080000,
+	};
+	constexpr DWORD DdsFourCC = 0x000004;
+	constexpr DWORD DdsTexture = 0x001000;
+
+	constexpr DWORD MakeFourCC(CHAR A, CHAR B, CHAR C, CHAR D)
+	{
+		return DWORD(A) | DWORD(B) << 8 | DWORD(C) << 16 | DWORD(D) << 24;
+	}
+
+	void AppendDdsBytes(TArray<BYTE>& Output, const void* Data, INT Size)
+	{
+		const INT Index = Output.Add(Size);
+		appMemcpy(Output.GetData() + Index, Data, Size);
+	}
+#endif
+}
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailTextureCompression
+{
+	void EncodeCompatibilityTexture(const FLinearColor* Pixels, INT SizeX, INT SizeY, TArray<BYTE>& Output)
+	{
+		const INT LinearSize = CalculateImageBytes(Align(SizeX, DxtBlockSize), Align(SizeY, DxtBlockSize), 0, PF_DXT5);
+		constexpr DWORD Magic = MakeFourCC('D', 'D', 'S', ' ');
+		FDdsSurfaceHeader Header = {};
+		Header.Size = sizeof(Header);
+		Header.Flags = DdsHasCaps | DdsHasHeight | DdsHasWidth | DdsHasPixelFormat | DdsHasLinearSize;
+		Header.Height = SizeY;
+		Header.Width = SizeX;
+		Header.LinearSize = LinearSize;
+		Header.PixelFormat.Size = sizeof(FDdsPixelFormat);
+		Header.PixelFormat.Flags = DdsFourCC;
+		Header.PixelFormat.FourCC = MakeFourCC('D', 'X', 'T', '5');
+		Header.Caps = DdsTexture;
+
+		AppendDdsBytes(Output, &Magic, sizeof(Magic));
+		AppendDdsBytes(Output, &Header, sizeof(Header));
+		const INT Payload = Output.Add(LinearSize);
+		EncodeLinearDxt5Mip(Pixels, SizeX, SizeY, Output.GetData() + Payload);
+	}
+}
+#endif
+
+void UTexture2D::Compress()
+{
+	Super::Compress();
+	switch (Format)
+	{
+	case PF_A8R8G8B8:
+	case PF_G8:
+	case PF_DXT1:
+	case PF_DXT3:
+	case PF_DXT5:
+		break;
+	default:
+		return;
+	}
+
+	if (!SourceArt.GetBulkDataSize())
+	{
+		return;
+	}
+
+	TArray<BYTE> SourcePixels;
+	GetUncompressedSourceArt(SourcePixels);
+	const INT NumPixels = SizeX * SizeY;
+	check(SourcePixels.Num() == NumPixels * sizeof(FColor));
+	const FColor* Pixels = reinterpret_cast<const FColor*>(SourcePixels.GetData());
+
+	if (SizeX < DxtBlockSize || SizeY < DxtBlockSize)
+	{
+		CompressionNone = TRUE;
+	}
+
+	if (CompressionSettings == TC_Displacementmap || CompressionSettings == TC_Grayscale)
+	{
+		Init(SizeX, SizeY, PF_G8);
+		BYTE* Gray = static_cast<BYTE*>(Mips(0).Data.Lock(LOCK_READ_WRITE));
+		for (INT Index = 0; Index < NumPixels; ++Index)
+		{
+			Gray[Index] = CompressionSettings == TC_Displacementmap ? Pixels[Index].A : Pixels[Index].R;
+		}
+		Mips(0).Data.Unlock();
+	}
+	else if (CompressionNone || (CompressionSettings == TC_HighDynamicRange && CompressionFullDynamicRange))
+	{
+		Init(SizeX, SizeY, PF_A8R8G8B8);
+		void* TopMip = Mips(0).Data.Lock(LOCK_READ_WRITE);
+		appMemcpy(TopMip, Pixels, SourcePixels.Num());
+		Mips(0).Data.Unlock();
+
+		if (!CompressionNoMipmaps)
+		{
+			AppendUncompressedTextureMips(*this);
+		}
+	}
+	else
+	{
+		EPixelFormat TargetFormat = PF_DXT1;
+		if (RGBE)
+		{
+			FColor* HDRPixels = reinterpret_cast<FColor*>(SourcePixels.GetData());
+			for (INT Index = 0; Index < NumPixels; ++Index)
+			{
+				const INT Exponent = INT(HDRPixels[Index].A) - 128;
+				HDRPixels[Index].A = BYTE((Clamp(Exponent, -8, 7) + 8) << 4);
+			}
+			TargetFormat = PF_DXT3;
+		}
+		else if (!CompressionNoAlpha && CompressionSettings != TC_Normalmap)
+		{
+			for (INT Index = 0; Index < NumPixels; ++Index)
+			{
+				if (Pixels[Index].A != 255)
+				{
+					TargetFormat = PF_DXT5;
+					break;
+				}
+			}
+		}
+
+		AppendCompressedTextureMips(*this, Pixels, TargetFormat);
+	}
+
+	MipTailBaseIdx = Max(0, Mips.Num() - 1);
+	bHasBeenLoadedFromPersistentArchive = FALSE;
+	UpdateResource();
+}
+#else
 #if _MSC_VER && !CONSOLE && !UE3_LEAN_AND_MEAN && !DEDICATED_SERVER
 #pragma pack(push,8)
 	#include "nvtt/nvtt.h"
@@ -630,23 +959,6 @@ void FAsyncPVRTCCompressor::FinishTasks()
 }
 
 #endif   //_MSC_VER && !CONSOLE && !UE3_LEAN_AND_MEAN && !DEDICATED_SERVER
-
-/**
- * Shared compression functionality. 
- */
-void UTexture::Compress()
-{
-	// High dynamic range textures are currently always stored as RGBE (shared exponent) textures.
-	RGBE = (CompressionSettings == TC_HighDynamicRange);
-
-	// better this would be data driven, also TextureMipGenSettings::TMGS_None should be introduced
-	if(LODGroup == TEXTUREGROUP_ColorLookupTable)
-	{
-		MipGenSettings = TMGS_NoMipmaps;
-		SRGB = FALSE;
-		RGBE = FALSE;
-	}
-}
 
 /** Defines an image's data. */
 class FImageData
@@ -2024,4 +2336,4 @@ void UTexture2D::ResizeTexture(const FVector2D& Scale)
 	//Compress();
 #endif  //_MSC_VER && !CONSOLE && !UE3_LEAN_AND_MEAN && !DEDICATED_SERVER
 }
-
+#endif // UE3_RETAIL_NATIVE_LOOKUP

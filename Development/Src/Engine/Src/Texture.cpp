@@ -7,6 +7,34 @@
 
 IMPLEMENT_CLASS(UTexture);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(UTexture) == 0xb8);
+static_assert(offsetof(UTexture, UnpackMin) == 0x40);
+static_assert(offsetof(UTexture, UnpackMax) == 0x50);
+static_assert(offsetof(UTexture, SourceArt) == 0x60);
+static_assert(offsetof(UTexture, CompressionSettings) == 0x90);
+static_assert(offsetof(UTexture, Filter) == 0x91);
+static_assert(offsetof(UTexture, LODGroup) == 0x92);
+static_assert(offsetof(UTexture, LODBias) == 0x94);
+static_assert(offsetof(UTexture, CachedCombinedLODBias) == 0x98);
+static_assert(offsetof(UTexture, SourceFilePath) == 0x9c);
+static_assert(offsetof(UTexture, SourceFileTimestamp) == 0xa8);
+static_assert(offsetof(UTexture, Resource) == 0xb4);
+#endif
+
+void UTexture::Compress()
+{
+	RGBE = (CompressionSettings == TC_HighDynamicRange);
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	if (LODGroup == TEXTUREGROUP_ColorLookupTable)
+	{
+		MipGenSettings = TMGS_NoMipmaps;
+		SRGB = FALSE;
+		RGBE = FALSE;
+	}
+#endif
+}
+
 void UTexture::ReleaseResource()
 {
 	check(Resource);
@@ -55,15 +83,34 @@ void UTexture::PreEditChange(UProperty* PropertyAboutToChange)
 		ReleaseResource();
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// backup old "LODGroup" to detect changes from specific enum values to a new value
 	CachedLODGroup = LODGroup;
+#endif
 }
+
+#if UE3_RETAIL_TD
+namespace
+{
+thread_local const UTexture* GTextureWithCurrentMips = NULL;
+}
+
+void UE3::RetailTextureCompression::FinishSourceEdit(UTexture& Texture, UBOOL bRebuildMips)
+{
+	// Preserve the normal edit callback and resource refresh.
+	TGuardValue<const UTexture*> PreserveMips(GTextureWithCurrentMips, bRebuildMips ? NULL : &Texture);
+	Texture.PostEditImport();
+	Texture.PostEditChange();
+}
+#endif
 
 void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent)
 {
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	SetLightingGuid();
+#endif
 
 	// Determine whether any property that requires recompression of the texture, or notification to Materials has changed.
 	UBOOL RequiresRecompression = FALSE;
@@ -88,6 +135,10 @@ void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEven
 		||	appStricmp( *PropertyName, TEXT("bPreserveBorderG")				) == 0
 		||	appStricmp( *PropertyName, TEXT("bPreserveBorderB")				) == 0
 		||	appStricmp( *PropertyName, TEXT("bPreserveBorderA")				) == 0
+#if UE3_RETAIL_NATIVE_LOOKUP
+		||	appStricmp( *PropertyName, TEXT("CompressionNoMipmaps") ) == 0
+		||	appStricmp( *PropertyName, TEXT("DeferCompression") ) == 0
+#else
 		||	appStricmp( *PropertyName, TEXT("AdjustBrightness")				) == 0
 		||	appStricmp( *PropertyName, TEXT("AdjustBrightnessCurve")		) == 0
 		||	appStricmp( *PropertyName, TEXT("AdjustVibrance")				) == 0
@@ -97,11 +148,13 @@ void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEven
 		||	appStricmp( *PropertyName, TEXT("DeferCompression")				) == 0
 		||	appStricmp( *PropertyName, TEXT("MipGenSettings")				) == 0
 		||	appStricmp( *PropertyName, TEXT("MipsToRemoveOnCompress")		) == 0
+#endif
 		)
 		{
 			RequiresRecompression = TRUE;
 		}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if(	appStricmp( *PropertyName, TEXT("LODGroup")						) == 0)
 		{	
 			// from or to TEXTUREGROUP_ColorLookupTable/TEXTUREGROUP_Bokeh
@@ -113,6 +166,7 @@ void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEven
 
 			CachedLODGroup = 0;
 		}
+#endif
 
 	}		
 	else if(PropertyChangedEvent.ChangeType == EPropertyChangeType::Undo ||
@@ -125,8 +179,14 @@ void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEven
 		RequiresRecompression = TRUE;
 	}
 
+#if UE3_RETAIL_TD
+	RequiresRecompression &= GTextureWithCurrentMips != this;
+#endif
+
 	// Update cached LOD bias.
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	NumCinematicMipLevels = Max<INT>( NumCinematicMipLevels, 0 );
+#endif
 	CachedCombinedLODBias = GSystemSettings.TextureLODSettings.CalculateLODBias( this );
 
 	// Only compress when we really need to to avoid lag when level designers/ artists manipulate properties like clamping in the editor.
@@ -136,8 +196,10 @@ void UTexture::PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEven
 		if (!(
 			(CompressionSettings == TC_Default)	||
 			(CompressionSettings == TC_Normalmap) || 
-			(CompressionSettings == TC_NormalmapAlpha) ||
-			(CompressionSettings == TC_NormalmapBC5)
+			(CompressionSettings == TC_NormalmapAlpha)
+#if !UE3_RETAIL_NATIVE_LOOKUP
+			|| (CompressionSettings == TC_NormalmapBC5)
+#endif
 			))
 		{
 			DeferCompression = FALSE;
@@ -217,21 +279,25 @@ void UTexture::Serialize(FArchive& Ar)
 
 	SourceArt.Serialize( Ar, this );
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	if (Ar.Ver() < VER_INTEGRATED_LIGHTMASS)
 	{
 		SetLightingGuid();
 	}
+#endif
 }
 
 void UTexture::PostLoad()
 {
 	Super::PostLoad();
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// to be backwards compatible, the flag was removed
 	if(CompressionNoMipmaps_DEPRECATED)
 	{
 		MipGenSettings = TMGS_NoMipmaps;
 	}
+#endif
 
 	// High dynamic range textures are currently always stored as RGBE (shared exponent) textures.
 	// We explicitly set this here as older versions of the engine didn't correctly update the RGBE field.
@@ -306,6 +372,13 @@ void UTexture::FinishDestroy()
 
 void UTexture::PreSave()
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (!CompressionNone && DeferCompression)
+	{
+		Compress();
+		DeferCompression = FALSE;
+	}
+#else
 	GCallbackEvent->Send( CALLBACK_TexturePreSave, this );
 
 	Super::PreSave();
@@ -335,6 +408,7 @@ void UTexture::PreSave()
 		DeferCompression = FALSE;
 	}
 #endif // WITH_EDITORONLY_DATA
+#endif
 }
 
 /**
@@ -541,87 +615,30 @@ TArray<FString> FTextureLODSettings::GetTextureGroupNames()
  */
 void FTextureLODSettings::ReadEntry( INT GroupId, const TCHAR* GroupName, const TCHAR* IniFilename, const TCHAR* IniSection )
 {
-	// Look for string in filename/ section.
 	FString Entry;
-	if( GConfig->GetString( IniSection, GroupName, Entry, IniFilename ) )
+	if( GConfig->GetString(IniSection, GroupName, Entry, IniFilename) )
 	{
-		// Trim whitespace at the beginning.
-		Entry = Entry.Trim();
-		// Remove brackets.
-		Entry = Entry.Replace( TEXT("("), TEXT("") );
-		Entry = Entry.Replace( TEXT(")"), TEXT("") );
-		
-		// Parse minimum LOD mip count.
-		INT	MinLODSize = 0;
-		if( Parse( *Entry, TEXT("MinLODSize="), MinLODSize ) )
+		Entry = Entry.Trim().Replace(TEXT("("), TEXT("")).Replace(TEXT(")"), TEXT(""));
+		TArray<FString> Entries;
+		Entry.ParseIntoArray(&Entries, TEXT(","), TRUE);
+
+		FTextureLODGroup& Group = TextureLODGroups[GroupId];
+		for( INT EntryIndex = 0; EntryIndex < Entries.Num(); ++EntryIndex )
 		{
-			TextureLODGroups[GroupId].MinLODMipCount = appCeilLogTwo( MinLODSize );
-		}
-
-		// Parse maximum LOD mip count.
-		INT MaxLODSize = 0;
-		if( Parse( *Entry, TEXT("MaxLODSize="), MaxLODSize ) )
-		{
-			TextureLODGroups[GroupId].MaxLODMipCount = appCeilLogTwo( MaxLODSize );
-		}
-
-		// Parse LOD bias.
-		INT LODBias = 0;
-		if( Parse( *Entry, TEXT("LODBias="), LODBias ) )
-		{
-			TextureLODGroups[GroupId].LODBias = LODBias;
-		}
-
-		// Parse min/map/mip filter names.
-		FName MinMagFilter = NAME_Aniso;
-		Parse( *Entry, TEXT("MinMagFilter="), MinMagFilter );
-		FName MipFilter = NAME_Point;
-		Parse( *Entry, TEXT("MipFilter="), MipFilter );
-
-		{
-			FString MipGenSettings;
-			Parse( *Entry, TEXT("MipGenSettings="), MipGenSettings );
-			TextureLODGroups[GroupId].MipGenSettings = UTexture::GetMipGenSettingsFromString(*MipGenSettings, TRUE);
-		}
-
-		// Convert into single filter enum. The code is layed out such that invalid input will 
-		// map to the default state of highest quality filtering.
-
-		// Linear filtering
-		if( MinMagFilter == NAME_Linear )
-		{
-			if( MipFilter == NAME_Point )
+			const TCHAR* Field = *Entries(EntryIndex);
+			INT Value = 0;
+			if( Parse(Field, TEXT("MinLODSize="), Value) )
 			{
-				TextureLODGroups[GroupId].Filter = SF_Bilinear;
+				Group.MinLODMipCount = appCeilLogTwo(Value);
 			}
-			else
+			if( Parse(Field, TEXT("MaxLODSize="), Value) )
 			{
-				TextureLODGroups[GroupId].Filter = SF_Trilinear;
+				Group.MaxLODMipCount = appCeilLogTwo(Value);
 			}
-		}
-		// Point. Don't even care about mip filter.
-		else if( MinMagFilter == NAME_Point )
-		{
-			TextureLODGroups[GroupId].Filter = SF_Point;
-		}
-		// Aniso or unknown.
-		else
-		{
-			if( MipFilter == NAME_Point )
+			if( Parse(Field, TEXT("LODBias="), Value) )
 			{
-				TextureLODGroups[GroupId].Filter = SF_AnisotropicPoint;
+				Group.LODBias = Value;
 			}
-			else
-			{
-				TextureLODGroups[GroupId].Filter = SF_AnisotropicLinear;
-			}
-		}
-
-		// Parse NumStreamedMips
-		INT NumStreamedMips = -1;
-		if( Parse( *Entry, TEXT("NumStreamedMips="), NumStreamedMips ) )
-		{
-			TextureLODGroups[GroupId].NumStreamedMips = NumStreamedMips;
 		}
 	}
 }
@@ -641,6 +658,11 @@ INT FTextureLODSettings::CalculateLODBias( UTexture* Texture ) const
 	// Calculate maximum number of miplevels.
 	INT TextureMaxLOD	= appCeilLogTwo( appTrunc( Max( Texture->GetSurfaceWidth(), Texture->GetSurfaceHeight() ) ) );
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const INT BiasedLOD = TextureMaxLOD - Texture->LODBias - LODGroup.LODBias;
+	const INT WantedLOD = Min(Max(BiasedLOD, LODGroup.MinLODMipCount), LODGroup.MaxLODMipCount);
+	return Max(0, TextureMaxLOD - WantedLOD);
+#else
 	// Calculate LOD bias.
 	INT UsedLODBias		= LODGroup.LODBias + Texture->LODBias + Texture->NumCinematicMipLevels;
 	INT MinLOD			= LODGroup.MinLODMipCount - Texture->InternalFormatLODBias;
@@ -650,6 +672,7 @@ INT FTextureLODSettings::CalculateLODBias( UTexture* Texture ) const
 	UsedLODBias			= TextureMaxLOD - WantedMaxLOD;
 
 	return UsedLODBias;
+#endif
 }
 
 /** 
@@ -685,6 +708,7 @@ const FTextureLODSettings::FTextureLODGroup& FTextureLODSettings::GetTextureLODG
 	return TextureLODGroups[GroupIndex];
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void FTextureLODSettings::GetMipGenSettings(UTexture& Texture, FLOAT& OutSharpen, UINT& OutKernelSize, UBOOL& bOutDownsampleWithAverage, UBOOL& bOutSharpenWithoutColorShift, UBOOL &bOutBorderColorBlack) const
 {
 	TextureMipGenSettings Setting = (TextureMipGenSettings)Texture.MipGenSettings;
@@ -729,7 +753,7 @@ void FTextureLODSettings::GetMipGenSettings(UTexture& Texture, FLOAT& OutSharpen
 		bOutBorderColorBlack = TRUE;
 	}
 }
-
+#endif
 
 /**
  * Will return the LODBias for a passed in LODGroup
