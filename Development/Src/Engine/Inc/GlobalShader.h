@@ -429,8 +429,10 @@ public:
 	FGammaCorrectionVertexShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer);
 };
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Serializes the global shader map using the specified archive. */
 extern void SerializeGlobalShaders(EShaderPlatform Platform,FArchive& Ar);
+#endif
 
 /**
  * Makes sure all global shaders are loaded and/or compiled for the passed in platform.
@@ -446,6 +448,10 @@ extern void VerifyGlobalShaders(EShaderPlatform Platform=GRHIShaderPlatform);
  * @return A reference to the global shader map.
  */
 extern TShaderMap<FGlobalShaderType>* GetGlobalShaderMap(EShaderPlatform Platform=GRHIShaderPlatform);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern void LoadRetailGlobalShaderMap(EShaderPlatform Platform, FArchive& Ar);
+#endif
 
 /**
  * Forces a recompile of the global shaders.

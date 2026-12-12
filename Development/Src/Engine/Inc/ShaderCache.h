@@ -147,6 +147,7 @@ private:
 	TMap<FShaderType*, FTypeSpecificCompressedShaderCode> ShaderTypeCompressedShaderCode;
 };
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** A collection of persistent shaders. */
 class FShaderCache
 {
@@ -176,9 +177,13 @@ protected:
 	/** Platform this shader cache is for. */
 	BYTE Platform;
 };
+#endif
 
 /** A collection of persistent shaders and material shader maps. */
-class UShaderCache : public UObject, public FShaderCache
+class UShaderCache : public UObject
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	, public FShaderCache
+#endif
 {
 	DECLARE_CLASS_INTRINSIC(UShaderCache,UObject,0,Engine);
 	NO_DEFAULT_CONSTRUCTOR(UShaderCache);
@@ -203,7 +208,12 @@ public:
 	 *
 	 * @param OtherCache	Shader cache to merge
 	 */
-	void Merge(UShaderCache* OtherCache);
+	UBOOL Merge(UShaderCache* OtherCache);
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	static void RecordShaderTypeCRC(EShaderPlatform Platform,FShaderType* Type,DWORD CRC);
+	static void RecordVertexFactoryCRC(EShaderPlatform Platform,FVertexFactoryType* Type,DWORD CRC);
+#endif
 
 	/**
 	 * Adds a material shader map to the cache fragment.
@@ -224,6 +234,11 @@ public:
 	virtual void Serialize(FArchive& Ar);
 
 	// Accessors.
+#if UE3_RETAIL_NATIVE_LOOKUP
+	EShaderPlatform GetShaderPlatform() const { return (EShaderPlatform)Platform; }
+	void IncludeCookedMaterialShaderMap(FMaterialShaderMap* ShaderMap);
+	const FMaterialShaderMap* FindEmptyPermutation(const FStaticParameterSet& Key) const;
+#endif
 	UBOOL IsDirty() const 
 	{ 
 		return bDirty; 
@@ -247,11 +262,13 @@ public:
 	{ 
 		bDirty = TRUE; 
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Sets the priority on this shader cache
 	void SetPriority(INT Priority)
 	{
 		ShaderCachePriority = Priority;
 	}
+#endif
 
 	/**
 	 * Returns a list of all material shader maps residing in this shader cache.	 
@@ -267,14 +284,24 @@ public:
 
 private:
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	static UBOOL HasDeclaredShaders(const FMaterialShaderMap& Map);
+	TMap<FShaderType*,DWORD> ShaderTypeCRCs;
+	TMap<FVertexFactoryType*,DWORD> VertexFactoryTypeCRCs;
+#endif
 	/** Map from material static parameter set to shader map. */
 	TMap<FStaticParameterSet,TRefCountPtr<class FMaterialShaderMap> > MaterialShaderMap;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/**Shader map priority based on shader cache life span. Lower means it's a longer life span*/
 	INT ShaderCachePriority;
+#endif
 
 	/** Whether shader cache has been modified since the last save.	*/
 	UBOOL bDirty;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	BYTE Platform;
+#endif
 
 	/** Loads the shader cache. */
 	void Load(FArchive& Ar, UBOOL bIsAlwaysLoaded);
@@ -310,6 +337,7 @@ extern UShaderCache* GetReferenceShaderCache( EShaderPlatform Platform );
  */
 extern UShaderCache* GetLocalShaderCache( EShaderPlatform Platform );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Returns the global shader cache for the passed in platform
  *
@@ -317,6 +345,7 @@ extern UShaderCache* GetLocalShaderCache( EShaderPlatform Platform );
  * @return	The global shader cache for the passed in platform
  */
 extern FShaderCache* GetGlobalShaderCache( EShaderPlatform Platform );
+#endif
 
 /**
  * Saves the local shader cache for the passed in platform.
@@ -324,10 +353,13 @@ extern FShaderCache* GetGlobalShaderCache( EShaderPlatform Platform );
  * @param	Platform	Platform to save shader cache for.
  * @param	OverrideCacheFilename If non-NULL, then the shader cache will be saved to the given path
  */
-extern void SaveLocalShaderCache( EShaderPlatform Platform, const TCHAR* OverrideCacheFilename=NULL );
+extern UBOOL SaveLocalShaderCache( EShaderPlatform Platform, const TCHAR* OverrideCacheFilename=NULL );
 
 /** Saves all local shader caches. */
-extern void SaveLocalShaderCaches();
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern UBOOL SaveCookedReferenceShaderCache(EShaderPlatform Platform, const FString& Filename, UBOOL bRequireMaterialMaps);
+#endif
+extern UBOOL SaveLocalShaderCaches();
 
 /** @return The filename for the local shader cache file on the specified platform. */
 extern FString GetLocalShaderCacheFilename( EShaderPlatform Platform );
@@ -335,7 +367,9 @@ extern FString GetLocalShaderCacheFilename( EShaderPlatform Platform );
 /** @return The filename for the reference shader cache file on the specified platform. */
 extern FString GetReferenceShaderCacheFilename( EShaderPlatform Platform );
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** @return The filename for the global shader cache on the specified platform. */
 extern FString GetGlobalShaderCacheFilename(EShaderPlatform Platform);
+#endif
 
 #endif

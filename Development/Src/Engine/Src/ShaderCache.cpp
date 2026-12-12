@@ -5,8 +5,66 @@
 
 #include "EnginePrivate.h"
 #include "ShaderCache.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "RetailShaderArchive.h"
+#endif
 
 IMPLEMENT_CLASS(UShaderCache);
+
+UBOOL GSerializingLocalShaderCache = FALSE;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+namespace UE3::RetailEngine
+{
+UClass* StaticClassShaderCache()
+{
+	return UShaderCache::StaticClass();
+}
+}
+
+static void SerializeShaderRecords(const TMap<FGuid,FShader*>& InShaders,FArchive& Ar,
+	const TMap<FShaderType*,DWORD>* SourceCRCs);
+
+static UBOOL UsesVersionedRetailPixelBindings(FShaderType* Type)
+{
+	return Type->GetFrequency() == SF_Pixel && (Type->GetMaterialShaderType() || Type->GetMeshMaterialShaderType());
+}
+
+static DWORD RetailPixelBindingCRC(FShaderType* Type, DWORD SourceCRC)
+{
+	// Locally compiled material pixels previously serialized an empty stock binding table.
+	// Keep the retail reference CRC and unrelated shader classes unchanged.
+	const DWORD MaterialPixelBindingVersion = 1;
+	return UsesVersionedRetailPixelBindings(Type) ?
+		appMemCrc(&MaterialPixelBindingVersion, sizeof(MaterialPixelBindingVersion), SourceCRC) : SourceCRC;
+}
+
+template<typename Type>
+static UBOOL HasOutdatedRetailShaderSource(Type* ShaderType,const TMap<Type*,DWORD>& SourceCRCs)
+{
+	const DWORD* SavedCRC = SourceCRCs.Find(ShaderType);
+	const DWORD SourceCRC = UE3::RetailShaderArchive::GetShaderFileCRC(ShaderType->GetShaderFilename());
+	if constexpr (std::is_same_v<Type,FShaderType>)
+	{
+		if (GSerializingLocalShaderCache && UsesVersionedRetailPixelBindings(ShaderType))
+			return !SavedCRC || *SavedCRC != RetailPixelBindingCRC(ShaderType, SourceCRC);
+	}
+	return SavedCRC && *SavedCRC != SourceCRC;
+}
+
+template<typename Type>
+static void CopyMissingRetailShaderCRCs(TMap<Type*,DWORD>& Dest,const TMap<Type*,DWORD>& Source)
+{
+	for (typename TLinkedList<Type*>::TIterator It(Type::GetTypeList());It;It.Next())
+	{
+		Type* const ShaderType = *It;
+		if (const DWORD* CRC = Source.Find(ShaderType); CRC && !Dest.Find(ShaderType))
+		{
+			Dest.Set(ShaderType,*CRC);
+		}
+	}
+}
+#endif
 
 // local and reference shader cache type IDs.
 enum EShaderCacheType
@@ -23,10 +81,10 @@ enum EShaderCacheType
  */
 UShaderCache* GShaderCaches[SC_NumShaderCacheTypes][SP_NumPlatforms];
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** The global shader caches for global shaders. */
 FShaderCache* GGlobalShaderCaches[SP_NumPlatforms];
-
-UBOOL GSerializingLocalShaderCache = FALSE;
+#endif
 
 /** Array of compressed shader caches.  This can only be read from / written to on the rendering thread. */
 TArray<const FCompressedShaderCodeCache*> GCompressedShaderCaches[SP_NumPlatforms];
@@ -285,6 +343,7 @@ FArchive& operator<<(FArchive& Ar, FCompressedShaderCodeCache& Ref)
 	return Ar;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Loads the shader cache. */
 void FShaderCache::Load(FArchive& Ar)
 {
@@ -357,6 +416,7 @@ void FShaderCache::Save(FArchive& Ar,const TMap<FGuid,FShader*>& Shaders,UBOOL b
 	check(Ar.IsSaving());
 	SerializeShaders(Shaders, Ar);
 }
+#endif
 
 /**
  * Constructor.
@@ -364,9 +424,22 @@ void FShaderCache::Save(FArchive& Ar,const TMap<FGuid,FShader*>& Shaders,UBOOL b
  * @param	InPlatform	Platform this shader cache is for.
  */
 UShaderCache::UShaderCache( EShaderPlatform InPlatform )
-:	FShaderCache(InPlatform)
-,	bDirty(FALSE)
+#if UE3_RETAIL_NATIVE_LOOKUP
+	: bDirty(FALSE)
+	, Platform(InPlatform)
+{
+	static_assert(sizeof(UShaderCache) == 0xf8);
+	static_assert(offsetof(UShaderCache,ShaderTypeCRCs) == 0x3c);
+	static_assert(offsetof(UShaderCache,VertexFactoryTypeCRCs) == 0x78);
+	static_assert(offsetof(UShaderCache,MaterialShaderMap) == 0xb4);
+	static_assert(offsetof(UShaderCache,bDirty) == 0xf0);
+	static_assert(offsetof(UShaderCache,Platform) == 0xf4);
+}
+#else
+	: FShaderCache(InPlatform)
+	, bDirty(FALSE)
 {}
+#endif
 
 /**
  * Flushes the shader map for a material from the cache.
@@ -404,18 +477,47 @@ void UShaderCache::FlushId(const class FStaticParameterSet& StaticParameters)
  *
  * @param OtherCache	Shader cache to merge
  */
-void UShaderCache::Merge(UShaderCache* OtherCache)
+UBOOL UShaderCache::Merge(UShaderCache* OtherCache)
 {
-	check(OtherCache && Platform == OtherCache->Platform);
+	if (!OtherCache || Platform != OtherCache->Platform)
+	{
+		return FALSE;
+	}
 
 	//copy over all the material shader maps, overwriting existing ones with incoming ones when necessary
 	for( TMap<FStaticParameterSet,TRefCountPtr<FMaterialShaderMap> >::TIterator MaterialIt(OtherCache->MaterialShaderMap); MaterialIt; ++MaterialIt )
 	{
 		TRefCountPtr<FMaterialShaderMap>& CurrentMaterialShaderMap = MaterialIt.Value();
 		check(CurrentMaterialShaderMap->GetMaterialId() == MaterialIt.Key());
+#if UE3_RETAIL_NATIVE_LOOKUP
+		if (this == GShaderCaches[SC_Reference][Platform] && FindEmptyPermutation(MaterialIt.Key())) continue;
+#endif
 		AddMaterialShaderMap(CurrentMaterialShaderMap);
 	}
+#if UE3_RETAIL_NATIVE_LOOKUP
+	CopyMissingRetailShaderCRCs(ShaderTypeCRCs,OtherCache->ShaderTypeCRCs);
+	CopyMissingRetailShaderCRCs(VertexFactoryTypeCRCs,OtherCache->VertexFactoryTypeCRCs);
+#endif
+	return TRUE;
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void UShaderCache::RecordShaderTypeCRC(EShaderPlatform Platform,FShaderType* Type,DWORD CRC)
+{
+	if (UShaderCache* Cache = GShaderCaches[SC_Local][Platform])
+	{
+		Cache->ShaderTypeCRCs.Set(Type,RetailPixelBindingCRC(Type,CRC));
+	}
+}
+
+void UShaderCache::RecordVertexFactoryCRC(EShaderPlatform Platform,FVertexFactoryType* Type,DWORD CRC)
+{
+	if (UShaderCache* Cache = GShaderCaches[SC_Local][Platform])
+	{
+		Cache->VertexFactoryTypeCRCs.Set(Type,CRC);
+	}
+}
+#endif
 
 /**
  * Adds a material shader map to the cache fragment.
@@ -425,6 +527,34 @@ void UShaderCache::AddMaterialShaderMap(FMaterialShaderMap* InMaterialShaderMap)
 	MaterialShaderMap.Set(InMaterialShaderMap->GetMaterialId(),InMaterialShaderMap);
 	bDirty = TRUE;
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL UShaderCache::HasDeclaredShaders(const FMaterialShaderMap& Map)
+{
+	if (Map.GetNumShaders()) return TRUE;
+	for (INT Index = 0; Index < Map.MeshShaderMaps.Num(); ++Index)
+	{
+		if (Map.MeshShaderMaps(Index).GetNumShaders()) return TRUE;
+	}
+	return FALSE;
+}
+
+const FMaterialShaderMap* UShaderCache::FindEmptyPermutation(const FStaticParameterSet& Key) const
+{
+	const TRefCountPtr<FMaterialShaderMap>* Map = MaterialShaderMap.Find(Key);
+	return Map && !(*Map)->bRegistered && !HasDeclaredShaders(**Map) ? (FMaterialShaderMap*)*Map : NULL;
+}
+
+void UShaderCache::IncludeCookedMaterialShaderMap(FMaterialShaderMap* ShaderMap)
+{
+	check(ShaderMap && ShaderMap->GetShaderPlatform() == (EShaderPlatform)Platform);
+	const TRefCountPtr<FMaterialShaderMap>* Existing = MaterialShaderMap.Find(ShaderMap->GetMaterialId());
+	if (!Existing || *Existing != ShaderMap)
+	{
+		AddMaterialShaderMap(ShaderMap);
+	}
+}
+#endif
 
 void UShaderCache::FinishDestroy()
 {
@@ -443,7 +573,7 @@ void UShaderCache::FinishDestroy()
 	Super::FinishDestroy();
 }
 
-IMPLEMENT_COMPARE_CONSTREF(FStaticParameterSet,SortMaterialsByStaticParamSet,
+static INT CompareMaterialStaticParameterSets(const FStaticParameterSet& A, const FStaticParameterSet& B)
 {
 	for ( INT i = 0; i < 4; i++ )
 	{
@@ -504,6 +634,7 @@ IMPLEMENT_COMPARE_CONSTREF(FStaticParameterSet,SortMaterialsByStaticParamSet,
 		if (MaskA.A != MaskB.A) { return (MaskA.A > MaskB.A) * 2 - 1; } 
 	}
 
+#if !UE3_RETAIL_TD
 	if (A.NormalParameters.Num() > B.NormalParameters.Num())
 	{
 		return 1;
@@ -547,8 +678,14 @@ IMPLEMENT_COMPARE_CONSTREF(FStaticParameterSet,SortMaterialsByStaticParamSet,
 
 		if (TerrainLayerWeightA.WeightmapIndex != TerrainLayerWeightB.WeightmapIndex) { return (TerrainLayerWeightA.WeightmapIndex > TerrainLayerWeightB.WeightmapIndex) * 2 - 1; } 
 	}
+#endif
 
 	return 0;
+}
+
+IMPLEMENT_COMPARE_CONSTREF(FStaticParameterSet,SortMaterialsByStaticParamSet,
+{
+	return CompareMaterialStaticParameterSets(A, B);
 })
 
 /**
@@ -643,6 +780,23 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 	DOUBLE StartTime = appSeconds();
 	SCOPE_SECONDS_COUNTER(GShaderCacheLoadTime);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	using namespace UE3::RetailShaderArchive;
+	BYTE PlatformId = 0;
+	Ar << PlatformId;
+	const EShaderPlatform DecodedPlatform = Decode(PlatformId, Platforms, SP_NumPlatforms);
+	if (Ar.Ver() >= VER_GLOBAL_SHADER_FILE || DecodedPlatform == SP_NumPlatforms)
+	{
+		appErrorf(TEXT("Invalid retail shader cache platform or package version: %u/%d"),UINT(PlatformId),Ar.Ver());
+		return;
+	}
+	Platform = DecodedPlatform;
+
+	Ar << ShaderTypeCRCs << VertexFactoryTypeCRCs;
+	const UBOOL bReloadChangedShaders = ShouldReloadChangedShaders();
+	TMap<FGuid,FShader*> ShaderRecords;
+	SerializeShaderRecords(ShaderRecords,Ar,bReloadChangedShaders ? &ShaderTypeCRCs : NULL);
+#else
 	if (Ar.Ver() < VER_SHADER_CACHE_PRIORITY)
 	{
 		ShaderCachePriority = 0;
@@ -677,11 +831,27 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 		TMap<FVertexFactoryType*, DWORD> Dummy;
 		Ar << Dummy;
 	}
+#endif
 
 	TArray<FString> OutdatedVFTypes;
 	INT NumMaterialShaderMaps = 0;
 	INT NumRedundantMaterialShaderMaps = 0;
 	Ar << NumMaterialShaderMaps;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	TArray<FVertexFactoryType*> OutdatedVertexFactories;
+	if (bReloadChangedShaders && NumMaterialShaderMaps > 0)
+	{
+		for (TLinkedList<FVertexFactoryType*>::TIterator It(FVertexFactoryType::GetTypeList());It;It.Next())
+		{
+			FVertexFactoryType* VertexFactory = *It;
+			if (HasOutdatedRetailShaderSource(VertexFactory,VertexFactoryTypeCRCs))
+			{
+				OutdatedVertexFactories.AddItem(VertexFactory);
+				OutdatedVFTypes.AddItem(VertexFactory->GetName());
+			}
+		}
+	}
+#endif
 
 	// One cannot delete these right away, as they are used in a many-to-one relationship on load
 	TArray<FMaterialShaderMap*> DeferredDeleteMaterialShaderMaps;
@@ -692,12 +862,14 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 		FStaticParameterSet StaticParameters;
 		StaticParameters.Serialize(Ar);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		INT ShaderMapVersion = 0;
 		INT ShaderMapLicenseeVersion = 0;
 		if (Ar.Ver() >= VER_UNIFORMEXPRESSION_TEXTUREINDEX)
 		{
 			Ar << ShaderMapVersion << ShaderMapLicenseeVersion;
 		}
+#endif
 
 		// Deserialize the offset of the next material.
 		INT SkipOffset = 0;
@@ -705,6 +877,7 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 
 		FMaterialShaderMap* ExistingMaterialShaderIndex = FMaterialShaderMap::FindId(StaticParameters,(EShaderPlatform)Platform);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if (ShaderMapVersion < VER_MIN_MATERIALSHADERMAP || ShaderMapLicenseeVersion < LICENSEE_VER_MIN_MATERIALSHADERMAP)
 		{
 			++NumRedundantMaterialShaderMaps;
@@ -781,20 +954,58 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 			}
 		}
 		else
+#endif
 		{
 			// Deserialize the material shader map.
 			FMaterialShaderMap* MaterialShaderIndex = new FMaterialShaderMap();
 			MaterialShaderIndex->Serialize(Ar);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+			if (Ar.IsError())
+			{
+				delete MaterialShaderIndex;
+				return;
+			}
+
+			// A serialized permutation may intentionally declare no programs. Keep the
+			// entry in its cache, but never register it as a drawable global shader map.
+			// Count declared keys, including unresolved references, before CRC eviction.
+			if (!HasDeclaredShaders(*MaterialShaderIndex))
+			{
+				MaterialShaderMap.Set(StaticParameters, MaterialShaderIndex);
+				continue;
+			}
+			for (INT Index = 0;Index < OutdatedVertexFactories.Num();Index++)
+			{
+				MaterialShaderIndex->FlushShadersByVertexFactoryType(OutdatedVertexFactories(Index));
+			}
+#endif
+
 			if(ExistingMaterialShaderIndex)
 			{
 				// merge the new material shader map into the existing one
+#if UE3_RETAIL_NATIVE_LOOKUP
+				if (ExistingMaterialShaderIndex->IsCompilationFinalized())
+				{
+					ExistingMaterialShaderIndex->Merge(MaterialShaderIndex);
+					delete MaterialShaderIndex;
+				}
+				else
+				{
+					ExistingMaterialShaderIndex->PendingCacheMaps.AddItem(MaterialShaderIndex);
+				}
+#else
 				ExistingMaterialShaderIndex->Merge(MaterialShaderIndex);
 				// One cannot delete these right away, as they are used in a many-to-one relationship on load
 				DeferredDeleteMaterialShaderMaps.AddItem(MaterialShaderIndex);
+#endif
 			}
 			else
 			{
+#if UE3_RETAIL_NATIVE_LOOKUP
+				MaterialShaderIndex->Register();
+				ExistingMaterialShaderIndex = MaterialShaderIndex;
+#else
 				if (MaterialShaderIndex->IsUniformExpressionSetValid())
 				{
 					// Verify that all of the shaders in this shader map have their compressed code in CompressedCache
@@ -810,6 +1021,7 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 					warnf(TEXT("Shader map %s had an invalid uniform expression set and was discarded!  This most likely indicates a bug in cooking, and the default material will be used instead."), 
 						*MaterialShaderIndex->GetFriendlyName());
 				}
+#endif
 			}
 
 			if (ExistingMaterialShaderIndex)
@@ -827,12 +1039,16 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 	}
 	DeferredDeleteMaterialShaderMaps.Empty();
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	LoadRetailGlobalShaderMap((EShaderPlatform)Platform, Ar);
+#else
 	if(Ar.Ver() < VER_GLOBAL_SHADER_FILE)
 	{
 		// Ignore legacy global shader maps saved in package shader caches.
 		TShaderMap<FGlobalShaderType>* NewGlobalShaderMap = new TShaderMap<FGlobalShaderType>();
 		NewGlobalShaderMap->Serialize(Ar);
 	}
+#endif
 
 	// Log which types were skipped/flushed because their source files have changed
 	// Note that these aren't always accurate, for example if the local shader cache is older 
@@ -864,12 +1080,24 @@ void UShaderCache::Load(FArchive& Ar, UBOOL bIsAlwaysLoaded)
 
 void UShaderCache::Save(FArchive& Ar)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	using namespace UE3::RetailShaderArchive;
+	const EShaderPlatform CachePlatform = (EShaderPlatform)Platform;
+	BYTE PlatformId = Encode(CachePlatform,Platforms);
+	if (Ar.Ver() != GPackageFileVersion || Ar.LicenseeVer() != GPackageFileLicenseeVersion || PlatformId == MAXBYTE)
+	{
+		appErrorf(TEXT("Cannot save retail shader cache platform or package version: %u/%d/%d"),UINT(PlatformId),Ar.Ver(),Ar.LicenseeVer());
+		return;
+	}
+	Ar << PlatformId;
+#else
 	Ar << ShaderCachePriority;
 
 	// Make sure deferred shader compiling is completed before saving shader caches
 	GShaderCompilingThreadManager->FinishDeferredCompilation();
 	// the reference shader should never be saved (when it's being created, it's actually the local shader cache for that run of the commandlet)
 	// check(this != GShaderCaches[SC_Reference][Platform]);
+#endif
 
 	// Find the shaders used by materials in the cache.
 	TMap<FGuid,FShader*> Shaders;
@@ -881,7 +1109,19 @@ void UShaderCache::Save(FArchive& Ar)
 	}
 
 	// Serialize the shaders.
+#if UE3_RETAIL_NATIVE_LOOKUP
+	TShaderMap<FGlobalShaderType>* const GlobalShaderMap = GetGlobalShaderMap(CachePlatform);
+	GlobalShaderMap->GetShaderList(Shaders);
+	if (const UShaderCache* Reference = GShaderCaches[SC_Reference][Platform]; Reference && Reference != this)
+	{
+		CopyMissingRetailShaderCRCs(ShaderTypeCRCs,Reference->ShaderTypeCRCs);
+		CopyMissingRetailShaderCRCs(VertexFactoryTypeCRCs,Reference->VertexFactoryTypeCRCs);
+	}
+	Ar << ShaderTypeCRCs << VertexFactoryTypeCRCs;
+	SerializeShaders(Shaders,Ar);
+#else
 	FShaderCache::Save(Ar,Shaders,RootPackageHasAnyFlags(PKG_Cooked));
+#endif
 
 	// Save the material shader indices in the cache.
 	INT NumMaterialShaderMaps = MaterialShaderMap.Num();
@@ -893,9 +1133,11 @@ void UShaderCache::Save(FArchive& Ar)
 		FStaticParameterSet StaticParameters = MaterialIt.Key();
 		StaticParameters.Serialize(Ar);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		INT ShaderMapVersion = Ar.Ver();
 		INT ShaderMapLicenseeVersion = Ar.LicenseeVer();
 		Ar << ShaderMapVersion << ShaderMapLicenseeVersion;
+#endif
 
 		// Write a placeholder value for the skip offset.
 		INT SkipOffset = Ar.Tell();
@@ -910,6 +1152,9 @@ void UShaderCache::Save(FArchive& Ar)
 		Ar << EndOffset;
 		Ar.Seek(EndOffset);
 	}
+#if UE3_RETAIL_NATIVE_LOOKUP
+	GlobalShaderMap->Serialize(Ar);
+#endif
 }
 
 /**
@@ -920,6 +1165,9 @@ void UShaderCache::Save(FArchive& Ar)
 static void LoadShaderCaches( EShaderPlatform Platform )
 {
 #if !MOBILE
+#if UE3_RETAIL_TD
+	LoadRetailShaderInitializationSettings();
+#endif
 	// If we're building the reference shader cache, only load the reference shader cache.
 	const UBOOL bLoadOnlyReferenceShaderCache = ParseParam(appCmdLine(), TEXT("refcache"));
 	
@@ -950,7 +1198,26 @@ static void LoadShaderCaches( EShaderPlatform Platform )
 		// only look for the shader cache object if the package exists (avoids a throw inside the code)
 		FFilename PackageName = (TypeIndex == SC_Local ? GetLocalShaderCacheFilename(Platform) : GetReferenceShaderCacheFilename(Platform));
 		FString Filename;
-		if (GPackageFileCache->FindPackageFile(*PackageName, NULL, Filename))
+#if UE3_RETAIL_TD
+		UBOOL bFoundCache;
+		if (TypeIndex == SC_Local)
+		{
+			// A missing local cache must not resolve to a same-named package in a shared input directory.
+			Filename = PackageName;
+			bFoundCache = GFileManager->FileSize(*Filename) > 0;
+			if (bFoundCache)
+			{
+				GPackageFileCache->CachePackage(*Filename, TRUE, FALSE);
+			}
+		}
+		else
+		{
+			bFoundCache = GPackageFileCache->FindPackageFile(*PackageName, NULL, Filename);
+		}
+#else
+		const UBOOL bFoundCache = GPackageFileCache->FindPackageFile(*PackageName, NULL, Filename);
+#endif
+		if (bFoundCache)
 		{
 			// if another instance is writing the shader cache while we are reading, then opening will fail, and 
 			// that's not good, so retry until we can open it
@@ -984,7 +1251,11 @@ static void LoadShaderCaches( EShaderPlatform Platform )
 				// Skip loading the local shader cache if it was built with an old version.
 				const INT MaxVersionDifference = 10;
 				// Skip loading the local shader cache if the version # is less than a given threshold
+#if UE3_RETAIL_NATIVE_LOOKUP
+				const INT MinShaderCacheVersion = 500;
+#else
 				const INT MinShaderCacheVersion = VER_PARTICLE_LOD_DISTANCE_FIXUP;
+#endif
 				if( Linker && 
 					((GEngineVersion - Linker->Summary.EngineVersion) > MaxVersionDifference ||
 					Linker->Ver() < MinShaderCacheVersion) )
@@ -1045,7 +1316,13 @@ static void LoadShaderCaches( EShaderPlatform Platform )
 			ULinkerLoad* Linker = ShaderCacheRef->GetLinker();
 			
 			Linker->Preload(ShaderCacheRef);
-
+#if UE3_RETAIL_NATIVE_LOOKUP
+			if (GIsCooking && ShaderCacheRef->GetShaderPlatform() != Platform)
+			{
+				appErrorf(TEXT("Shader cache %s contains %s, expected %s"), *Filename,
+					ShaderPlatformToText(ShaderCacheRef->GetShaderPlatform()), ShaderPlatformToText(Platform));
+			}
+#endif
 
 			// Make sure we don't hold onto huge decompression buffers via a FArchiveAsync object
 			if ((Linker->Loader != NULL) && !GUseSeekFreeLoading)
@@ -1068,6 +1345,9 @@ static void LoadShaderCaches( EShaderPlatform Platform )
 	{
 		GShaderCaches[SC_Local][Platform] = GShaderCaches[SC_Reference][Platform];
 	}
+#if UE3_RETAIL_NATIVE_LOOKUP
+	VerifyGlobalShaders(GRHIShaderPlatform);
+#endif
 #endif
 }
 
@@ -1247,8 +1527,14 @@ private:
  *	@param	InShaders				The shaders to serialize.
  *	@param	Ar						The archive to serialize them to.
  */
+#if UE3_RETAIL_NATIVE_LOOKUP
+static void SerializeShaderRecords(const TMap<FGuid,FShader*>& InShaders,FArchive& Ar,
+	const TMap<FShaderType*,DWORD>* SourceCRCs)
+#else
 void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
+#endif
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Whether to generate or use automatic shader versioning data
 	UBOOL bSerializeAutomaticVersioningData = FALSE;
 #if !CONSOLE
@@ -1259,6 +1545,7 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 		// Only use automatic versioning on PC, but not when saving shaders into a cooked package for a non-PC platform
 		bSerializeAutomaticVersioningData = TRUE;
 	}
+#endif
 #endif
 
 	if (Ar.IsSaving())
@@ -1274,15 +1561,20 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 			FGuid ShaderId = Shader->GetId();
 			Ar << ShaderType << ShaderId;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// Serialize the hash of the shader's source files that it was compiled with,
 			// So we can skip the shader if its source files have changed.
 			FSHAHash Hash = Shader->GetHash();
 			Ar << Hash;
-			
+#endif
+
 			// Write a placeholder value for the skip offset.
 			INT SkipOffset = Ar.Tell();
 			Ar << SkipOffset;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+			Shader->Serialize(Ar);
+#else
 			TArray<WORD> Serializations;
 			INT FirstSaveSize = 0;
 			if (bSerializeAutomaticVersioningData)
@@ -1306,7 +1598,8 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 			const INT ShaderSerializationEnd = Ar.Tell();
 			// Verify that the amount serialized while generating the serialization history matches the actual serialization
 			check(!bSerializeAutomaticVersioningData || FirstSaveSize == ShaderSerializationEnd - ShaderSerializeBegin);
-			
+#endif
+
 			// Write the actual offset of the end of the shader data over the placeholder value written above.
 			INT EndOffset = Ar.Tell();
 			Ar.Seek(SkipOffset);
@@ -1333,6 +1626,7 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 			FGuid ShaderId;
 			Ar << ShaderType << ShaderId;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			FSHAHash SavedHash;
 			if (Ar.Ver() < VER_FIXED_AUTO_SHADER_VERSIONING)
 			{
@@ -1343,6 +1637,7 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 				// Load the hash of the shader's files that it was compiled with
 				Ar << SavedHash;
 			}
+#endif
 
 			// Deserialize the offset of the next shader.
 			INT SkipOffset = 0;
@@ -1356,9 +1651,10 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 			}
 			else
 			{
-				// Get the current hash of the shader's source files
+#if !UE3_RETAIL_NATIVE_LOOKUP
 				const FSHAHash& CurrentHash = ShaderType->GetSourceHash();
-				
+#endif
+
 				FShader* Shader = ShaderType->FindShaderById(ShaderId);
 				if (Shader)
 				{
@@ -1366,7 +1662,11 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 					Ar.Seek(SkipOffset);
 					NumRedundantShaders++;
 				}
+#if UE3_RETAIL_NATIVE_LOOKUP
+				else if (SourceCRCs && HasOutdatedRetailShaderSource(ShaderType,*SourceCRCs))
+#else
 				else if (ShouldReloadChangedShaders() && SavedHash != CurrentHash)
+#endif
 				{
 					// If the shader has changed since it was last compiled, skip it.
 					Ar.Seek(SkipOffset);
@@ -1384,6 +1684,12 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 					// Create a new instance of the shader type.
 					Shader = ShaderType->ConstructForDeserialization();
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+					const UBOOL bShaderHasOutdatedParameters = Shader->Serialize(Ar);
+					checkf(Ar.Tell() == SkipOffset,
+						TEXT("Shader %s ended at %i, expected %i"),
+						ShaderType->GetName(), Ar.Tell(), SkipOffset);
+#else
 					TArray<WORD> Serializations;
 					if (Ar.Ver() >= VER_FIXED_AUTO_SHADER_VERSIONING)
 					{
@@ -1391,21 +1697,22 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 						Ar << Serializations;
 					}
 
-					// Wrap Ar with an archive that can detect serialization mismatches
 					FShaderLoadArchive LoadArchive(Ar, Serializations, bSerializeAutomaticVersioningData);
+					const UBOOL bShaderHasOutdatedParameters = Shader->Serialize(LoadArchive) || LoadArchive.HadSerializationMismatch();
+#endif
 
-					// Deserialize the shader into the new instance.
-					const UBOOL bShaderHasOutdatedParameters = Shader->Serialize(LoadArchive);
-
-					if (LoadArchive.HadSerializationMismatch() || bShaderHasOutdatedParameters)
+					if (bShaderHasOutdatedParameters)
 					{
 						// Remove all references to the shader and delete it since it has outdated parameters.
 						ShaderType->DeregisterShader(Shader);
 						delete Shader;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 						Ar.Seek(SkipOffset);
+#endif
 						NumLegacyShaders++;
 						OutdatedShaderTypes.AddUniqueItem(FString(ShaderType->GetName()));
 					}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 					else
 					{
 						// If this happens it probably indicates a bug in the automatic shader versioning
@@ -1416,6 +1723,7 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 							Ar.Tell()
 							);
 					}
+#endif
 				}
 			}
 		}
@@ -1442,6 +1750,13 @@ void SerializeShaders(const TMap<FGuid,FShader*>& InShaders, FArchive& Ar)
 		}
 	}
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void SerializeShaders(const TMap<FGuid,FShader*>& InShaders,FArchive& Ar)
+{
+	SerializeShaderRecords(InShaders,Ar,NULL);
+}
+#endif
 
 /**
  * Returns the reference shader cache for the passed in platform
@@ -1476,6 +1791,7 @@ UShaderCache* GetLocalShaderCache( EShaderPlatform Platform )
 	return GShaderCaches[SC_Local][Platform];
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Returns the global shader cache for the passed in platform
  *
@@ -1490,6 +1806,7 @@ FShaderCache* GetGlobalShaderCache( EShaderPlatform Platform )
 	}
 	return GGlobalShaderCaches[Platform];
 }
+#endif
 
 /**
  * Saves the local shader cache for the passed in platform.
@@ -1497,7 +1814,7 @@ FShaderCache* GetGlobalShaderCache( EShaderPlatform Platform )
  * @param	Platform	Platform to save shader cache for.
  * @param	OverrideCacheFilename If non-NULL, then the shader cache will be saved to the given path
  */
-void SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFilename)
+UBOOL SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFilename)
 {
 #if !SHIPPING_PC_GAME
 	// Only save the shader cache for the first instance running.
@@ -1519,6 +1836,9 @@ void SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFi
 
 			UPackage* ShaderCachePackage = ShaderCache->GetOutermost();
 			// The shader cache isn't network serializable
+#if UE3_RETAIL_NATIVE_LOOKUP
+			ShaderCachePackage->PackageFlags |= PKG_ServerSideOnly;
+#else
 			if (ParseParam(appCmdLine(), TEXT("MTCHILD")))
 			{
 				// mt children should not save the shader cache compressed as it just wastes time
@@ -1529,18 +1849,27 @@ void SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFi
 			{
 				ShaderCachePackage->PackageFlags |= PKG_ServerSideOnly | PKG_StoreCompressed;
 			}
+#endif
 
-			if( OverrideCacheFilename )
+			const FString Filename = OverrideCacheFilename ? FString(OverrideCacheFilename) : GetLocalShaderCacheFilename(Platform);
+			if (OverrideCacheFilename)
 			{
-				debugf(TEXT("saving '%s'"),OverrideCacheFilename);
-				UObject::SavePackage(ShaderCachePackage, ShaderCache, 0, OverrideCacheFilename, GWarn, NULL, FALSE, TRUE, SAVE_NoError);
+				debugf(TEXT("saving '%s'"), *Filename);
 			}
-			else
+			DWORD SaveFlags = SAVE_NoError;
+#if UE3_RETAIL_NATIVE_LOOKUP
+			if (OverrideCacheFilename)
 			{
-				UObject::SavePackage(ShaderCachePackage, ShaderCache, 0, *GetLocalShaderCacheFilename(Platform), GWarn, NULL, FALSE, TRUE, SAVE_NoError);
+				SaveFlags = SAVE_None;
 			}
-
-			// mark it as clean, as its been saved!
+#endif
+			const FString Parent = FFilename(Filename).GetPath();
+			if ((Parent.Len() && !GFileManager->MakeDirectory(*Parent, TRUE)) ||
+				!UObject::SavePackage(ShaderCachePackage, ShaderCache, 0, *Filename, GWarn, NULL, FALSE, TRUE, SaveFlags))
+			{
+				warnf(NAME_Error, TEXT("Could not save shader cache %s"), *Filename);
+				return FALSE;
+			}
 			ShaderCache->MarkClean();
 
 			// release memory held by cached shader files
@@ -1551,6 +1880,10 @@ void SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFi
 	}
 	else
 	{
+		if (!GShaderCaches[SC_Local][Platform] || !GShaderCaches[SC_Local][Platform]->IsDirty())
+		{
+			return TRUE;
+		}
 		// Only warn once.
 		static UBOOL bAlreadyWarned = FALSE;
 		if( !bAlreadyWarned )
@@ -1558,19 +1891,71 @@ void SaveLocalShaderCache(EShaderPlatform Platform, const TCHAR* OverrideCacheFi
 			bAlreadyWarned = TRUE;
 			debugf( NAME_Warning, TEXT("Skipping saving the shader cache as another instance of the game is running.") );
 		}
+		return FALSE;
 	}
 #endif
+	return TRUE;
 }
 
 /**
  * Saves all local shader caches.
  */
-void SaveLocalShaderCaches()
+#if UE3_RETAIL_NATIVE_LOOKUP
+UBOOL SaveCookedReferenceShaderCache(EShaderPlatform Platform, const FString& Filename, UBOOL bRequireMaterialMaps)
 {
+	VerifyGlobalShaders(Platform);
+	UShaderCache* Local = GetLocalShaderCache(Platform);
+	UShaderCache* Reference = GetReferenceShaderCache(Platform);
+	if (!Local || Local->GetShaderPlatform() != Platform)
+	{
+		warnf(NAME_Error, TEXT("Missing native cook cache for %s"), ShaderPlatformToText(Platform));
+		return FALSE;
+	}
+	if (Reference && Reference->GetShaderPlatform() == Platform && (!bRequireMaterialMaps || !Reference->IsEmpty())
+		&& !Local->IsDirty() && !Reference->IsDirty())
+	{
+		// Working and released caches are written by this cook. A resumed/locale
+		// pass with no new shader work must not serialize the whole cache again.
+		const DOUBLE TargetTime = GFileManager->GetFileTimestamp(*Filename);
+		const DOUBLE SourceTime = GFileManager->GetFileTimestamp(*GetLocalShaderCacheFilename(Platform));
+		if (TargetTime >= 0 && SourceTime >= 0 && TargetTime > SourceTime) return TRUE;
+	}
+	if (!Reference)
+	{
+		const FString Name = FFilename(GetReferenceShaderCacheFilename(Platform)).GetBaseFilename();
+		UPackage* Package = UObject::CreatePackage(NULL, *Name);
+		Reference = new(Package, TEXT("CacheObject"), RF_Public | RF_Standalone) UShaderCache(Platform);
+		Reference->AddToRoot();
+		GShaderCaches[SC_Reference][Platform] = Reference;
+	}
+	if (Reference->GetShaderPlatform() != Platform || (Reference != Local && !Reference->Merge(Local))
+		|| (bRequireMaterialMaps && Reference->IsEmpty()))
+	{
+		warnf(NAME_Error, TEXT("Cannot merge reference shader cache for %s"), ShaderPlatformToText(Platform));
+		return FALSE;
+	}
+	// Retail serializes the verified global map, platform CRCs and all material
+	// maps in this CacheObject. A separate GlobalShaderCache binary is not part of v536.
+	UPackage* Package = Reference->GetOutermost();
+	Package->PackageFlags |= PKG_ServerSideOnly;
+	return GFileManager->MakeDirectory(*FFilename(Filename).GetPath(), TRUE) &&
+		UObject::SavePackage(Package, Reference, 0, *Filename, GWarn);
+}
+#endif
+
+UBOOL SaveLocalShaderCaches()
+{
+	UBOOL bSaved = TRUE;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	for (EShaderPlatform Platform : UE3::RetailShaderArchive::Platforms)
+	{
+		bSaved &= SaveLocalShaderCache(Platform);
+	}
+#else
 	// Don't save shader caches when cooking dedicated servers
 	if (GCookingTarget & UE3::PLATFORM_WindowsServer)
 	{
-		return;
+		return TRUE;
 	}
 
 	// make sure the PC shader caches are always saved with PC compression when cooking for ES2 platforms 
@@ -1583,15 +1968,19 @@ void SaveLocalShaderCaches()
 
 	for( INT PlatformIndex=0; PlatformIndex<SP_NumPlatforms; PlatformIndex++ )
 	{
-		SaveLocalShaderCache( (EShaderPlatform)PlatformIndex );
+		bSaved &= SaveLocalShaderCache( (EShaderPlatform)PlatformIndex );
 	}
 
 	// restore the compression type 
 	GBaseCompressionMethod = SavedCompressionType;
+#endif
+	return bSaved;
 }
 
+#if !UE3_RETAIL_TD
 FString GetShaderCacheFilename(const TCHAR* Name, const TCHAR* Extension, EShaderPlatform Platform)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	UBOOL bUseCookedPath = GUseSeekFreeLoading;
 #if CONSOLE
 	bUseCookedPath = TRUE;
@@ -1611,6 +2000,7 @@ FString GetShaderCacheFilename(const TCHAR* Name, const TCHAR* Extension, EShade
 			);
 	}
 	else
+#endif
 	{
 		// find the first entry in the Paths array that contains the GameDir (so we don't find an ..\Engine path)
 		for (INT PathIndex = 0; PathIndex < GSys->Paths.Num(); PathIndex++)
@@ -1631,21 +2021,44 @@ FString GetShaderCacheFilename(const TCHAR* Name, const TCHAR* Extension, EShade
 			}
 		}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		checkf(FALSE, TEXT("When making the ShaderCache filename, failed to find a GSys->Path containing %s"), *appGameDir());
+#endif
 		return TEXT("");
 	}
 }
+#endif
 
 FString GetLocalShaderCacheFilename( EShaderPlatform Platform )
 {
+#if UE3_RETAIL_TD
+	FString Directory;
+	if (GIsCooking && GCookingTarget == UE3::PLATFORM_Windows)
+	{
+		// Locals are incremental compiler scratch, not shipped cooked products.
+		Directory = appGameDir() + TEXT("ShaderCache");
+	}
+	else
+	{
+		appGetCookedContentPath(UE3::PLATFORM_Windows, Directory);
+	}
+	return Directory * FString::Printf(TEXT("LocalShaderCache-%s.upk"), ShaderPlatformToText(Platform));
+#else
 	return GetShaderCacheFilename(TEXT("LocalShaderCache"), TEXT("upk"), Platform);
+#endif
 }
 
 FString GetReferenceShaderCacheFilename( EShaderPlatform Platform )
 {
+#if UE3_RETAIL_TD
+	// Resolve the reference package through the configured content roots.
+	return FString::Printf(TEXT("RefShaderCache-%s.upk"), ShaderPlatformToText(Platform));
+#else
 	return GetShaderCacheFilename(TEXT("RefShaderCache"), TEXT("upk"), Platform);
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FString GetGlobalShaderCacheFilename(EShaderPlatform Platform)
 {
 	// platforms with flattened materials don't have a shader cache (yet), so we just
@@ -1657,3 +2070,4 @@ FString GetGlobalShaderCacheFilename(EShaderPlatform Platform)
 	}
 	return GetShaderCacheFilename(TEXT("GlobalShaderCache"),TEXT("bin"),Platform);
 }
+#endif

@@ -40,8 +40,8 @@ FDynamicRHI* D3D9CreateRHI()
 }
 
 FD3D9DynamicRHI::FD3D9DynamicRHI():
-    AdapterIndex(D3DADAPTER_DEFAULT),
-    DeviceType(D3DDEVTYPE_HAL),
+	AdapterIndex(D3DADAPTER_DEFAULT),
+	DeviceType(DEBUG_SHADERS ? D3DDEVTYPE_REF : D3DDEVTYPE_HAL),
 	bDeviceLost(FALSE),
 	DeviceSizeX(0),
 	DeviceSizeY(0),
@@ -131,48 +131,46 @@ FD3D9DynamicRHI::FD3D9DynamicRHI():
 			);
 	}
 
-#if !UE3_LEAN_AND_MEAN
-	// ensure we are running against the proper D3DX runtime
-	if (!D3DXCheckVersion(D3D_SDK_VERSION, D3DX_SDK_VERSION))
+	VERIFYD3D9RESULT(Direct3D->GetDeviceCaps(AdapterIndex,DeviceType,&DeviceCaps));
+	if ( (DeviceCaps.PixelShaderVersion & 0xff00) < 0x0300 )
 	{
+#if UE3_RETAIL_TD
+		GRHIShaderPlatform = SP_PCD3D_SM2;
+#else
 		appErrorf(
 			NAME_FriendlyError,
-			TEXT("The D3DX9 runtime version does not match what the application was built with (%d). Cannot continue."),
-			D3DX_SDK_VERSION
+			TEXT("This game requires at least Shader Model 3.0")
 			);
+#endif
+	}
+
+	// Flag each of the vertex element types supported based on cap bits
+	GVertexElementTypeSupport.SetSupported( VET_PackedNormal, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4 ) ? TRUE : FALSE );
+	GVertexElementTypeSupport.SetSupported( VET_UByte4, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4 ) ? TRUE : FALSE );
+	GVertexElementTypeSupport.SetSupported( VET_UByte4N, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4N ) ? TRUE : FALSE );
+	GVertexElementTypeSupport.SetSupported( VET_Short2N, ( DeviceCaps.DeclTypes & D3DDTCAPS_SHORT2N ) ? TRUE : FALSE );
+	GVertexElementTypeSupport.SetSupported( VET_Half2, ( DeviceCaps.DeclTypes & D3DDTCAPS_FLOAT16_2 ) ? TRUE : FALSE );
+
+	GMaxWholeSceneDominantShadowDepthBufferSize = Min<INT>(Min<INT>(DeviceCaps.MaxTextureWidth, DeviceCaps.MaxTextureHeight), 4096);
+
+#if UE3_RETAIL_TD
+	if (ParseParam(appCmdLine(), TEXT("FORCESHADERMODEL2")) || ParseParam(appCmdLine(), TEXT("SM2")))
+	{
+		GRHIShaderPlatform = SP_PCD3D_SM2;
+		GSupportsFPFiltering = FALSE;
 	}
 #endif
-
-	AdapterIndex = D3DADAPTER_DEFAULT;
-	DeviceType = DEBUG_SHADERS ? D3DDEVTYPE_REF : D3DDEVTYPE_HAL;
-	if(SUCCEEDED(Direct3D->GetDeviceCaps(AdapterIndex,DeviceType,&DeviceCaps)))
-	{
-		if ( (DeviceCaps.PixelShaderVersion & 0xff00) < 0x0300 )
-		{
-			appErrorf(
-				NAME_FriendlyError,
-				TEXT("This game requires at least Shader Model 3.0")
-				);
-		}
-
-		// Flag each of the vertex element types supported based on cap bits
-		GVertexElementTypeSupport.SetSupported( VET_PackedNormal, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4 ) ? TRUE : FALSE );
-		GVertexElementTypeSupport.SetSupported( VET_UByte4, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4 ) ? TRUE : FALSE );
-		GVertexElementTypeSupport.SetSupported( VET_UByte4N, ( DeviceCaps.DeclTypes & D3DDTCAPS_UBYTE4N ) ? TRUE : FALSE );
-		GVertexElementTypeSupport.SetSupported( VET_Short2N, ( DeviceCaps.DeclTypes & D3DDTCAPS_SHORT2N ) ? TRUE : FALSE );
-		GVertexElementTypeSupport.SetSupported( VET_Half2, ( DeviceCaps.DeclTypes & D3DDTCAPS_FLOAT16_2 ) ? TRUE : FALSE );
-
-		GMaxWholeSceneDominantShadowDepthBufferSize = Min<INT>(Min<INT>(DeviceCaps.MaxTextureWidth, DeviceCaps.MaxTextureHeight), 4096);
-	}
 
 	// Read the current display mode.
 	D3DDISPLAYMODE CurrentDisplayMode;
 	VERIFYD3D9RESULT(Direct3D->GetAdapterDisplayMode(AdapterIndex,&CurrentDisplayMode));
 
 	// Determine whether alpha blending with a floating point framebuffer is supported.
-	if (!GIsBuildMachine
-		&& GSystemSettings.bAllowFloatingPointRenderTargets 
-		&& FAILED(Direct3D->CheckDeviceFormat(
+	if (
+#if !UE3_RETAIL_TD
+		!GIsBuildMachine &&
+#endif
+		GSystemSettings.bAllowFloatingPointRenderTargets && FAILED(Direct3D->CheckDeviceFormat(
 			AdapterIndex,
 			DeviceType,
 			CurrentDisplayMode.Format,
@@ -181,11 +179,15 @@ FD3D9DynamicRHI::FD3D9DynamicRHI():
 			D3DFMT_A16B16G16R16F
 		)))
 	{
+#if UE3_RETAIL_TD
+		GRHIShaderPlatform = SP_PCD3D_SM2;
+#else
 		appMsgf(
 			AMT_OK,
 			*LocalizeError(TEXT("Error_FloatingPointBlendingRequired"), TEXT("Launch"))
 			);
 		appRequestExit(TRUE);
+#endif
 	}
 
 	if ( GSystemSettings.bAllowFloatingPointRenderTargets && FAILED(
@@ -201,11 +203,20 @@ FD3D9DynamicRHI::FD3D9DynamicRHI():
 		GPixelFormats[ PF_A32B32G32R32F	].Supported = FALSE;
 	}
 
+#if UE3_RETAIL_TD
+	const TCHAR* CmdLine = appCmdLine();
+	if (GIsCooking || ParseCommand(&CmdLine, TEXT("CookPackages")) || ParseCommand(&CmdLine, TEXT("PrecompileShaders")))
+	{
+		GRHIShaderPlatform = SP_PCD3D_SM3;
+	}
+#else
 	if (ParseParam(appCmdLine(),TEXT("FORCESHADERMODEL3")) || ParseParam(appCmdLine(),TEXT("SM3"))
 		)
 	{
 		GRHIShaderPlatform = SP_PCD3D_SM3;
 	}
+
+#endif
 
 	// Initialize the platform pixel format map.
 	GPixelFormats[ PF_Unknown		].PlatformFormat	= D3DFMT_UNKNOWN;
@@ -232,6 +243,15 @@ FD3D9DynamicRHI::FD3D9DynamicRHI():
 	GPixelFormats[ PF_BC5			].PlatformFormat	= (D3DFORMAT)(MAKEFOURCC('A','T','I','2'));
 	GPixelFormats[ PF_A1			].PlatformFormat	= D3DFMT_A1; // Not supported for rendering.
 
+#if UE3_RETAIL_TD
+	const D3DFORMAT NullFormat = static_cast<D3DFORMAT>(MAKEFOURCC('N', 'U', 'L', 'L'));
+	const UBOOL bHasNullSurface = SUCCEEDED(Direct3D->CheckDeviceFormat(
+		AdapterIndex, DeviceType, CurrentDisplayMode.Format, D3DUSAGE_RENDERTARGET,
+		D3DRTYPE_SURFACE, NullFormat));
+	GPixelFormats[PF_NULL].PlatformFormat = bHasNullSurface ? NullFormat : D3DFMT_R32F;
+	GPixelFormats[PF_NULL].BlockBytes = bHasNullSurface ? 0 : 4;
+#endif
+
 	FrameSyncEvent.InitResource();
 	GPUFrameTiming.InitResource();
 }
@@ -244,6 +264,74 @@ FD3D9DynamicRHI::~FD3D9DynamicRHI()
 	// Reset the RHI initialized flag.
 	GIsRHIInitialized = FALSE;
 }
+
+#if UE3_RETAIL_TD
+namespace
+{
+DWORD GRetailMultisampleModes;
+}
+
+UBOOL IsRetailMultisampleModeSupported(ED3D9MultisampleMode Mode)
+{
+	return (GRetailMultisampleModes & (1u << Mode)) != 0;
+}
+
+static void InitializeRetailD3D9Multisampling(IDirect3D9* Direct3D, D3DDEVTYPE DeviceType, UBOOL bWindowed)
+{
+	TArray<EPixelFormat, TInlineAllocator<4>> Formats;
+	Formats.AddItem(PF_A8R8G8B8);
+	Formats.AddItem(PF_DepthStencil);
+	Formats.AddItem(PF_FloatRGBA);
+	if (GetRetailRenderSettings().bAllowMotionBlur)
+	{
+		Formats.AddItem(PF_G16R16);
+	}
+
+	static const ED3D9MultisampleMode Modes[] =
+	{
+		D3D9MSAA_2x, D3D9MSAA_4x, D3D9MSAA_8x, D3D9MSAA_16x,
+		D3D9CSAA_8x, D3D9CSAA_8xQ, D3D9CSAA_16x, D3D9CSAA_16xQ
+	};
+	GRetailMultisampleModes = 0;
+	for (ED3D9MultisampleMode Mode : Modes)
+	{
+		const UBOOL bCoverage = Mode >= D3D9CSAA_8x && Mode <= D3D9CSAA_16xQ;
+		UINT Count, Quality;
+		GetMultisampleCountAndQuality(Mode, Count, Quality);
+		UBOOL bSupported = TRUE;
+		for (INT Index = 0; Index < Formats.Num(); ++Index)
+		{
+			DWORD QualityLevels = 0;
+			const D3DFORMAT Format = static_cast<D3DFORMAT>(GPixelFormats[Formats(Index)].PlatformFormat);
+			if (Direct3D->CheckDeviceMultiSampleType(D3DADAPTER_DEFAULT, DeviceType, Format,
+				bWindowed, static_cast<D3DMULTISAMPLE_TYPE>(Count), bCoverage ? &QualityLevels : NULL) != D3D_OK
+				|| (bCoverage && QualityLevels <= Quality))
+			{
+				bSupported = FALSE;
+				break;
+			}
+		}
+		if (bSupported)
+		{
+			GRetailMultisampleModes |= 1u << Mode;
+		}
+	}
+
+	// A supported coverage mode takes the ordinary mode's label in the menu.
+	if (IsRetailMultisampleModeSupported(D3D9CSAA_8x))
+	{
+		GRetailMultisampleModes &= ~(1u << D3D9MSAA_8x);
+		if (GSystemSettings.MaxMultiSamples == D3D9MSAA_8x)
+			GSystemSettings.SetRetailDeviceMultisampleMode(D3D9CSAA_8x);
+	}
+	if (IsRetailMultisampleModeSupported(D3D9CSAA_16x))
+	{
+		GRetailMultisampleModes &= ~(1u << D3D9MSAA_16x);
+		if (GSystemSettings.MaxMultiSamples == D3D9MSAA_16x)
+			GSystemSettings.SetRetailDeviceMultisampleMode(D3D9CSAA_16x);
+	}
+}
+#endif
 
 /**
  * Initializes the D3D device for the current viewport state.
@@ -298,10 +386,6 @@ void FD3D9DynamicRHI::UpdateD3DDeviceFromViewports()
 			}
 		}
 		
-		// Determine the adapter and device type to use.
-		UINT AdapterIndex = D3DADAPTER_DEFAULT;
-		D3DDEVTYPE DeviceType = DEBUG_SHADERS ? D3DDEVTYPE_REF : D3DDEVTYPE_HAL;
-
 		// Setup the needed device parameters.
 		UINT NewDeviceSizeX = MaxViewportSizeX;
 		UINT NewDeviceSizeY = MaxViewportSizeY;
@@ -784,6 +868,10 @@ void FD3D9DynamicRHI::UpdateD3DDeviceFromViewports()
 					D3DBackBuffer
 					);
 
+#if UE3_RETAIL_TD
+				InitializeRetailD3D9Multisampling(Direct3D, DeviceType, !bIsFullscreenDevice);
+#endif
+
 				// Notify all initialized FRenderResources that there's a valid RHI device to create their RHI resources for now.
 				check(!GIsRHIInitialized);
 				GIsRHIInitialized = TRUE;
@@ -813,11 +901,12 @@ void FD3D9DynamicRHI::UpdateD3DDeviceFromViewports()
 					}
 				}
 
+#if !UE3_RETAIL_TD
 				if (GSystemSettings.UsesMSAA())
 				{
 					UINT MultiSampleCount = 0;
 					UINT MultiSampleQuality = 0;
-					GetMultisampleCountAndQuality(MultiSampleCount, MultiSampleQuality);
+					GetMultisampleCountAndQuality(GSystemSettings.MaxMultiSamples, MultiSampleCount, MultiSampleQuality);
 
 					TArray<EPixelFormat> FormatsThatRequireMSAA;
 					FormatsThatRequireMSAA.AddItem(PF_A8R8G8B8); // LightAttenuation
@@ -841,6 +930,7 @@ void FD3D9DynamicRHI::UpdateD3DDeviceFromViewports()
 						}
 					}
 				}
+#endif
 
 				// WRH - 2007/10/06 - disable ATI checks for texture filtering optimization if desired. 
 				// Recent ATI drivers (7.8+) analyzes a texture's mips on upload to see if it is eligible

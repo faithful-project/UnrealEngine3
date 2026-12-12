@@ -3,6 +3,8 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#include "RetailDisplayCapabilities.h"
+
 /** Returns the string equivalent of the input ErrorCode. */
 extern FString GetD3D9ErrorString(HRESULT ErrorCode);
 
@@ -57,29 +59,28 @@ FORCEINLINE D3DCUBEMAP_FACES GetD3D9CubeFace(ECubeFace Face)
 	};
 }
 
-/** Translates the MaxMultiSamples system setting into a D3D9 multisample count and quality. */
-FORCEINLINE void GetMultisampleCountAndQuality(UINT &MultiSampleCount, UINT &MultiSampleQuality)
+FORCEINLINE void GetMultisampleCountAndQuality(UINT Mode, UINT& MultiSampleCount, UINT& MultiSampleQuality)
 {
-    switch(GSystemSettings.MaxMultiSamples)
+    switch (Mode)
     {
-    case 9: // 8X CSAA
+    case D3D9CSAA_8x:
         MultiSampleCount = 4;
         MultiSampleQuality = 2;
         break;
-    case 10: // 8XQ CSAA
+    case D3D9CSAA_8xQ:
         MultiSampleCount = 8;
         MultiSampleQuality = 0;
         break;
-    case 11: //16X CSAA
+    case D3D9CSAA_16x:
         MultiSampleCount = 4;
         MultiSampleQuality = 4;
         break;
-    case 12: //16XQ CSAA
+    case D3D9CSAA_16xQ:
         MultiSampleCount = 8;
         MultiSampleQuality = 2;
         break;
-    default: // No CSAA
-        MultiSampleCount = GSystemSettings.MaxMultiSamples;
+    default:
+        MultiSampleCount = Mode;
         MultiSampleQuality = 0;
         break;
     }

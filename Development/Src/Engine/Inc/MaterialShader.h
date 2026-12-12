@@ -48,6 +48,11 @@ extern void UpdateMaterialShaderCompilingStats(const FMaterial* Material);
  */
 extern void DumpMaterialStats( EShaderPlatform Platform );
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+void SetMaterialCubeMapOverride(const FTexture* Texture);
+void ClearMaterialCubeMapOverride(const FTexture* Texture);
+#endif
+
 template<typename ParameterType> 
 struct TUniformParameter
 {
@@ -131,6 +136,9 @@ class FMaterialPixelShaderParameters : public FMaterialShaderParameters
 public:
 
 	void Bind(const FShaderParameterMap& ParameterMap);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void BindRetail(const FShaderParameterMap& ParameterMap);
+#endif
 
 	/** Sets pixel parameters that are material specific but not FMeshBatch specific. */
 	void Set(FShader* PixelShader,const FMaterialRenderContext& MaterialRenderContext, ESceneDepthUsage DepthUsage = SceneDepthUsage_Normal) const;
@@ -156,6 +164,37 @@ public:
 	UBOOL IsUniformExpressionSetValid(const FUniformExpressionSet& InSet) const;
 
 private:
+#if UE3_RETAIL_NATIVE_LOOKUP
+	enum class ERetailUniformExpression : BYTE
+	{
+		Vector = 0x08,
+		Scalar = 0x0f,
+		Texture2D = 0x10,
+		TextureCube = 0x20
+	};
+
+	template<typename ParameterType>
+	struct TRetailUniformParameter
+	{
+		ERetailUniformExpression Expression;
+		INT Index;
+		ParameterType ShaderParameter;
+
+		friend FArchive& operator<<(FArchive& Ar, TRetailUniformParameter& Parameter)
+		{
+			BYTE Expression = Ar.IsLoading() ? 0 : (BYTE)Parameter.Expression;
+			Ar << Expression;
+			Parameter.Expression = (ERetailUniformExpression)Expression;
+			return Ar << Parameter.Index << Parameter.ShaderParameter;
+		}
+	};
+
+	void SetRetail(FShader* PixelShader, const FMaterialRenderContext& Context) const;
+
+	TArray<TRetailUniformParameter<FShaderParameter> > RetailConstantParameters;
+	TArray<TRetailUniformParameter<FShaderResourceParameter> > RetailResourceParameters;
+	UBOOL bRetailBindings = FALSE;
+#endif
 	TArray<TUniformParameter<FShaderResourceParameter> > UniformPixelCubeShaderResourceParameters;
 	/** The scene texture parameters. */
 	FSceneTextureShaderParameters SceneTextureParameters;
@@ -423,6 +462,7 @@ public:
 	UBOOL IsCompressedShaderCacheComplete(const FCompressedShaderCodeCache* const Cache) const;
 
 	UBOOL IsUniformExpressionSetValid() const;
+	UBOOL IsUniformExpressionSetValid(const FUniformExpressionSet& Expressions) const;
 
 	/**
 	 * Builds a list of the shaders in a shader map.
@@ -550,6 +590,10 @@ private:
 	 * The shader map must not be used on the rendering thread unless bCompilationFinalized is TRUE.
 	 */
 	BITFIELD bCompilationFinalized : 1;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	// A streamed cache may arrive while compile jobs still own the mesh maps.
+	TArray<TRefCountPtr<FMaterialShaderMap> > PendingCacheMaps;
+#endif
 
 	BITFIELD bCompiledSuccessfully : 1;
 

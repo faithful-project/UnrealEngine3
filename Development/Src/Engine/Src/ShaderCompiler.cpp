@@ -6,6 +6,28 @@
 #include "EnginePrivate.h"
 #include "UnConsoleTools.h"
 
+#if UE3_RETAIL_TD
+#include "RetailAuthoringShaders.h"
+
+UBOOL GAuthoringMaterialResources = FALSE;
+UBOOL GUseRetailMaterialResults = FALSE;
+TMap<const FMaterial*, FRetailMaterialResult> GRetailMaterialResults;
+
+FScopedAuthoringMaterialResources::FScopedAuthoringMaterialResources(UBOOL bUseRetailResults)
+{
+	check(!GAuthoringMaterialResources);
+	GAuthoringMaterialResources = TRUE;
+	GUseRetailMaterialResults = bUseRetailResults;
+}
+
+FScopedAuthoringMaterialResources::~FScopedAuthoringMaterialResources()
+{
+	GRetailMaterialResults.Empty();
+	GUseRetailMaterialResults = FALSE;
+	GAuthoringMaterialResources = FALSE;
+}
+#endif
+
 // Set to 1 to debug ShaderCompilerWorker.exe. Set a breakpoint in LaunchWorker() to get the cmd-line.
 #define DEBUG_SHADERCOMPILEWORKER 0
 
@@ -46,6 +68,12 @@ const TCHAR* ShaderPlatformToText( EShaderPlatform ShaderPlatform, UBOOL bUseAbb
 	{
 	case SP_PCD3D_SM3:
 		return bUseAbbreviation ? TEXT("DX9") : TEXT("PC-D3D-SM3");
+#if UE3_RETAIL_NATIVE_LOOKUP
+	case SP_PCD3D_SM2:
+		return TEXT("PC-D3D-SM2");
+	case SP_PCD3D_SM4:
+		return TEXT("PC-D3D-SM4");
+#endif
 	case SP_XBOXD3D:
 		return TEXT("Xbox360");
 	case SP_PS3:
@@ -65,6 +93,16 @@ const TCHAR* ShaderPlatformToText( EShaderPlatform ShaderPlatform, UBOOL bUseAbb
 /** Parses an EShaderPlatform from the given text, returns SP_NumPlatforms if not possible. */
 EShaderPlatform ShaderPlatformFromText( const TCHAR* PlatformName )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (appStrcmp(PlatformName, TEXT("PC-D3D-SM2")) == 0)
+	{
+		return SP_PCD3D_SM2;
+	}
+	if (appStrcmp(PlatformName, TEXT("PC-D3D-SM4")) == 0)
+	{
+		return SP_PCD3D_SM4;
+	}
+#endif
 	if (appStrcmp(PlatformName, TEXT("PC-D3D-SM3")) == 0)
 	{
 		return SP_PCD3D_SM3;
@@ -215,6 +253,11 @@ extern UBOOL D3D9FinishCompilingShaderThroughWorker(
 	const TArray<BYTE>& WorkerOutput,
 	FShaderCompilerOutput& Output);
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern UBOOL D3D10CompileShader(const TCHAR* SourceFilename, const TCHAR* FunctionName, FShaderTarget Target,
+	const FShaderCompilerEnvironment& Environment, FShaderCompilerOutput& Output, UBOOL bSilent);
+#endif
+
 extern UBOOL D3D11BeginCompileShader(
 	 INT JobId, 
 	 UINT ThreadId,
@@ -254,14 +297,17 @@ extern UBOOL OpenGLFinishCompilingShaderThroughWorker(
 #endif
 
 extern UBOOL PrecompileConsoleShader(
-	INT JobId, 
-	UINT ThreadId, 
+#if !UE3_RETAIL_NATIVE_LOOKUP
+	INT JobId,
+	UINT ThreadId,
+#endif 
 	const TCHAR* SourceFilename, 
 	const TCHAR* FunctionName, 
 	const FShaderTarget& Target, 
 	const FShaderCompilerEnvironment& Environment, 
 	FShaderCompilerOutput& Output);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 extern UBOOL PreprocessConsoleShader(
 	const TCHAR* SourceFilename, 
 	const TCHAR* FunctionName, 
@@ -274,6 +320,7 @@ extern UBOOL ConsoleFinishCompilingShaderThroughWorker(
 	INT& CurrentPosition,
 	const TArray<BYTE>& WorkerOutput,
 	FShaderCompilerOutput& Output);
+#endif
 
 // A distinct timer for each platform to tease out time spent
 // compiling for multiple platforms with a single PCS command
@@ -286,6 +333,7 @@ DOUBLE GRHIShaderCompileTime_PCD3D_SM5 = 0.0;
 DOUBLE GRHIShaderCompileTime_PCOGL     = 0.0;
 DOUBLE GRHIShaderCompileTime_WIIU      = 0.0;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 FShaderCompileThreadRunnable::FShaderCompileThreadRunnable(FShaderCompilingThreadManager* InManager) :
 	Manager(InManager),
 	Thread(NULL),
@@ -396,6 +444,8 @@ void FShaderCompileThreadRunnable::CheckHealth() const
 	}
 }
 
+#endif
+
 /** Helper function that appends memory to a buffer */
 void WorkerInputAppendMemory(const void* Ptr, INT Size, TArray<BYTE>& Buffer)
 {
@@ -436,16 +486,23 @@ FShaderCompilingThreadManager::FShaderCompilingThreadManager() :
 	bAllowDistributedShaderCompileForBuildPCS(FALSE),
 	bMultithreadedCompile(FALSE),
 	bDistributedCompile(FALSE),
+#if UE3_RETAIL_NATIVE_LOOKUP
+	bDumpShaderPDBs(FALSE),
+	bPromptToRetryFailedShaderCompiles(FALSE),
+#endif
 	bHasPS3Jobs(FALSE),
 	bHasXboxJobs(FALSE),
 	bHasNGPJobs(FALSE),
-#if _WIN64
+#if UE3_RETAIL_NATIVE_LOOKUP
+	ShaderCompileWorkerName(),
+#elif _WIN64
 	ShaderCompileWorkerName(TEXT("..\\Win64\\UE3ShaderCompileWorker.exe")),
 #else
 	ShaderCompileWorkerName(TEXT("..\\Win32\\UE3ShaderCompileWorker.exe")),
 #endif
 	CurrentMaterialName(NULL)
 {
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Read values from the engine ini
 	verify(GConfig->GetBool( TEXT("DevOptions.Shaders"), TEXT("bAllowMultiThreadedShaderCompile"), bAllowMultiThreadedShaderCompile, GEngineIni ));
 	verify(GConfig->GetBool( TEXT("DevOptions.Shaders"), TEXT("bAllowDistributedShaderCompile"), bAllowDistributedShaderCompile, GEngineIni ));
@@ -492,7 +549,11 @@ FShaderCompilingThreadManager::FShaderCompilingThreadManager() :
 
 	// Use a working directory unique to this game, process and thread so that it will not conflict 
 	// With processes from other games, processes from the same game or threads in this same process.
-	ShaderBaseWorkingDirectory = appGameSavedDir() + TEXT("ShaderWorkingDirectory") PATH_SEPARATOR + appItoa(ProcessId) + PATH_SEPARATOR;
+	ShaderBaseWorkingDirectory = FString( appShaderDir() ) * TEXT("WorkingDirectory") PATH_SEPARATOR + FString(appGetGameName())
+		+ PATH_SEPARATOR + appItoa(ProcessId) + PATH_SEPARATOR;
+#endif
+
+
 }
 
 /** Returns the absolute path to the shader PDB directory */
@@ -507,6 +568,9 @@ FString FShaderCompilingThreadManager::GetShaderPDBPath()
  */
 UBOOL FShaderCompilingThreadManager::IsDeferringCompilation() const 
 { 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	return FALSE;
+#else
 	static UBOOL CommandLineOverrideChecked = FALSE;
 	static UBOOL CommandLineForce;
 	if (!CommandLineOverrideChecked)
@@ -523,6 +587,7 @@ UBOOL FShaderCompilingThreadManager::IsDeferringCompilation() const
 		return bAllowMultiThreadedShaderCompile; 
 	}
 	return bAllowDistributedShaderCompile && bAllowMultiThreadedShaderCompile; 
+#endif
 }
 
 /** Adds a job to the compile queue, called by the main thread only. */
@@ -543,6 +608,7 @@ void FShaderCompilingThreadManager::AddJob(TRefCountPtr<FShaderCompileJob> NewJo
 	}
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Launches the worker, returns the launched Process Id. */
 DWORD FShaderCompilingThreadManager::LaunchWorker(const FString& WorkingDirectory, DWORD ProcessId, UINT ThreadId, const FString& WorkerInputFile, const FString& WorkerOutputFile)
 {
@@ -579,6 +645,8 @@ DWORD FShaderCompilingThreadManager::LaunchWorker(const FString& WorkingDirector
 #endif
 }
 
+#endif
+
 /** 
  * Processes shader compilation jobs, shared by all threads.  The Main thread has an Id of 0. 
  * If this is a distributed compile, this will just setup for the distribution step.
@@ -596,6 +664,7 @@ void FShaderCompilingThreadManager::BeginCompilingThreadLoop(UINT CurrentThreadI
 		{
 			FShaderCompileJob& CurrentJob = *CompileQueue(JobIndex);
 			
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// Main thread only
 			if (CurrentThreadId == 0 && bMultithreadedCompile)
 			{
@@ -604,8 +673,32 @@ void FShaderCompilingThreadManager::BeginCompilingThreadLoop(UINT CurrentThreadI
 					Threads(ThreadIndex).CheckHealth();
 				}
 			}
+#endif
 
 #if PLATFORM_DESKTOP && !USE_NULL_RHI && !UE3_LEAN_AND_MEAN && !CONSOLE
+#if UE3_RETAIL_NATIVE_LOOKUP
+			UBOOL BeginCompileResult = FALSE;
+			switch (CurrentJob.Target.Platform)
+			{
+			case SP_PCD3D_SM2:
+			case SP_PCD3D_SM3:
+				BeginCompileResult = D3D9BeginCompileShader(JobIndex, CurrentThreadId, *CurrentJob.SourceFilename,
+					*CurrentJob.FunctionName, CurrentJob.Target, CurrentJob.Environment, CurrentJob.Output);
+				break;
+			case SP_PCD3D_SM4:
+				BeginCompileResult = D3D10CompileShader(*CurrentJob.SourceFilename, *CurrentJob.FunctionName,
+					CurrentJob.Target, CurrentJob.Environment, CurrentJob.Output, FALSE);
+				break;
+			case SP_XBOXD3D:
+			case SP_PS3:
+				BeginCompileResult = PrecompileConsoleShader(*CurrentJob.SourceFilename, *CurrentJob.FunctionName,
+					CurrentJob.Target, CurrentJob.Environment, CurrentJob.Output);
+				break;
+			default:
+				appErrorf(TEXT("Unhandled shader platform"));
+				break;
+			}
+#else
 			FString DebugDumpDir;
 			FString DirectoryFriendlyShaderTypeName;
 			if ( CurrentJob.ShaderType )
@@ -666,8 +759,9 @@ void FShaderCompilingThreadManager::BeginCompilingThreadLoop(UINT CurrentThreadI
 					bDebugDump,
 					*ShaderSubDir);
 			}
+			else
 #if !PLATFORM_MACOSX
-			else if (CurrentJob.Target.Platform == SP_PS3 || CurrentJob.Target.Platform == SP_XBOXD3D ||
+			if (CurrentJob.Target.Platform == SP_PS3 || CurrentJob.Target.Platform == SP_XBOXD3D ||
 				CurrentJob.Target.Platform == SP_NGP || CurrentJob.Target.Platform == SP_WIIU)
 			{
 				// Console shaders use the global shader precompiler for that platform
@@ -708,11 +802,12 @@ void FShaderCompilingThreadManager::BeginCompilingThreadLoop(UINT CurrentThreadI
 						CurrentJob.Output);
 				}
 			}
-#endif
 			else
+#endif
 			{
 				appErrorf(TEXT("Unhandled shader platform"));
 			}
+#endif
 
 			if (!BeginCompileResult)
 			{
@@ -735,10 +830,13 @@ void FShaderCompilingThreadManager::BeginCompilingThreadLoop(UINT CurrentThreadI
 			bIsDone = TRUE;
 		}
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Flush the current batch
 	FlushBatchedJobs(CurrentThreadId);
+#endif
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** Processes the shader compilation results of a distributed compile, shared by all threads.  The Main thread has an Id of 0. */
 void FShaderCompilingThreadManager::FinishCompilingThreadLoop(UINT CurrentThreadId)
 {
@@ -1090,6 +1188,8 @@ void FShaderCompilingThreadManager::FinishWorkerCompile(INT BatchedJobId, UINT T
 	}
 }
 
+#endif
+
 /** Flushes all pending jobs for the given material. */
 void FShaderCompilingThreadManager::FinishCompiling(TArray<TRefCountPtr<FShaderCompileJob> >& Results, const TCHAR* InMaterialName, UBOOL bForceLogErrors, UBOOL bInDebugDump)
 {
@@ -1108,6 +1208,15 @@ void FShaderCompilingThreadManager::FinishCompiling(TArray<TRefCountPtr<FShaderC
 		UBOOL bRetryCompile = FALSE;
 		do
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			NextShaderToBeginCompiling.Reset();
+			ShaderCompileErrorCounter.Reset();
+			STAT(DOUBLE RHICompileTime = 0);
+			{
+				SCOPE_SECONDS_COUNTER(RHICompileTime);
+				BeginCompilingThreadLoop(0);
+			}
+#else
 			// Calculate how many Threads we should use for compiling shaders
 			INT NumShaderCompilingThreads = (!bHasNGPJobs && bAllowMultiThreadedShaderCompile) ? Max<INT>(1,GNumHardwareThreads - NumUnusedShaderCompilingThreads) : 1;
 			// Don't use multiple threads if we are dumping debug data or there are less jobs in the queue than the threshold.
@@ -1260,6 +1369,8 @@ void FShaderCompilingThreadManager::FinishCompiling(TArray<TRefCountPtr<FShaderC
 				}
 			}
 
+#endif
+
 			INC_FLOAT_STAT_BY(STAT_ShaderCompiling_RHI,(FLOAT)RHICompileTime);
 
 			if (CompileQueue.Num() > 0)
@@ -1312,12 +1423,9 @@ void FShaderCompilingThreadManager::FinishCompiling(TArray<TRefCountPtr<FShaderC
 						{
 							const FShaderCompilerError& CurrentError = CurrentJob.Output.Errors(ErrorIndex);
 
-							// Include warnings if DevShaders is unsuppressed, otherwise only include errors
-							if (!FName::SafeSuppressed(NAME_DevShaders) || CurrentError.StrippedErrorMessage.InStr(TEXT("error"), FALSE, TRUE) != INDEX_NONE)
-							{
-							UniqueErrors.AddUniqueItem(CurrentJob.Output.Errors(ErrorIndex).GetErrorString());
-								ErrorJobs.AddUniqueItem(&CurrentJob);
-							}
+							// A forced failure report must not infer severity from the diagnostic's wording.
+							UniqueErrors.AddUniqueItem(CurrentError.GetErrorString());
+							ErrorJobs.AddUniqueItem(&CurrentJob);
 						}
 					}
 				}
@@ -1730,6 +1838,10 @@ void BeginCompileShader(
 {
 	FShaderCompilerEnvironment Environment( InEnvironment );
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Environment.Definitions.Set(TEXT("PIXELSHADER"), Target.Frequency == SF_Pixel ? TEXT("1") : TEXT("0"));
+	Environment.Definitions.Set(TEXT("VERTEXSHADER"), Target.Frequency == SF_Vertex ? TEXT("1") : TEXT("0"));
+#else
 	// #define PIXELSHADER and VERTEXSHADER accordingly
 	{
 		Environment.Definitions.Set( TEXT("PIXELSHADER"),  (Target.Frequency == SF_Pixel) ? TEXT("1") : TEXT("0") );
@@ -1750,6 +1862,7 @@ void BeginCompileShader(
 	//          - UE3BuildExternal.cs: SetUpRealDEnvironment() function
 	Environment.Definitions.Set(TEXT("WITH_REALD"), (1 && (Target.Platform == SP_PCD3D_SM3 || Target.Platform == SP_PCD3D_SM4 /*|| Target.Platform == SP_XBOXD3D*/)) ? TEXT("1") : TEXT("0"));
 #endif	//WITH_REALD
+#endif
 
 	// Create a new job and enqueue it with the shader compiling manager
 	TRefCountPtr<FShaderCompileJob> NewJob = new FShaderCompileJob(Id, VFType, ShaderType, SourceFilename, FunctionName, Target, Environment);

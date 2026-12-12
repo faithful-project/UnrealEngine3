@@ -6,6 +6,12 @@
 #include "EnginePrivate.h"
 #include "ScenePrivate.h"
 #include "DiagnosticTable.h"
+#if UE3_RETAIL_TD
+#include "RetailAuthoringShaders.h"
+#endif
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "RetailShaderArchive.h"
+#endif
 
 //
 // Globals
@@ -110,8 +116,11 @@ UBOOL FStaticParameterSet::ShouldMarkDirty(const FStaticParameterSet* ReferenceS
 {
 	if (ReferenceSet->StaticSwitchParameters.Num() != StaticSwitchParameters.Num()
 		|| ReferenceSet->StaticComponentMaskParameters.Num() != StaticComponentMaskParameters.Num()
+#if !UE3_RETAIL_TD
 		|| ReferenceSet->NormalParameters.Num() != NormalParameters.Num()
-		|| ReferenceSet->TerrainLayerWeightParameters.Num() !=TerrainLayerWeightParameters.Num())
+		|| ReferenceSet->TerrainLayerWeightParameters.Num() !=TerrainLayerWeightParameters.Num()
+#endif
+		)
 	{
 		return TRUE;
 	}
@@ -157,6 +166,7 @@ UBOOL FStaticParameterSet::ShouldMarkDirty(const FStaticParameterSet* ReferenceS
 		}
 	}
 
+#if !UE3_RETAIL_TD
 	// normal parameters
 	for (INT RefParamIndex = 0;RefParamIndex < ReferenceSet->NormalParameters.Num();RefParamIndex++)
 	{
@@ -194,12 +204,17 @@ UBOOL FStaticParameterSet::ShouldMarkDirty(const FStaticParameterSet* ReferenceS
 			}
 		}
 	}
+#endif
 
 	return FALSE;
 }
 
 FString FStaticParameterSet::GetSummaryString() const
 {
+#if UE3_RETAIL_TD
+	return FString::Printf(TEXT("(Base Guid %s, %u switches, %u masks)"),
+		*BaseMaterialId.String(), StaticSwitchParameters.Num(), StaticComponentMaskParameters.Num());
+#else
 	return FString::Printf(TEXT("(Base Guid %s, %u switches, %u masks, %u normal params, %u terrain layer weight params)"),
 		*BaseMaterialId.String(),
 		StaticSwitchParameters.Num(),
@@ -207,6 +222,7 @@ FString FStaticParameterSet::GetSummaryString() const
 		NormalParameters.Num(),
 		TerrainLayerWeightParameters.Num()
 		);
+#endif
 }
 
 /** 
@@ -221,8 +237,11 @@ UBOOL FStaticParameterSet::operator==(const FStaticParameterSet &ReferenceSet) c
 	{
 		if (StaticSwitchParameters.Num() == ReferenceSet.StaticSwitchParameters.Num()
 			&& StaticComponentMaskParameters.Num() == ReferenceSet.StaticComponentMaskParameters.Num()
-			&& NormalParameters.Num() == ReferenceSet.NormalParameters.Num() 
-			&& TerrainLayerWeightParameters.Num() == ReferenceSet.TerrainLayerWeightParameters.Num() )
+#if !UE3_RETAIL_TD
+			&& NormalParameters.Num() == ReferenceSet.NormalParameters.Num()
+			&& TerrainLayerWeightParameters.Num() == ReferenceSet.TerrainLayerWeightParameters.Num()
+#endif
+			)
 		{
 			for (INT SwitchIndex = 0; SwitchIndex < StaticSwitchParameters.Num(); SwitchIndex++)
 			{
@@ -247,6 +266,7 @@ UBOOL FStaticParameterSet::operator==(const FStaticParameterSet &ReferenceSet) c
 				}
 			}
 
+#if !UE3_RETAIL_TD
 			for (INT NormalIndex = 0; NormalIndex < NormalParameters.Num(); NormalIndex++)
 			{
 				if (NormalParameters(NormalIndex).ParameterName != ReferenceSet.NormalParameters(NormalIndex).ParameterName
@@ -266,6 +286,7 @@ UBOOL FStaticParameterSet::operator==(const FStaticParameterSet &ReferenceSet) c
 					return FALSE;
 				}
 			}
+#endif
 
 			return TRUE;
 		}
@@ -622,8 +643,77 @@ UBOOL FMaterialShaderParameters::IsUniformExpressionSetValid(const FShaderFreque
 	return TRUE;
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static const FTexture* GMaterialCubeMapOverride = NULL;
+
+void SetMaterialCubeMapOverride(const FTexture* Texture)
+{
+	ENQUEUE_UNIQUE_RENDER_COMMAND_ONEPARAMETER(
+		SetMaterialCubeMapOverrideCommand,
+		const FTexture*, Texture, Texture,
+		{
+			GMaterialCubeMapOverride = Texture;
+		});
+}
+
+void ClearMaterialCubeMapOverride(const FTexture* Texture)
+{
+	if (GMaterialCubeMapOverride == Texture)
+	{
+		GMaterialCubeMapOverride = NULL;
+	}
+}
+
+void FMaterialPixelShaderParameters::BindRetail(const FShaderParameterMap& ParameterMap)
+{
+	bRetailBindings = TRUE;
+	RetailConstantParameters.Empty();
+	RetailResourceParameters.Empty();
+
+	const FUniformExpressionSet& UniformExpressions = *ParameterMap.UniformExpressionSet;
+	const FShaderFrequencyUniformExpressions& PixelExpressions = UniformExpressions.PixelExpressions;
+	const auto BindUniforms = [&ParameterMap](auto& Parameters, const auto& Expressions,
+		ERetailUniformExpression Expression, const TCHAR* Name)
+	{
+		using FParameter = std::remove_reference_t<decltype(Parameters(0))>;
+		for (INT Index = 0; Index < Expressions.Num(); ++Index)
+		{
+			FParameter Parameter{};
+			Parameter.Expression = Expression;
+			Parameter.Index = Index;
+			Parameter.ShaderParameter.Bind(ParameterMap, *FString::Printf(Name, Index), TRUE);
+			if (Parameter.ShaderParameter.IsBound())
+			{
+				Parameters.AddItem(Parameter);
+			}
+		}
+	};
+	BindUniforms(RetailConstantParameters, PixelExpressions.UniformScalarExpressions,
+		ERetailUniformExpression::Scalar, TEXT("UniformScalar_%u"));
+	BindUniforms(RetailConstantParameters, PixelExpressions.UniformVectorExpressions,
+		ERetailUniformExpression::Vector, TEXT("UniformVector_%u"));
+	BindUniforms(RetailResourceParameters, PixelExpressions.Uniform2DTextureExpressions,
+		ERetailUniformExpression::Texture2D, TEXT("Texture2D_%u"));
+	BindUniforms(RetailResourceParameters, UniformExpressions.UniformCubeTextureExpressions,
+		ERetailUniformExpression::TextureCube, TEXT("TextureCube_%u"));
+
+	LocalToWorldParameter.Bind(ParameterMap,TEXT("LocalToWorldMatrix"), TRUE);
+	WorldToViewParameter.Bind(ParameterMap,TEXT("WorldToViewMatrix"), TRUE);
+	InvViewProjectionParameter.Bind(ParameterMap,TEXT("InvViewProjectionMatrix"), TRUE);
+	ViewProjectionParameter.Bind(ParameterMap,TEXT("ViewProjectionMatrix"), TRUE);
+	CameraWorldPositionParameter.Bind(ParameterMap,TEXT("CameraWorldPos"), TRUE);
+	SceneTextureParameters.BindRetail(ParameterMap);
+	TwoSidedSignParameter.Bind(ParameterMap,TEXT("TwoSidedSign"), TRUE);
+	InvGammaParameter.Bind(ParameterMap,TEXT("MatInverseGamma"), TRUE);
+}
+#endif
+
 void FMaterialPixelShaderParameters::Bind(const FShaderParameterMap& ParameterMap)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	// The retail material translator emits Texture2D_n / UniformScalar_n, not the stock pixel-prefixed groups.
+	BindRetail(ParameterMap);
+#else
 	FMaterialShaderParameters::Bind(ParameterMap, SF_Pixel);
 
 	// Bind uniform cube texture parameters.
@@ -661,15 +751,120 @@ void FMaterialPixelShaderParameters::Bind(const FShaderParameterMap& ParameterMa
 
 	AlphaSampleTextureParameter.Bind(ParameterMap,TEXT("AlphaSampleTexture"),TRUE);
 	FluidDetailNormalTextureParameter.Bind(ParameterMap,TEXT("FluidDetailNormalTexture"),TRUE);
+#endif
 }
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+void FMaterialPixelShaderParameters::SetRetail(FShader* PixelShader, const FMaterialRenderContext& Context) const
+{
+	const FPixelShaderRHIParamRef PixelShaderRHI = PixelShader->GetPixelShader();
+	const FMaterial* Material = Context.MaterialRenderProxy->GetMaterial();
+	const FShaderFrequencyUniformExpressions* Expressions = Material ? &Material->GetPixelUniformExpressions() : NULL;
+
+	for (INT BindingIndex = 0; BindingIndex < RetailConstantParameters.Num(); ++BindingIndex)
+	{
+		const auto& Binding = RetailConstantParameters(BindingIndex);
+		switch (Binding.Expression)
+		{
+		case ERetailUniformExpression::Scalar:
+		{
+			FLinearColor Value(0.0f, 0.0f, 0.0f, 1.0f);
+			if (Expressions && Expressions->UniformScalarExpressions.IsValidIndex(Binding.Index))
+			{
+				Expressions->UniformScalarExpressions(Binding.Index)->GetNumberValue(Context, Value);
+			}
+			SetPixelShaderValue(PixelShaderRHI, Binding.ShaderParameter, Value.R);
+			break;
+		}
+		case ERetailUniformExpression::Vector:
+		{
+			FLinearColor Value(5.0f, 0.0f, 5.0f, 1.0f);
+			if (Expressions && Expressions->UniformVectorExpressions.IsValidIndex(Binding.Index))
+			{
+				Expressions->UniformVectorExpressions(Binding.Index)->GetNumberValue(Context, Value);
+			}
+			SetPixelShaderValue(PixelShaderRHI, Binding.ShaderParameter, Value);
+			break;
+		}
+		default:
+			break;
+		}
+	}
+
+	for (INT BindingIndex = 0; BindingIndex < RetailResourceParameters.Num(); ++BindingIndex)
+	{
+		const auto& Binding = RetailResourceParameters(BindingIndex);
+		const FTexture* Texture = NULL;
+		switch (Binding.Expression)
+		{
+		case ERetailUniformExpression::Texture2D:
+			if (Expressions && Expressions->Uniform2DTextureExpressions.IsValidIndex(Binding.Index))
+			{
+				Expressions->Uniform2DTextureExpressions(Binding.Index)->GetTextureValue(Context, *Material, Texture);
+			}
+			if (!Texture || !Texture->IsInitialized())
+			{
+				Texture = GWhiteTexture;
+			}
+			break;
+		case ERetailUniformExpression::TextureCube:
+			if (Material)
+			{
+				const auto& Cubes = Material->GetUniformCubeTextureExpressions();
+				if (Cubes.IsValidIndex(Binding.Index))
+				{
+					Cubes(Binding.Index)->GetTextureValue(Context, *Material, Texture);
+				}
+			}
+			if (!Texture || !Texture->IsInitialized())
+			{
+				Texture = GWhiteTextureCube;
+			}
+			if (Texture->bUseWorldCubeMapOverride && GMaterialCubeMapOverride)
+			{
+				Texture = GMaterialCubeMapOverride;
+			}
+			break;
+		default:
+			continue;
+		}
+		SetTextureParameterDirectly(PixelShaderRHI, Binding.ShaderParameter, Texture);
+	}
+
+	const FSceneView* View = Context.View;
+	if (Material)
+	{
+		SetPixelShaderValue(PixelShaderRHI, WorldToViewParameter, View->ViewMatrix);
+		SetPixelShaderValue(PixelShaderRHI, InvViewProjectionParameter, View->InvViewProjectionMatrix);
+		SetPixelShaderValue(PixelShaderRHI, ViewProjectionParameter, View->ViewProjectionMatrix);
+		SetPixelShaderValue(PixelShaderRHI, CameraWorldPositionParameter, View->ViewOrigin);
+		if (Material->IsUsedWithGammaCorrection())
+		{
+			SetPixelShaderValue(PixelShaderRHI, InvGammaParameter, 1.0f / View->Family->GammaCorrection);
+		}
+	}
+	SceneTextureParameters.SetRetail(View, PixelShader);
+}
+#endif
 
 /** Sets pixel parameters that are material specific but not FMeshBatch specific. */
 void FMaterialPixelShaderParameters::Set(FShader* PixelShader,const FMaterialRenderContext& MaterialRenderContext, ESceneDepthUsage DepthUsage/*=SceneDepthUsage_Normal*/) const
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (bRetailBindings)
+	{
+		SetRetail(PixelShader, MaterialRenderContext);
+		return;
+	}
+#endif
 	const FPixelShaderRHIParamRef PixelShaderRHI = PixelShader->GetPixelShader();
 	const FMaterialRenderProxy& MaterialRenderProxy = *MaterialRenderContext.MaterialRenderProxy;
-	const FUniformExpressionSet& UniformExpressionSet = MaterialRenderContext.Material.ShaderMap->GetUniformExpressionSet();
-	FMaterialShaderParameters::SetShader(PixelShaderRHI, UniformExpressionSet.PixelExpressions, MaterialRenderContext, MaterialRenderProxy.UniformParameterCache.PixelValues);
+#if UE3_RETAIL_TD
+	const FShaderFrequencyUniformExpressions& PixelExpressions = MaterialRenderContext.Material.GetPixelUniformExpressions();
+#else
+	const FShaderFrequencyUniformExpressions& PixelExpressions = MaterialRenderContext.Material.ShaderMap->GetUniformExpressionSet().PixelExpressions;
+#endif
+	FMaterialShaderParameters::SetShader(PixelShaderRHI, PixelExpressions, MaterialRenderContext, MaterialRenderProxy.UniformParameterCache.PixelValues);
 
 #if WITH_MOBILE_RHI
 	if( GUsingMobileRHI )
@@ -730,13 +925,13 @@ void FMaterialPixelShaderParameters::Set(FShader* PixelShader,const FMaterialRen
 	else
 #endif
 	{
-		const FUniformExpressionSet& UniformExpressionSet = MaterialRenderContext.Material.ShaderMap->GetUniformExpressionSet();
+		const auto& CubeExpressions = MaterialRenderContext.Material.GetUniformCubeTextureExpressions();
 		for(INT ParameterIndex = 0;ParameterIndex < UniformPixelCubeShaderResourceParameters.Num();ParameterIndex++)
 		{
 			const TUniformParameter<FShaderResourceParameter>& UniformResourceParameter = UniformPixelCubeShaderResourceParameters(ParameterIndex);
-			checkSlow(UniformResourceParameter.Index < UniformExpressionSet.UniformCubeTextureExpressions.Num());
+			checkSlow(UniformResourceParameter.Index < CubeExpressions.Num());
 			const FTexture* Value = NULL;
-			UniformExpressionSet.UniformCubeTextureExpressions(UniformResourceParameter.Index)->GetTextureValue(MaterialRenderContext,MaterialRenderContext.Material,Value);
+			CubeExpressions(UniformResourceParameter.Index)->GetTextureValue(MaterialRenderContext,MaterialRenderContext.Material,Value);
 			if (!Value)
 			{
 				Value = GWhiteTextureCube;
@@ -799,6 +994,16 @@ void FMaterialPixelShaderParameters::SetMesh(
 	UBOOL bBackFace
 	) const
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (bRetailBindings)
+	{
+		const FPixelShaderRHIParamRef PixelShaderRHI = PixelShader->GetPixelShader();
+		SetPixelShaderValue(PixelShaderRHI, LocalToWorldParameter, Mesh.Elements(BatchElementIndex).LocalToWorld);
+		SetPixelShaderValue(PixelShaderRHI, TwoSidedSignParameter,
+			XOR(bBackFace,XOR(View.bReverseCulling,Mesh.ReverseCulling)) ? -1.0f : +1.0f);
+		return;
+	}
+#endif
 	FMaterialShaderParameters::SetMeshShader(PixelShader->GetPixelShader(),PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
 	DOFParameters.SetPS(PixelShader, View.DepthOfFieldParams);
 
@@ -868,6 +1073,7 @@ void FMaterialPixelShaderParameters::SetMesh(
 	}
 
 
+#if !defined(UE3_RETAIL_TD)
 	if( EnableScreenDoorFadeParameter.IsBound() )
 	{
 		// Grab the current fade opacity for this primitive in this view
@@ -956,7 +1162,7 @@ void FMaterialPixelShaderParameters::SetMesh(
 		}
 	}
 
-
+#endif
 
 #if WITH_MOBILE_RHI
 	if( GUsingMobileRHI )
@@ -973,6 +1179,19 @@ void FMaterialPixelShaderParameters::SetMesh(
 
 FArchive& operator<<(FArchive& Ar,FMaterialPixelShaderParameters& Parameters)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (Ar.Ver() < VER_GLOBAL_SHADER_FILE)
+	{
+		Parameters.bRetailBindings = TRUE;
+		Ar << Parameters.RetailConstantParameters << Parameters.RetailResourceParameters;
+		Ar << Parameters.LocalToWorldParameter << Parameters.WorldToViewParameter
+			<< Parameters.InvViewProjectionParameter << Parameters.ViewProjectionParameter
+			<< Parameters.CameraWorldPositionParameter;
+		Parameters.SceneTextureParameters.SerializeRetail(Ar);
+		return Ar << Parameters.TwoSidedSignParameter << Parameters.InvGammaParameter;
+	}
+	Parameters.bRetailBindings = FALSE;
+#endif
 	check(Ar.Ver() >= VER_MIN_MATERIAL_PIXELSHADER);
 
 	Ar << (FMaterialShaderParameters&)Parameters;
@@ -1012,6 +1231,33 @@ FArchive& operator<<(FArchive& Ar,FMaterialPixelShaderParameters& Parameters)
 
 UBOOL FMaterialPixelShaderParameters::IsUniformExpressionSetValid(const FUniformExpressionSet& UniformExpressionSet) const
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (bRetailBindings)
+	{
+		const FShaderFrequencyUniformExpressions& Expressions = UniformExpressionSet.PixelExpressions;
+		for (INT BindingIndex = 0; BindingIndex < RetailConstantParameters.Num(); ++BindingIndex)
+		{
+			const auto& Parameter = RetailConstantParameters(BindingIndex);
+			if ((Parameter.Expression == ERetailUniformExpression::Scalar && Expressions.UniformScalarExpressions.IsValidIndex(Parameter.Index))
+				|| (Parameter.Expression == ERetailUniformExpression::Vector && Expressions.UniformVectorExpressions.IsValidIndex(Parameter.Index)))
+			{
+				continue;
+			}
+			return FALSE;
+		}
+		for (INT BindingIndex = 0; BindingIndex < RetailResourceParameters.Num(); ++BindingIndex)
+		{
+			const auto& Parameter = RetailResourceParameters(BindingIndex);
+			if ((Parameter.Expression == ERetailUniformExpression::Texture2D && Expressions.Uniform2DTextureExpressions.IsValidIndex(Parameter.Index))
+				|| (Parameter.Expression == ERetailUniformExpression::TextureCube && UniformExpressionSet.UniformCubeTextureExpressions.IsValidIndex(Parameter.Index)))
+			{
+				continue;
+			}
+			return FALSE;
+		}
+		return TRUE;
+	}
+#endif
 	for(INT ParameterIndex = 0;ParameterIndex < UniformPixelCubeShaderResourceParameters.Num();ParameterIndex++)
 	{
 		const TUniformParameter<FShaderResourceParameter>& UniformResourceParameter = UniformPixelCubeShaderResourceParameters(ParameterIndex);
@@ -1236,7 +1482,9 @@ void FMaterialShaderType::BeginCompileShader(
 	Material->SetupMaterialEnvironment(Platform, NULL, Environment);
 	Environment.MaterialShaderCode = MaterialShaderCode;
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	warnf(NAME_DevShadersDetailed, TEXT("			%s"), GetName());
+#endif
 
 	//update material shader stats
 	UpdateMaterialShaderCompilingStats(Material);
@@ -1352,6 +1600,10 @@ UBOOL FMaterialShaderMap::Compile(
 	StaticParameters = *InStaticParameters;
 	Platform = InPlatform;
 	bIsPersistent = Material->IsPersistent() && (!GbForceMaterialNonPersistent);
+#if UE3_RETAIL_TD
+	// Authoring needs the real SM2 compiler verdict, not a process-wide shader cache entry.
+	bIsPersistent = bIsPersistent && !GAuthoringMaterialResources;
+#endif
 
 	const FString MaterialUsage = Material->GetMaterialUsageDescription();
 	const INT MaterialCodeLength = appStrlen(MaterialShaderCode) + 1;
@@ -1458,15 +1710,24 @@ UBOOL FMaterialShaderMap::Compile(
 		appSaveStringToFile(MaterialUsage, *UsageFilePath);
 	}
 
-	// Register this shader map in the global map with the material's ID.
-	Register();
+	// An authoring probe is private: never replace a registered rendering map with it.
+#if UE3_RETAIL_TD
+	if (!GAuthoringMaterialResources)
+#endif
+	{
+		Register();
+	}
 
 	// Mark the shader map as not having been finalized with ProcessCompilationResults
 	bCompilationFinalized = FALSE;
 	bCompiledSuccessfully = TRUE;
 
 	// Compile the shaders for this shader map now if the material is not deferring and deferred compiles are not enabled globally
-	if (bDebugDump || !Material->DeferFinishCompiling() && !GShaderCompilingThreadManager->IsDeferringCompilation())
+	if (bDebugDump
+#if UE3_RETAIL_TD
+		|| GAuthoringMaterialResources
+#endif
+		|| (!Material->DeferFinishCompiling() && !GShaderCompilingThreadManager->IsDeferringCompilation()))
 	{
 		GShaderCompilingThreadManager->FinishDeferredCompilation(*FriendlyName, Material->IsSpecialEngineMaterial(), bDebugDump);
 	}
@@ -1503,28 +1764,20 @@ void FMaterialShaderMap::ProcessCompilationResults(
 
 			if(VertexFactoryType->IsUsedWithMaterials())
 			{
-				FMeshMaterialShaderMap* MeshShaderMap = NULL;
-
-				// look for existing map for this vertex factory type
-				INT MeshShaderMapIndex = INDEX_NONE;
-				for (INT ShaderMapIndex = 0; ShaderMapIndex < MeshShaderMaps.Num(); ShaderMapIndex++)
+				for (INT ShaderMapIndex = 0; ShaderMapIndex < MeshShaderMaps.Num(); ++ShaderMapIndex)
 				{
-					if (MeshShaderMaps(ShaderMapIndex).GetVertexFactoryType() == VertexFactoryType)
+					FMeshMaterialShaderMap& MeshShaderMap = MeshShaderMaps(ShaderMapIndex);
+					if (MeshShaderMap.GetVertexFactoryType() == VertexFactoryType)
 					{
-						MeshShaderMap = &MeshShaderMaps(ShaderMapIndex);
-						MeshShaderMapIndex = ShaderMapIndex;
+						MeshShaderMap.FinishCompile(CompilingId, UniformExpressionSet, InCompilationResults);
+						// Retail completeness requires a map even when a factory selects no shaders.
+#if !UE3_RETAIL_TD
+						if (MeshShaderMap.GetNumShaders() == 0)
+						{
+							MeshShaderMaps.Remove(ShaderMapIndex);
+						}
+#endif
 						break;
-					}
-				}
-				if (MeshShaderMap)
-				{
-					// Create new shaders from the compiled jobs and cache them in this shader map.
-					MeshShaderMap->FinishCompile(CompilingId, UniformExpressionSet, InCompilationResults);
-
-					if (MeshShaderMap->GetNumShaders() == 0)
-					{
-						// If the mesh material shader map is complete and empty, discard it.
-						MeshShaderMaps.Remove(MeshShaderMapIndex);
 					}
 				}
 			}
@@ -1553,14 +1806,20 @@ void FMaterialShaderMap::ProcessCompilationResults(
 	// Reinitialize the ordered mesh shader maps
 	InitOrderedMeshShaderMaps();
 
-	// Add the persistent shaders to the local shader cache.
+	// Compile jobs no longer own the shader tables. Merge concurrently loaded
+	// cache fragments before publishing this finalized map to the local cache.
+	bCompilationFinalized = TRUE;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	for (INT Index = 0; Index < PendingCacheMaps.Num(); ++Index)
+	{
+		Merge(PendingCacheMaps(Index));
+	}
+	PendingCacheMaps.Empty();
+#endif
 	if (bIsPersistent)
 	{
 		GetLocalShaderCache(Platform)->AddMaterialShaderMap(this);
 	}
-
-	// The shader map can now be used on the rendering thread
-	bCompilationFinalized = TRUE;
 #endif
 }
 
@@ -1583,7 +1842,12 @@ UBOOL FMaterialShaderMap::IsComplete(const FMaterial* Material, UBOOL bSilent) c
 		{
 			// Find the shaders for this vertex factory type.
 			const FMeshMaterialShaderMap* MeshShaderMap = GetMeshShaderMap(VertexFactoryType);
-			if(!FMeshMaterialShaderMap::IsComplete(MeshShaderMap,Platform,Material,VertexFactoryType,bSilent))
+			const UBOOL bMeshMapComplete =
+#if UE3_RETAIL_TD
+				MeshShaderMap &&
+#endif
+				FMeshMaterialShaderMap::IsComplete(MeshShaderMap, Platform, Material, VertexFactoryType, bSilent);
+			if (!bMeshMapComplete)
 			{
 				if (!MeshShaderMap && !bSilent)
 				{
@@ -1670,12 +1934,17 @@ UBOOL FMaterialShaderMap::IsCompressedShaderCacheComplete(const FCompressedShade
 
 UBOOL FMaterialShaderMap::IsUniformExpressionSetValid() const
 {
+	return IsUniformExpressionSetValid(UniformExpressionSet);
+}
+
+UBOOL FMaterialShaderMap::IsUniformExpressionSetValid(const FUniformExpressionSet& Expressions) const
+{
 	for (TMap<FShaderType*,TRefCountPtr<FShader> >::TConstIterator It(GetShaders()); It; ++It)
 	{
 		const FShader* CurrentShader = It.Value();
 		if (CurrentShader)
 		{
-			if (!CurrentShader->IsUniformExpressionSetValid(UniformExpressionSet))
+			if (!CurrentShader->IsUniformExpressionSetValid(Expressions))
 			{
 				return FALSE;
 			}
@@ -1689,7 +1958,7 @@ UBOOL FMaterialShaderMap::IsUniformExpressionSetValid() const
 			const FShader* CurrentShader = It.Value();
 			if (CurrentShader)
 			{
-				if (!CurrentShader->IsUniformExpressionSetValid(UniformExpressionSet))
+				if (!CurrentShader->IsUniformExpressionSetValid(Expressions))
 				{
 					return FALSE;
 				}
@@ -1893,7 +2162,12 @@ void FMaterialShaderMap::FlushShadersByVertexFactoryType(const FVertexFactoryTyp
 
 void FMaterialShaderMap::Serialize(FArchive& Ar)
 {
-	check(Ar.Ver() >= VER_MIN_MATERIALSHADERMAP);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	const UBOOL bRetailPackage = Ar.Ver() < VER_GLOBAL_SHADER_FILE;
+#else
+	const UBOOL bRetailPackage = FALSE;
+#endif
+	check(bRetailPackage || Ar.Ver() >= VER_MIN_MATERIALSHADERMAP);
 	TShaderMap<FMaterialShaderType>::Serialize(Ar);
 	Ar << MeshShaderMaps;
 	Ar << MaterialId;
@@ -1906,10 +2180,35 @@ void FMaterialShaderMap::Serialize(FArchive& Ar)
 		UniformExpressionSet.Serialize(Ar);
 	}
 
-	// serialize the platform enum as a BYTE
-	INT TempPlatform = (INT)Platform;
-	Ar << TempPlatform;
-	Platform = (EShaderPlatform)TempPlatform;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (bRetailPackage)
+	{
+		using namespace UE3::RetailShaderArchive;
+		INT PlatformId = Ar.IsSaving() ? Encode(Platform, Platforms) : 0;
+		if (Ar.IsSaving() && PlatformId == MAXBYTE)
+		{
+			appErrorf(TEXT("Invalid retail material shader map platform %d"), PlatformId);
+			return;
+		}
+
+		Ar << PlatformId;
+		if (Ar.IsLoading())
+		{
+			Platform = Decode(PlatformId, Platforms, SP_NumPlatforms);
+			if (Platform == SP_NumPlatforms)
+			{
+				appErrorf(TEXT("Invalid retail material shader map platform %d"), PlatformId);
+				return;
+			}
+		}
+	}
+	else
+#endif
+	{
+		INT PlatformId = Ar.IsLoading() ? 0 : (INT)Platform;
+		Ar << PlatformId;
+		Platform = (EShaderPlatform)PlatformId;
+	}
 
 	if(Ar.IsLoading())
 	{

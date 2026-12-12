@@ -24,8 +24,51 @@
 void FD3D9DynamicRHI::CopyToResolveTarget(FSurfaceRHIParamRef SourceSurfaceRHI, UBOOL bKeepOriginalSurface, const FResolveParams& ResolveParams)
 {
 	DYNAMIC_CAST_D3D9RESOURCE(Surface,SourceSurface);
+#if UE3_RETAIL_TD
+	D3DSURFACE_DESC SourceDesc;
+	VERIFYD3D9RESULT((*SourceSurface)->GetDesc(&SourceDesc));
+
+	const FTexture2DRHIParamRef ResolveTargetRHI = ResolveParams.ResolveTarget;
+	DYNAMIC_CAST_D3D9RESOURCE(Texture2D,ResolveTarget);
+	FD3D9Texture2D* TargetTexture = ResolveTarget ? ResolveTarget : SourceSurface->ResolveTargetTexture2D.GetReference();
+	const UBOOL bCube = !TargetTexture && SourceSurface->ResolveTargetTextureCube;
+	if (!bCube && (!TargetTexture || TargetTexture == SourceSurface->Texture2D))
+	{
+		return;
+	}
+
+	TRefCountPtr<IDirect3DSurface9> Destination;
+	if (bCube)
+	{
+		VERIFYD3D9RESULT((*SourceSurface->ResolveTargetTextureCube)->GetCubeMapSurface(
+			GetD3D9CubeFace(ResolveParams.CubeFace), 0, Destination.GetInitReference()));
+	}
+	else
+	{
+		VERIFYD3D9RESULT((*TargetTexture)->GetSurfaceLevel(0, Destination.GetInitReference()));
+		if (Destination.GetReference() == SourceSurface->GetReference())
+		{
+			return;
+		}
+
+		if (ResolveParams.ExchangeTarget && SourceDesc.MultiSampleType <= D3DMULTISAMPLE_NONMASKABLE &&
+			SourceSurface->Texture2D && !SourceSurface->ResolveTargetTextureCube &&
+			TargetTexture == SourceSurface->ResolveTargetTexture2D)
+		{
+			Exchange(SourceSurface->Texture2D, SourceSurface->ResolveTargetTexture2D);
+			static_cast<TRefCountPtr<IDirect3DSurface9>&>(*SourceSurface) = Destination;
+			*ResolveParams.ExchangeTarget = SourceSurface->ResolveTargetTexture2D.GetReference();
+			return;
+		}
+	}
+
+	const FResolveRect& Bounds = ResolveParams.Rect;
+	const RECT Rect = { Bounds.X1, Bounds.Y1, Bounds.X2, Bounds.Y2 };
+	const RECT* ResolveRect = Bounds.X1 >= 0 && Bounds.Y1 >= 0 && Bounds.X2 >= 0 && Bounds.Y2 >= 0 ? &Rect : NULL;
+	Direct3DDevice->StretchRect(*SourceSurface, ResolveRect, Destination, ResolveRect, D3DTEXF_NONE);
+#else
 	FD3D9Texture2D* ResolveTargetParameter = (FD3D9Texture2D*)ResolveParams.ResolveTarget;
-	TRefCountPtr<FD3D9Texture2D> ResolveTarget2D = ResolveParams.ResolveTarget ? ResolveTargetParameter : SourceSurface->ResolveTargetTexture2D;
+	TRefCountPtr<FD3D9Texture2D> ResolveTarget2D = ResolveParams.ResolveTarget ? ResolveTargetParameter : SourceSurface->ResolveTargetTexture2D.GetReference();
 
 	if( REQUIRE_D3D_RESOLVE || 
 		 SourceSurface->Texture2D != ResolveTarget2D ||
@@ -151,6 +194,7 @@ void FD3D9DynamicRHI::CopyToResolveTarget(FSurfaceRHIParamRef SourceSurfaceRHI, 
 			BatchedElements.Draw(FMatrix::Identity,DestinationDesc.Width,DestinationDesc.Height,FALSE);
 		}
 	}
+#endif
 }
 
 void FD3D9DynamicRHI::CopyFromResolveTargetFast(FSurfaceRHIParamRef DestSurface)
@@ -169,9 +213,11 @@ void FD3D9DynamicRHI::CopyFromResolveTargetRectFast(FSurfaceRHIParamRef DestSurf
 
 void FD3D9DynamicRHI::CopyFromResolveTarget(FSurfaceRHIParamRef DestSurface)
 {
+#if !UE3_RETAIL_TD
 	// these need to be referenced in order for the FScreenVertexShader/FScreenPixelShader types to not be compiled out on PC
 	TShaderMapRef<FScreenVertexShader> ScreenVertexShader(GetGlobalShaderMap());
 	TShaderMapRef<FScreenPixelShader> ScreenPixelShader(GetGlobalShaderMap());
+#endif
 }
 
 /**
@@ -215,14 +261,21 @@ FSurfaceRHIRef FD3D9DynamicRHI::CreateTargetableSurface(
 	UBOOL bDepthFormat = (Format == PF_DepthStencil || Format == PF_ShadowDepth|| Format == PF_FilteredShadowDepth || Format == PF_D24);
 
 	// Determine whether to use MSAA for this surface.
+#if UE3_RETAIL_TD
+	const UINT MaxMultiSamples = GetRetailRenderSettings().MaxMultiSamples;
+#else
 	UINT MaxMultiSamples = GSystemSettings.bAllowD3D9MSAA ? GSystemSettings.MaxMultiSamples : 1;
+#endif
 	UINT MultiSampleCount = 0;
 	UINT MultiSampleQuality = 0;
 
 	if (MaxMultiSamples > 1 && (Flags & TargetSurfCreate_Multisample))
 	{
-		GetMultisampleCountAndQuality(MultiSampleCount, MultiSampleQuality);
+		GetMultisampleCountAndQuality(MaxMultiSamples, MultiSampleCount, MultiSampleQuality);
 		DWORD QualityLevels = 0;
+#if UE3_RETAIL_TD
+		Direct3D->CheckDeviceMultiSampleType(AdapterIndex, DeviceType,(D3DFORMAT)GPixelFormats[Format].PlatformFormat, !bIsFullscreenDevice, (D3DMULTISAMPLE_TYPE)MultiSampleCount, &QualityLevels);
+#else
 		const HRESULT hr = Direct3D->CheckDeviceMultiSampleType(AdapterIndex, DeviceType,(D3DFORMAT)GPixelFormats[Format].PlatformFormat, !bIsFullscreenDevice, (D3DMULTISAMPLE_TYPE)MultiSampleCount, &QualityLevels);
 		
 		// CheckDeviceMultiSampleType returns the *number* of quality levels so when 8xCSAA is supported, NumQualityLevels is 9.
@@ -233,6 +286,7 @@ FSurfaceRHIRef FD3D9DynamicRHI::CreateTargetableSurface(
 			*GetD3DTextureFormatString((D3DFORMAT)GPixelFormats[Format].PlatformFormat), 
 			MultiSampleCount, 
 			MultiSampleQuality);
+#endif
 
 		// MSAA surfaces can't be shared with a texture.
 		Flags |= TargetSurfCreate_Dedicated;
@@ -522,6 +576,13 @@ void FD3D9DynamicRHI::ReadSurfaceData(FSurfaceRHIParamRef SurfaceRHI,UINT MinX,U
 
 	check(sizeof(FD3DFloat16)==sizeof(WORD));
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (InFlags.GetCompressionMode() == RCM_RawRGBA16 && SurfaceDesc.Format != D3DFMT_A16B16G16R16)
+	{
+		appErrorf(TEXT("Raw RGBA16 readback requires an A16B16G16R16 surface."));
+	}
+#endif
+
 	// Allocate the output buffer.
 	OutData.Empty(SizeX * SizeY * sizeof(FColor));
 
@@ -572,6 +633,19 @@ void FD3D9DynamicRHI::ReadSurfaceData(FSurfaceRHIParamRef SurfaceRHI,UINT MinX,U
 	}
 	
 	VERIFYD3D9RESULT(DestSurface->LockRect(&LockedRect,&Rect,D3DLOCK_READONLY));
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (InFlags.GetCompressionMode() == RCM_RawRGBA16)
+	{
+		const UINT RowBytes = SizeX * 4 * sizeof(WORD);
+		OutData.Add(SizeY * RowBytes);
+		const BYTE* Source = static_cast<const BYTE*>(LockedRect.pBits);
+		for (UINT Row = 0; Row < SizeY; ++Row)
+			appMemcpy(OutData.GetData() + Row * RowBytes, Source + Row * LockedRect.Pitch, RowBytes);
+		VERIFYD3D9RESULT(DestSurface->UnlockRect());
+		return;
+	}
+#endif
 
 	// [4] as we have 4 texture channels
 	FLOAT MinValue[4] = { 0.0f, 0.0f, 0.0f, 0.0f };

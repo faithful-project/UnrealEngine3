@@ -5,6 +5,10 @@
 
 #include "EnginePrivate.h"
 #include "DiagnosticTable.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "RetailShaderArchive.h"
+#include "ShaderCache.h"
+#endif
 
 EShaderPlatform GRHIShaderPlatform = SP_PCD3D_SM3;
 /** Shader platform to cook for, not meaningful unless GIsCooking is TRUE */
@@ -62,6 +66,38 @@ UINT GetCompressedShaderChunkSizeTarget(EShaderPlatform Platform)
 	return 0;
 }
 
+#if UE3_RETAIL_TD
+namespace
+{
+	FCriticalSection ShaderResidenceLock;
+	TArray<FShader*> ResidentShaders;
+	UBOOL GInitializeShadersOnDemand = FALSE;
+	UBOOL GDeferStreamedLevelShaders = FALSE;
+}
+
+void LoadRetailShaderInitializationSettings()
+{
+	FScopeLock Lock(&ShaderResidenceLock);
+	GConfig->GetBool(TEXT("Engine.ISVHacks"), TEXT("bInitializeShadersOnDemand"), GInitializeShadersOnDemand, GEngineIni);
+}
+
+void SetStreamedLevelShaderInitializationDeferred(UBOOL bDeferred)
+{
+	FScopeLock Lock(&ShaderResidenceLock);
+	if (GDeferStreamedLevelShaders)
+	{
+		GInitializeShadersOnDemand = bDeferred;
+	}
+}
+
+UBOOL ToggleStreamedLevelShaderDeferral()
+{
+	FScopeLock Lock(&ShaderResidenceLock);
+	GDeferStreamedLevelShaders = !GDeferStreamedLevelShaders;
+	return GDeferStreamedLevelShaders;
+}
+#endif
+
 /** 
 * When enabled, shaders will be initialized individually when needed for rendering, 
 * instead of all the shaders in a material shader map getting initialized when the material is loaded.
@@ -70,6 +106,10 @@ UINT GetCompressedShaderChunkSizeTarget(EShaderPlatform Platform)
 */
 static UBOOL ShouldInitShadersOnDemand()
 {
+#if UE3_RETAIL_TD
+	FScopeLock Lock(&ShaderResidenceLock);
+	return GInitializeShadersOnDemand;
+#else
 	static UBOOL bInitShadersOnDemand = FALSE;
 	static UBOOL bInitialized = FALSE;
 	#if !CONSOLE
@@ -81,6 +121,7 @@ static UBOOL ShouldInitShadersOnDemand()
 		}
 	#endif
 	return bInitShadersOnDemand;
+#endif
 }
 
 /** The shader file cache, used to minimize shader file reads */
@@ -91,6 +132,9 @@ FCriticalSection FileCacheCriticalSection;
 
 /** The shader file hash cache, used to minimize loading and hashing shader files */
 TMap<FString, FSHAHash> GShaderHashCache;
+#if UE3_RETAIL_NATIVE_LOOKUP
+static TMap<FString,DWORD> GRetailShaderFileCRCs;
+#endif
 
 UBOOL FShaderParameterMap::FindParameterAllocation(const TCHAR* ParameterName,WORD& OutBufferIndex,WORD& OutBaseIndex,WORD& OutSize,WORD& OutSamplerIndex) const
 {
@@ -500,6 +544,13 @@ const FSHAHash& FShaderType::GetSourceHash() const
  */
 void FShaderType::BeginCompileShader(UINT Id, FVertexFactoryType* VFType, EShaderPlatform Platform, const FShaderCompilerEnvironment& InEnvironment)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (GetGlobalShaderType() || GetMaterialShaderType() || GetMeshMaterialShaderType())
+	{
+		UShaderCache::RecordShaderTypeCRC(Platform,this,UE3::RetailShaderArchive::GetShaderFileCRC(GetShaderFilename()));
+	}
+#endif
+
 	// Allow the shader type to modify its compile environment.
 	FShaderCompilerEnvironment Environment = InEnvironment;
 	(*ModifyCompilationEnvironmentRef)(Platform, Environment);
@@ -562,9 +613,26 @@ FShader::~FShader()
 	DEC_DWORD_STAT_BY(STAT_ShaderCompression_NumShadersLoaded, 1);
 }
 
+#if UE3_RETAIL_TD
+void FShader::InitResidentResource()
+{
+	if (!IsInitialized())
+	{
+		{
+			FScopeLock Lock(&ShaderResidenceLock);
+			++NumResourceInitRefs;
+			ResidentShaders.AddItem(this);
+		}
+		InitResource();
+	}
+}
+#endif
+
 void FShader::InitializeVertexShader() 
 { 
-#if INIT_SHADERS_ON_DEMAND
+#if UE3_RETAIL_TD
+	InitResidentResource();
+#elif INIT_SHADERS_ON_DEMAND
 	if (!IsInitialized())
 	{
 		STAT(DOUBLE ShaderInitializationTime = 0);
@@ -593,7 +661,9 @@ void FShader::InitializeVertexShader()
 
 void FShader::InitializePixelShader() 
 { 
-#if INIT_SHADERS_ON_DEMAND
+#if UE3_RETAIL_TD
+	InitResidentResource();
+#elif INIT_SHADERS_ON_DEMAND
 	if (!IsInitialized())
 	{
 		STAT(DOUBLE ShaderInitializationTime = 0);
@@ -788,6 +858,44 @@ void FShader::AddAlias(const FShader* Other)
 
 UBOOL FShader::Serialize(FArchive& Ar)
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	using namespace UE3::RetailShaderArchive;
+	BYTE Platform = 0;
+	BYTE Frequency = 0;
+	if (!Ar.IsLoading())
+	{
+		Platform = Encode(static_cast<EShaderPlatform>(Target.Platform), Platforms);
+		Frequency = Encode(static_cast<EShaderFrequency>(Target.Frequency), Frequencies);
+		if (Platform == MAXBYTE || Frequency == MAXBYTE)
+		{
+			appErrorf(TEXT("Cannot serialize retail shader target %u/%u"), Target.Platform, Target.Frequency);
+			return TRUE;
+		}
+	}
+
+	Ar << Platform << Frequency;
+	if (Ar.IsLoading())
+	{
+		const EShaderPlatform DecodedPlatform = Decode(Platform, Platforms, SP_NumPlatforms);
+		const EShaderFrequency DecodedFrequency = Decode(Frequency, Frequencies, SF_NumFrequencies);
+		if (DecodedPlatform == SP_NumPlatforms || DecodedFrequency == SF_NumFrequencies)
+		{
+			appErrorf(TEXT("Invalid retail shader target %u/%u"), UINT(Platform), UINT(Frequency));
+			return TRUE;
+		}
+		Target.Platform = DecodedPlatform;
+		Target.Frequency = DecodedFrequency;
+		Hash = FSHAHash{};
+	}
+
+	Ar << Key.Code << Key.ParameterMapCRC << Id << Type;
+	if (Ar.IsLoading() && Type)
+	{
+		Type->RegisterShader(this);
+	}
+	Ar << NumInstructions;
+	return FALSE;
+#else
 	BYTE TargetPlatform = Target.Platform;
 	BYTE TargetFrequency = Target.Frequency;
 	Ar << TargetPlatform << TargetFrequency;
@@ -859,6 +967,7 @@ UBOOL FShader::Serialize(FArchive& Ar)
 		INC_DWORD_STAT_BY_FAST(STAT_ShaderCompression_UncompressedShaderMemory, Key.Code.Num());
 	}
 	return FALSE;
+#endif
 }
 
 void FShader::InitRHI()
@@ -994,11 +1103,33 @@ void FShader::Release()
 
 void FShader::FinishCleanup()
 {
+#if UE3_RETAIL_TD
+	{
+		FScopeLock Lock(&ShaderResidenceLock);
+		ResidentShaders.RemoveItem(this);
+	}
+#endif
 	delete this;
 }
 
 void FShader::BeginInit()
 {
+#if UE3_RETAIL_TD
+	UBOOL bNeedsInit;
+	{
+		FScopeLock Lock(&ShaderResidenceLock);
+		bNeedsInit = ++NumResourceInitRefs == 1 && !GInitializeShadersOnDemand;
+		if (bNeedsInit)
+		{
+			++NumResourceInitRefs;
+			ResidentShaders.AddItem(this);
+		}
+	}
+	if (bNeedsInit)
+	{
+		BeginInitResource(this, FALSE);
+	}
+#else
 	NumResourceInitRefs++;
 	// Initialize the shader's resources the first time it is requested
 	// unless we are initializing on demand only, in which case the shader will be initialized 
@@ -1007,10 +1138,23 @@ void FShader::BeginInit()
 	{
 		BeginInitResource(this);
 	}
+#endif
 }
 
 void FShader::BeginRelease()
 {
+#if UE3_RETAIL_TD
+	UBOOL bNeedsRelease;
+	{
+		FScopeLock Lock(&ShaderResidenceLock);
+		bNeedsRelease = --NumResourceInitRefs == 0;
+		check(NumResourceInitRefs >= 0);
+	}
+	if (bNeedsRelease)
+	{
+		BeginReleaseResource(this);
+	}
+#else
 	// No need to ever release shader resources through this mechanism on console.  
 	// Instead, shader resources will be released when the FShader is destroyed, which happens on map transition.
 	// This allows us to throw away the game thread copy of the shader data when initializing the resource (Key.Code)
@@ -1025,7 +1169,36 @@ void FShader::BeginRelease()
 		BeginReleaseResource(this);
 	}
 #endif
+#endif
 }
+
+#if UE3_RETAIL_TD
+void FShader::ReleaseResidentResources()
+{
+	check(IsInGameThread());
+
+	TArray<FShader*> ResourcesToRelease;
+	{
+		FScopeLock Lock(&ShaderResidenceLock);
+		for (INT Index = 0; Index < ResidentShaders.Num(); ++Index)
+		{
+			FShader* Shader = ResidentShaders(Index);
+			check(Shader->NumResourceInitRefs > 0);
+			// Last-object release already queued its own resource release.
+			if (--Shader->NumResourceInitRefs == 0 && Shader->NumRefs != 0)
+			{
+				ResourcesToRelease.AddItem(Shader);
+			}
+		}
+		ResidentShaders.Empty();
+	}
+
+	for (INT Index = 0; Index < ResourcesToRelease.Num(); ++Index)
+	{
+		BeginReleaseResource(ResourcesToRelease(Index));
+	}
+}
+#endif
 
 FArchive& operator<<(FArchive& Ar,FShader*& Ref)
 {
@@ -1184,6 +1357,30 @@ const FSHAHash& GetShaderFileHash(const TCHAR* Filename)
 	return NewHash;
 }
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+DWORD UE3::RetailShaderArchive::GetShaderFileCRC(const TCHAR* Filename)
+{
+	check(IsInGameThread());
+	if (const DWORD* CachedCRC = GRetailShaderFileCRCs.Find(Filename))
+	{
+		return *CachedCRC;
+	}
+
+	TArray<FString> IncludeFilenames;
+	GetShaderIncludes(Filename,IncludeFilenames);
+	DWORD CRC = 0;
+	for (INT Index = 0;Index < IncludeFilenames.Num();Index++)
+	{
+		const FString Include = LoadShaderSourceFile(*IncludeFilenames(Index));
+		// Retail cache CRCs use the include character count as a byte count.
+		CRC = appMemCrc(*Include,Include.Len(),CRC);
+	}
+	const FString Source = LoadShaderSourceFile(Filename);
+	CRC = appMemCrc(*Source,Source.Len() * sizeof(TCHAR),CRC);
+	return GRetailShaderFileCRCs.Set(Filename,CRC);
+}
+#endif
+
 /**
  * Flushes the shader file and CRC cache, and regenerates the binary shader files if necessary.
  * Allows shader source files to be re-read properly even if they've been modified since startup.
@@ -1191,9 +1388,14 @@ const FSHAHash& GetShaderFileHash(const TCHAR* Filename)
 void FlushShaderFileCache()
 {
 	GShaderHashCache.Empty();
+#if UE3_RETAIL_NATIVE_LOOKUP
+	GRetailShaderFileCRCs.Empty();
+#endif
 	GShaderFileCache.Empty();
 
+#if !UE3_RETAIL_TD
 	GenerateBinaryShaderFiles();
+#endif
 }
 
 /** Timer class used to report information on the 'recompileshaders' console command. */
@@ -1342,6 +1544,7 @@ UBOOL RecompileShaders(const TCHAR* Cmd, FOutputDevice& Ar)
 	return 1;
 }
 
+#if !UE3_RETAIL_TD
 // IMPORTANT: Must match ShaderCompileWorker.cpp
 #define BINARY_SHADER_FILE_VERSION		1
 #define BINARY_SHADER_FILE_HEADER_SIZE	24
@@ -1426,6 +1629,7 @@ void GenerateBinaryShaderFiles( )
 
 	DOUBLE Duration = appSeconds() - StartTime;
 }
+#endif
 
 /**
  * Loads the shader file with the given name.
@@ -1468,6 +1672,12 @@ FString LoadShaderSourceFile(const TCHAR* Filename)
 		}
 		else
 		{
+#if UE3_RETAIL_TD
+			if (!appLoadFileToString(FileContents, *ShaderFilename, GFileManager, LoadFileHash_EnableVerify))
+			{
+				appErrorf(TEXT("Couldn't load shader file '%s'"), *ShaderFilename);
+			}
+#else
 			// Load the binary version of the shader file.
 			FFilename BinaryShaderFilename = FString(appBaseDir()) * appShaderDir() * TEXT("Binaries") * FFilename(Filename).GetBaseFilename(TRUE);
 #if WITH_REALD
@@ -1500,7 +1710,8 @@ FString LoadShaderSourceFile(const TCHAR* Filename)
 				appErrorf(TEXT("Couldn't load shader file \'%s\'"),Filename);
 			}
 
-			//update the shader file cache
+#endif
+
 			GShaderFileCache.Set(ShaderFilename, *FileContents);
 		}
 	}

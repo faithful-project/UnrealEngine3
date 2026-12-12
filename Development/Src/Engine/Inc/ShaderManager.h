@@ -9,6 +9,12 @@
 // Forward declarations.
 class FShaderType;
 
+#if UE3_RETAIL_TD
+void LoadRetailShaderInitializationSettings();
+void SetStreamedLevelShaderInitializationDeferred(UBOOL bDeferred);
+UBOOL ToggleStreamedLevelShaderDeferral();
+#endif
+
 /** The minimum package version which stores valid compiled shaders.  This can be used to force a recompile of all shaders. */
 #define VER_MIN_SHADER	VER_INVALIDATE_SHADERCACHE5
 
@@ -897,6 +903,9 @@ public:
 	// Resource handling from the game thread
 	void BeginInit();
 	void BeginRelease();
+#if UE3_RETAIL_TD
+	static void ReleaseResidentResources();
+#endif
 
 	virtual UBOOL IsUniformExpressionSetValid(const FUniformExpressionSet& UniformExpressionSet) const { return TRUE; }
 
@@ -971,6 +980,10 @@ public:
 	friend FArchive& operator<<(FArchive& Ar,FShader*& Ref);
 
 private:
+
+#if UE3_RETAIL_TD
+	void InitResidentResource();
+#endif
 
 	FShaderKey Key;
 
@@ -1064,7 +1077,7 @@ public:
 		//make sure the name is shorter than the maximum serializable length
 		check(appStrlen(InName) < NAME_SIZE);
 		check(InMinPackageVersion <= VER_LATEST_ENGINE);
-		check(InMinLicenseePackageVersion <= VER_LATEST_ENGINE_LICENSEE);
+		check(InMinLicenseePackageVersion <= static_cast<UINT>(GPackageFileLicenseeVersion));
 
 		// register this shader type
 		(new TLinkedList<FShaderType*>(this))->Link(GetTypeList());
@@ -1274,7 +1287,7 @@ public:
 	ShaderType* GetShader() const
 	{
 		const TRefCountPtr<FShader>* ShaderRef = Shaders.Find(&ShaderType::StaticType);
-		checkf(ShaderRef != NULL && *ShaderRef != NULL, TEXT("Failed to find shader type %s"), ShaderType::StaticType.GetName());
+		checkf(ShaderRef != NULL && IsValidRef(*ShaderRef), TEXT("Failed to find shader type %s"), ShaderType::StaticType.GetName());
 		return (ShaderType*)(FShader*)*ShaderRef;
 	}
 
@@ -1289,7 +1302,7 @@ public:
 	UBOOL HasShader(ShaderMetaType* Type) const
 	{
 		const TRefCountPtr<FShader>* ShaderRef = Shaders.Find(Type);
-		return ShaderRef != NULL && *ShaderRef != NULL;
+		return ShaderRef != NULL && IsValidRef(*ShaderRef);
 	}
 
 	inline const TMap<FShaderType*,TRefCountPtr<FShader> >& GetShaders() const
@@ -1504,6 +1517,21 @@ class FSceneTextureShaderParameters
 public:
 	/** Binds the parameters using a compiled shader's parameter map. */
 	void Bind(const FShaderParameterMap& ParameterMap);
+#if UE3_RETAIL_NATIVE_LOOKUP
+	void BindRetail(const FShaderParameterMap& ParameterMap);
+	FArchive& SerializeRetail(FArchive& Ar);
+	enum class ERetailSceneColorFilter : BYTE
+	{
+		Point,
+		Bilinear,
+		Trilinear,
+	};
+	void SetRetail(const FSceneView* View, FShader* PixelShader,
+		ERetailSceneColorFilter SceneColorFilter = ERetailSceneColorFilter::Point) const;
+#if UE3_RETAIL_TD
+	void SetRetailUISceneColor(FShader* PixelShader) const;
+#endif
+#endif
 
 	void SetSceneColorTextureOnly(FShader* PixelShader) const;
 
@@ -1539,6 +1567,9 @@ private:
 #endif
 	/** true if GSceneRenderTargets.bSceneColorTextureIsRaw */
 	FShaderParameter DecompressSceneColorParameter;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FShaderResourceParameter SceneDownsampled8Parameter;
+#endif
 };
 
 

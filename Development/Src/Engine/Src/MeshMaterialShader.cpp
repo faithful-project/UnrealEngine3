@@ -4,6 +4,10 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "RetailShaderArchive.h"
+#include "ShaderCache.h"
+#endif
 
 /**
 * Finds a FMeshMaterialShaderType by name.
@@ -46,7 +50,9 @@ void FMeshMaterialShaderType::BeginCompileShader(
 	//update material shader stats
 	UpdateMaterialShaderCompilingStats(Material);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	warnf(NAME_DevShadersDetailed, TEXT("			%s"), GetName());
+#endif
 
 	// Enqueue the compile
 	FShaderType::BeginCompileShader(ShaderMapId, VertexFactoryType, Platform, Environment);
@@ -123,10 +129,17 @@ UINT FMeshMaterialShaderMap::BeginCompile(
 		}
 	}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (VertexFactoryType)
+	{
+		UShaderCache::RecordVertexFactoryCRC(Platform,VertexFactoryType,UE3::RetailShaderArchive::GetShaderFileCRC(VertexFactoryType->GetShaderFilename()));
+	}
+#else
 	if (NumShadersPerVF > 0)
 	{
 		warnf(NAME_DevShadersDetailed, TEXT("			%s - %u shaders"), VertexFactoryType->GetName(), NumShadersPerVF);
 	}
+#endif
 
 	return NumShadersPerVF;
 }

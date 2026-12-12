@@ -28,7 +28,11 @@ extern UBOOL GIsRHIInitialized;
 //
 
 /** Maximum number of miplevels in a texture. */
+#if UE3_RETAIL_NATIVE_LOOKUP
+enum { MAX_TEXTURE_MIP_COUNT = 13 };
+#else
 enum { MAX_TEXTURE_MIP_COUNT = 14 };
+#endif
 
 /** The maximum number of vertex elements which can be used by a vertex declaration. */
 enum { MaxVertexElementCount = 16 };
@@ -112,6 +116,10 @@ extern INT GCurrentColorExpBias;
 
 /** TRUE if we are running with the NULL RHI */
 extern UBOOL GUsingNullRHI;
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+extern UBOOL GUseToneMappingCPUReadback;
+#endif
 
 /** TRUE if we are running with the ES2 RHI */
 extern UBOOL GUsingES2RHI;
@@ -379,6 +387,10 @@ enum ERangeCompressionMode
 	RCM_MinMaxNorm,
 	// minimum .. maximum (each channel independent)
 	RCM_MinMax,
+#if UE3_RETAIL_NATIVE_LOOKUP
+	// Copy the A16B16G16R16 surface's native words, without quantization or gamma conversion.
+	RCM_RawRGBA16,
+#endif
 };
 
 /** Bitfield types of render buffers, used by RHIDiscardRenderBuffer(). */
@@ -1061,6 +1073,11 @@ struct FResolveParams
 	/** Texture to resolve to. If NULL, it will resolve to the texture associated with the rendertarget. */
 	FTexture2DRHIParamRef ResolveTarget;
 
+#if UE3_RETAIL_TD
+	// Supplied by the target owner when the draw and resolve textures can be exchanged.
+	FTexture2DRHIRef* ExchangeTarget;
+#endif
+
 #if XBOX
 	/** Texture to resolve to. If NULL, it will resolve to the texture associated with the rendertarget. */
 	FTexture2DArrayRHIParamRef ArrayTarget;
@@ -1069,6 +1086,9 @@ struct FResolveParams
 		:	CubeFace((ECubeFace)InSlice)
 		,	Rect(InRect)
 		,	ResolveTarget(0)
+#if UE3_RETAIL_TD
+		,	ExchangeTarget(NULL)
+#endif
 		,	ArrayTarget(InTarget)
 	{}
 #endif // XBOX
@@ -1078,6 +1098,9 @@ struct FResolveParams
 		:	CubeFace(InCubeFace)
 		,	Rect(InRect)
 		,	ResolveTarget(InResolveTarget)
+#if UE3_RETAIL_TD
+		,	ExchangeTarget(NULL)
+#endif
 #if XBOX
 		,	ArrayTarget(0)
 #endif // XBOX

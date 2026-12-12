@@ -7,18 +7,15 @@
 
 #include "EngineParticleClasses.h"
 #include "ChartCreation.h"
+#if UE3_RETAIL_TD
+#include "../../Engine/Src/SceneRenderTargets.h"
+#endif
 
+#if UE3_GENERIC_EDITOR || UE3_RETAIL_TD
 #include <DirectXMath.h>
-
-using DirectX::XMFLOAT4;
-using DirectX::XMFLOAT4A;
-using DirectX::XMVECTOR;
-using DirectX::XMLoadFloat4;
-using DirectX::XMLoadFloat4A;
-using DirectX::XMVectorGetXPtr;
-using DirectX::XMVectorGetYPtr;
-using DirectX::XMVectorGetZPtr;
-using DirectX::XMVectorGetWPtr;
+#else
+#include <xnamath.h>
+#endif
 // Globals
 
 /**
@@ -159,8 +156,10 @@ void FD3D9DynamicRHI::SetBoundShaderState(FBoundShaderStateRHIParamRef BoundShad
 {
 	DYNAMIC_CAST_D3D9RESOURCE(BoundShaderState,BoundShaderState);
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Clear the vertex streams that were used by the old bound shader state.
 	ResetVertexStreams();
+#endif
 
 	check(BoundShaderState->VertexDeclaration);
 	Direct3DDevice->SetVertexDeclaration(BoundShaderState->VertexDeclaration);
@@ -177,9 +176,11 @@ void FD3D9DynamicRHI::SetBoundShaderState(FBoundShaderStateRHIParamRef BoundShad
 		Direct3DDevice->SetPixelShader(NullPixelShader);
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	// Prevent transient bound shader states from being recreated for each use by keeping a history of the most recently used bound shader states.
 	// The history keeps them alive, and the bound shader state cache allows them to be reused if needed.
 	BoundShaderStateHistory.Add(BoundShaderState);
+#endif
 }
 
 void FD3D9DynamicRHI::SetSamplerStateOnly(FPixelShaderRHIParamRef PixelShaderRHI,UINT /*SamplerIndex*/,FSamplerStateRHIParamRef NewStateRHI)
@@ -446,6 +447,10 @@ void FD3D9DynamicRHI::SetVertexShaderFloatArray(FVertexShaderRHIParamRef VertexS
 	// trivial. Another con to be aware of is that the use of more shader constants contributes to "constant
 	// waterfalling"...a potential performance problem that can not be predicted, but rather must be measured.
 
+#if UE3_GENERIC_EDITOR || UE3_RETAIL_TD
+	using namespace DirectX;
+#endif
+
 	// Temp storage space for the vector4 padded data. (Note: We might want to make this dynamic, but using
 	// the stack is cheap and convenient.)
 	const UINT GroupSize = 64;
@@ -458,8 +463,7 @@ void FD3D9DynamicRHI::SetVertexShaderFloatArray(FVertexShaderRHIParamRef VertexS
 		UINT NumValuesThisGroup = Min( NumValues, GroupSize );
 		UINT NumValuesThisGroupDiv4 = (NumValuesThisGroup+4-1)/4;
 
-		// For performance, we use the XnaMath intrinsics. Furthermore, we prefer to use XMLoadFloat4A,
-		// if we can guarantee pFloatValues is 16-byte aligned
+		// Use aligned loads only for 16-byte-aligned input.
 #if  _WIN64
 		BOOL bAligned = (((QWORD)FloatValues)%16)==0 ? TRUE : FALSE;
 #else
@@ -545,7 +549,11 @@ void FD3D9DynamicRHI::SetShaderParameter(FPixelShaderRHIParamRef PixelShaderRHI,
  */
 void FD3D9DynamicRHI::SetViewParameters( const FSceneView& View )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	FD3D9DynamicRHI::SetViewParametersWithOverrides(View, View.ViewProjectionMatrix, View.DiffuseOverrideParameter, View.SpecularOverrideParameter);
+#else
 	FD3D9DynamicRHI::SetViewParametersWithOverrides(View, View.TranslatedViewProjectionMatrix, View.DiffuseOverrideParameter, View.SpecularOverrideParameter);
+#endif
 }
 
 /**
@@ -557,6 +565,15 @@ void FD3D9DynamicRHI::SetViewParameters( const FSceneView& View )
  */
 void FD3D9DynamicRHI::SetViewParametersWithOverrides( const FSceneView& View, const FMatrix& ViewProjectionMatrix, const FVector4& DiffuseOverride, const FVector4& SpecularOverride )
 {
+#if UE3_RETAIL_NATIVE_LOOKUP
+	Direct3DDevice->SetVertexShaderConstantF(VSR_ViewProjMatrix, (const FLOAT*)&ViewProjectionMatrix, 4);
+	Direct3DDevice->SetVertexShaderConstantF(VSR_ViewOrigin, (const FLOAT*)&View.ViewOrigin, 1);
+	if (GSupportsDepthTextures)
+	{
+		Direct3DDevice->SetPixelShaderConstantF(PSR_MinZ_MaxZ_Ratio, (const FLOAT*)&View.InvDeviceZToWorldZTransform, 1);
+	}
+	Direct3DDevice->SetPixelShaderConstantF(PSR_ScreenPositionScaleBias, (const FLOAT*)&View.ScreenPositionScaleBias, 1);
+#else
 	const FVector4 TranslatedViewOrigin = View.ViewOrigin + FVector4(View.PreViewTranslation,0);
 	const FVector4 PreViewTranslation = View.PreViewTranslation;
 	const FVector4 NvStereoEnabled = nv::stereo::IsStereoEnabled() ? FVector4(1, 1, 1, 1) : FVector4(0, 0, 0, 0);
@@ -582,6 +599,7 @@ void FD3D9DynamicRHI::SetViewParametersWithOverrides( const FSceneView& View, co
 	const FVector4 RealDBAVars1       = FVector4(100, 0, -100, 0);
 #endif
     // WITH_REALD END
+#endif
 }
 
 /**
@@ -655,6 +673,12 @@ void FD3D9DynamicRHI::SetMRTBlendState(FBlendStateRHIParamRef NewStateRHI, UINT 
 void FD3D9DynamicRHI::SetRenderTarget(FSurfaceRHIParamRef NewRenderTargetRHI, FSurfaceRHIParamRef NewDepthStencilTargetRHI)
 {
 	DYNAMIC_CAST_D3D9RESOURCE(Surface,NewRenderTarget);
+#if UE3_RETAIL_TD
+	if (GSceneRenderTargets.IsRenderingFinalPostProcess())
+	{
+		NewDepthStencilTargetRHI = NULL;
+	}
+#endif
 	DYNAMIC_CAST_D3D9RESOURCE(Surface,NewDepthStencilTarget);
 
 	// Reset all texture references, to ensure a reference to this render target doesn't remain set.
@@ -676,7 +700,7 @@ void FD3D9DynamicRHI::SetRenderTarget(FSurfaceRHIParamRef NewRenderTargetRHI, FS
 	Direct3DDevice->SetDepthStencilSurface((NewDepthStencilTarget ? (IDirect3DSurface9*)*NewDepthStencilTarget : NULL));
 
 	// Detect when the back buffer is being set, and set the correct viewport.
-	if( DrawingViewport && (!NewRenderTarget || NewRenderTarget == BackBuffer) )
+	if( DrawingViewport && (!NewRenderTarget || NewRenderTarget == BackBuffer.GetReference()) )
 	{
 		D3DVIEWPORT9 D3DViewport = { 0, 0, DrawingViewport->GetSizeX(), DrawingViewport->GetSizeY(), 0.0f, 1.0f };
 		Direct3DDevice->SetViewport(&D3DViewport);
@@ -1080,6 +1104,9 @@ void FD3D9DynamicRHI::DrawSpriteParticles(const FMeshBatch& Mesh)
 	check(Mesh.DynamicVertexData);
 	FDynamicSpriteEmitterData* SpriteData = (FDynamicSpriteEmitterData*)(Mesh.DynamicVertexData);
 
+#if UE3_RETAIL_TD
+	const INT ParticleCount = SpriteData->GetDrawParticleCount();
+#else
 	// Sort the particles if required
 	INT ParticleCount = SpriteData->Source.ActiveParticleCount;
 
@@ -1092,6 +1119,7 @@ void FD3D9DynamicRHI::DrawSpriteParticles(const FMeshBatch& Mesh)
 	{
 		ParticleCount = SpriteData->Source.MaxDrawCount;
 	}
+#endif
 
 	// Render the particles are indexed tri-lists
 	void* OutVertexData = NULL;
@@ -1123,6 +1151,9 @@ void FD3D9DynamicRHI::DrawSubUVParticles(const FMeshBatch& Mesh)
 	check(Mesh.DynamicVertexData);
 	FDynamicSubUVEmitterData* SubUVData = (FDynamicSubUVEmitterData*)(Mesh.DynamicVertexData);
 
+#if UE3_RETAIL_TD
+	const INT ParticleCount = SubUVData->GetDrawParticleCount();
+#else
 	// Sort the particles if required
 	INT ParticleCount = SubUVData->Source.ActiveParticleCount;
 
@@ -1135,6 +1166,7 @@ void FD3D9DynamicRHI::DrawSubUVParticles(const FMeshBatch& Mesh)
 	{
 		ParticleCount = SubUVData->Source.MaxDrawCount;
 	}
+#endif
 
 	// Render the particles are indexed tri-lists
 	void* OutVertexData = NULL;
