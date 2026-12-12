@@ -32,24 +32,16 @@ struct FImportTiming
 {
 	const TCHAR* Phase;
 	const TCHAR* Path;
-	UObject* Object;
 	DOUBLE Started;
 
 	FImportTiming(const TCHAR* InPhase, const TCHAR* InPath)
-		: Phase(InPhase), Path(InPath), Object(NULL), Started(appSeconds())
-	{}
-	FImportTiming(const TCHAR* InPhase, UObject* InObject)
-		: Phase(InPhase), Path(NULL), Object(InObject), Started(appSeconds())
+		: Phase(InPhase), Path(InPath), Started(appSeconds())
 	{}
 	~FImportTiming()
 	{
-		const DOUBLE Seconds = appSeconds() - Started;
-		if (Path || Seconds >= 1.0)
-		{
-			const FString Name = Object ? Object->GetPathName() : FFilename(Path).GetCleanFilename();
-			warnf(NAME_Log, TEXT("ImportTiming %s %.3f %s"), Phase, Seconds, *Name);
-			GLog->Flush();
-		}
+		warnf(NAME_Log, TEXT("ImportTiming %s %.3f %s"), Phase, appSeconds() - Started,
+			*FFilename(Path).GetCleanFilename());
+		GLog->Flush();
 	}
 };
 
@@ -117,7 +109,6 @@ UBOOL FinalizeObjects(TArray<UObject*>& Imported)
 		// Apply has finalized 2D faces with their exported settings.
 		if (Obj->IsA(UTexture2D::StaticClass()) || UE3::RetailEditor::DeferInterchangeCubeEdit(Obj))
 			continue;
-		FImportTiming Timing(TEXT("finalize"), Obj);
 		Obj->PostEditImport();
 		if (UMaterialInstance* Instance = Cast<UMaterialInstance>(Obj))
 			Instances.Set(Instance, Unvisited);
@@ -143,17 +134,13 @@ UBOOL FinalizeObjects(TArray<UObject*>& Imported)
 		while (Chain.Num())
 		{
 			Instance = Chain.Pop();
-			FImportTiming Timing(TEXT("finalize-instance"), Instance);
 			Instance->PostEditChange();
 			*Instances.Find(Instance) = Finished;
 		}
 	}
 	for (INT I = 0; I < Imported.Num(); ++I)
 		if (Imported(I)->IsA(UStaticMesh::StaticClass()))
-		{
-			FImportTiming Timing(TEXT("finalize-mesh"), Imported(I));
 			Imported(I)->PostEditChange();
-		}
 	return TRUE;
 }
 
@@ -254,11 +241,8 @@ INT UBatchImportCommandlet::Main(const FString& Params)
 	}
 	if (Jobs(0).Input.GetExtension() == TEXT("t3d"))
 	{
-		{
-			FImportTiming Timing(TEXT("map"), *Jobs(0).Input);
-			if (!ImportMap(Jobs))
-				return 1;
-		}
+		if (!ImportMap(Jobs))
+			return 1;
 		warnf(TEXT("Saved editable map %s"), *Jobs(0).Output);
 		return 0;
 	}
