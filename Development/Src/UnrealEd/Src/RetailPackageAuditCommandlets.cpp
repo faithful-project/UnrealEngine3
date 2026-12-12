@@ -27,6 +27,7 @@ INT ScanPackageObjects(const FString& Params, Report ReportObject)
 
     const TArray<FString> Packages = GPackageFileCache->GetPackageFileList();
     INT PackagesSinceGC = 0;
+    UBOOL bFailed = FALSE;
     for (INT Index = 0; Index < Packages.Num(); ++Index)
     {
         const FFilename Filename(Packages(Index));
@@ -38,22 +39,20 @@ INT ScanPackageObjects(const FString& Params, Report ReportObject)
             continue;
         }
 
-        try
+        if (UPackage* Package = UObject::LoadPackage(NULL, *Filename, LOAD_None))
         {
-            if (UPackage* Package = UObject::LoadPackage(NULL, *Filename, LOAD_None))
+            for (TObjectIterator<ObjectType> It; It; ++It)
             {
-                for (TObjectIterator<ObjectType> It; It; ++It)
+                if (It->IsIn(Package))
                 {
-                    if (It->IsIn(Package))
-                    {
-                        ReportObject(**It);
-                    }
+                    ReportObject(**It);
                 }
             }
         }
-        catch (...)
+        else
         {
-            warnf(NAME_Warning, TEXT("Could not scan %s"), *Filename);
+            warnf(NAME_Error, TEXT("Could not scan %s"), *Filename);
+            bFailed = TRUE;
         }
 
         if (++PackagesSinceGC == 10)
@@ -62,7 +61,7 @@ INT ScanPackageObjects(const FString& Params, Report ReportObject)
             PackagesSinceGC = 0;
         }
     }
-    return 0;
+    return bFailed ? 1 : 0;
 }
 }
 
