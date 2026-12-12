@@ -3,10 +3,32 @@
 	Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 =============================================================================*/
 
+#if UE3_RETAIL_TD
+#include "../Inc/Editor.h"
+#include "../Inc/UnEdTextureImport.h"
+#include "InterchangeFont.h"
+#include "ObjectImportData.h"
+#include "RetailMaterialInterchange.h"
+#include "EngineMaterialClasses.h"
+#include "FaceFXInterchange.h"
+#include "../Inc/UnFbxSkeletalImport.h"
+#include "../Inc/UnFbxStaticImport.h"
+#include "../Inc/UnFbxAssetExport.h"
+#include "EngineAnimClasses.h"
+UBOOL HasT3DSourcePayload(UObject* Object);
+namespace UE3::RetailEditor
+{
+	UClass* StaticClassModelFactory();
+	UClass* StaticClassPolysFactory();
+	UClass* StaticClassStaticMeshFactory();
+	UClass* StaticClassTextureMovieFactory();
+}
+#else
 #include "UnrealEd.h"
 #include "Factories.h"
-#include "BSPOps.h"
 #include "EngineFoliageClasses.h"
+#endif
+#include "BSPOps.h"
 
 /*
 Subobject Terms -
@@ -82,12 +104,14 @@ static FDefaultPropertiesContextSupplier* ContextSupplier = NULL;
 //
 //	UEditorEngine::RenameObject
 //
+#if !UE3_RETAIL_TD
 void UEditorEngine::RenameObject(UObject* Object,UObject* NewOuter,const TCHAR* NewName, ERenameFlags Flags)
 {
 	Object->Rename(NewName, NewOuter, Flags);
 	Object->SetFlags(RF_Public | RF_Standalone);
 	Object->MarkPackageDirty();
 }
+#endif
 
 //
 //	ImportProperties
@@ -95,12 +119,18 @@ void UEditorEngine::RenameObject(UObject* Object,UObject* NewOuter,const TCHAR* 
 
 struct FDefinedProperty
 {
-    UProperty *Property;
-    INT Index;
-    bool operator== ( const FDefinedProperty& Other ) const
-    {
-        return( (Property == Other.Property) && (Index == Other.Index) );
-    }
+	UProperty* Property;
+	INT Index;
+
+	bool operator==(const FDefinedProperty& Other) const
+	{
+		return Property == Other.Property && Index == Other.Index;
+	}
+
+	friend DWORD GetTypeHash(const FDefinedProperty& Key)
+	{
+		return PointerHash(Key.Property, Key.Index);
+	}
 };
 
 static void SkipWhitespace(const TCHAR*& Str)
@@ -413,6 +443,179 @@ static const INT ReadArrayIndex(UStruct *ObjectStruct, UClass* TopOuter, const T
 	return Index;
 }
 
+// The commandlet and full-level factory share the existing recursive parser.
+static ET3DObjectPass GT3DPass = T3D_Normal;
+namespace UE3::RetailEditor
+{
+	UBOOL DefersInterchangeEditChange() { return GT3DPass == T3D_Allocate; }
+}
+static TArray<UObject*>* GT3DImported = NULL;
+#if UE3_RETAIL_TD
+static const TCHAR* GT3DTextEnd = NULL;
+
+// Cooked property tags are deltas. Declaring the object identities alone cannot
+// populate an instance from an archetype that has not received its tags yet.
+struct FT3DArchetypeDefaults::FState
+{
+	TMap<UObject*, TSet<FDefinedProperty> > Tags;
+	TMultiMap<UObject*, UObject*> Children;
+	TSet<UObject*> Visiting, Done;
+
+	void MapChildren(UObject* Object, UObject* Template, FObjectInstancingGraph& Graph)
+	{
+		TArray<UObject*> Nested;
+		Children.MultiFind(Object, Nested);
+		for (INT I = 0; I < Nested.Num(); ++I)
+		{
+			UObject* Child = Nested(I);
+			UObject* Source = Child->GetArchetype();
+			if (Source && Source->IsIn(Template))
+			{
+				Graph.AddObjectPair(Child, Source);
+				if (UComponent* Component = Cast<UComponent>(Child))
+					Graph.AddComponentPair(CastChecked<UComponent>(Source), Component);
+			}
+			MapChildren(Child, Template, Graph);
+		}
+	}
+
+	static void InheritProperties(UObject* Object, UObject* Template, const TSet<FDefinedProperty>* Defined,
+		FObjectInstancingGraph* Graph)
+	{
+		for (UProperty* P = Object->GetClass()->PropertyLink; P; P = P->PropertyLinkNext)
+		{
+			if (P->GetOwnerClass() == UObject::StaticClass() || P->HasAnyPropertyFlags(CPF_Native|CPF_Transient|CPF_Deprecated|CPF_ArchetypeProperty))
+				continue;
+			for (INT Index = 0; Index < P->ArrayDim; ++Index)
+			{
+				if (Defined && Defined->Contains(FDefinedProperty{P, Index})) continue;
+				BYTE* Dest = (BYTE*)Object + P->Offset + Index * P->ElementSize;
+				BYTE* From = (BYTE*)Template + P->Offset + Index * P->ElementSize;
+				if (!P->Identical(Dest, From))
+					P->CopySingleValue(Dest, From, Object, Object, Graph);
+			}
+		}
+	}
+
+	UBOOL Resolve(UObject* Object, FFeedbackContext* Warn)
+	{
+		const TSet<FDefinedProperty>* Defined = Tags.Find(Object);
+		if (!Defined || Done.Contains(Object)) return TRUE;
+		if (Visiting.Contains(Object))
+		{
+			Warn->Logf(NAME_Error, TEXT("Archetype cycle at %s"), *Object->GetPathName());
+			return FALSE;
+		}
+		Visiting.Add(Object);
+		UObject* Template = Object->GetArchetype();
+		if (!Resolve(Template, Warn)) return FALSE;
+		FObjectInstancingGraph Graph(Object, Template);
+		MapChildren(Object, Template, Graph);
+		InheritProperties(Object, Template, Defined, &Graph);
+		// Property copies retain component template pointers. Resolve those through the
+		// same graph that maps the signed, often differently named, actor children.
+		Object->InstanceComponentTemplates(&Graph);
+		Visiting.RemoveKey(Object);
+		Done.Add(Object);
+		return TRUE;
+	}
+};
+static FT3DArchetypeDefaults::FState* GT3DDefaults = NULL;
+
+FT3DArchetypeDefaults::FT3DArchetypeDefaults()
+{
+	check(!GT3DDefaults);
+	GT3DDefaults = new FState;
+}
+
+FT3DArchetypeDefaults::~FT3DArchetypeDefaults()
+{
+	delete GT3DDefaults;
+	GT3DDefaults = NULL;
+}
+
+UBOOL FT3DArchetypeDefaults::Resolve(FFeedbackContext* Warn)
+{
+	for (TMap<UObject*,TSet<FDefinedProperty> >::TIterator It(GT3DDefaults->Tags); It; ++It)
+		if (!GT3DDefaults->Resolve(It.Key(), Warn)) return FALSE;
+	return TRUE;
+}
+
+
+namespace
+{
+struct FInterchangeTextureSettings
+{
+	DWORD Options = 0;
+
+	explicit FInterchangeTextureSettings(const UTexture2D* Texture)
+	{
+		if (!Texture)
+			return;
+		const UTexture2D& T = *Texture;
+		Options = DWORD(T.Format) | (DWORD(T.CompressionSettings) << 8) |
+			(DWORD(!!T.CompressionNone) << 16) | (DWORD(!!T.CompressionNoAlpha) << 17) |
+			(DWORD(!!T.CompressionFullDynamicRange) << 18) | (DWORD(!!T.CompressionNoMipmaps) << 19) |
+			(DWORD(!!T.DeferCompression) << 20) | (DWORD(!!T.SRGB) << 21) | (DWORD(!!T.RGBE) << 22) |
+			(DWORD(!!T.bDitherMipMapAlpha) << 23) | (DWORD(!!T.bPreserveBorderR) << 24) |
+			(DWORD(!!T.bPreserveBorderG) << 25) | (DWORD(!!T.bPreserveBorderB) << 26) |
+			(DWORD(!!T.bPreserveBorderA) << 27);
+	}
+
+	UBOOL operator==(const FInterchangeTextureSettings& Other) const
+	{
+		return Options == Other.Options;
+	}
+};
+}
+#endif
+
+UBOOL ImportT3DHierarchy(UObject* Owner, const TCHAR* Text, ET3DObjectPass Pass,
+	FFeedbackContext* Warn, TArray<UObject*>* Imported)
+{
+	TGuardValue<ET3DObjectPass> Scope(GT3DPass, Pass);
+#if UE3_RETAIL_TD
+	TGuardValue<const TCHAR*> TextEndScope(GT3DTextEnd, NULL);
+#endif
+	TGuardValue<TArray<UObject*>*> ImportedScope(GT3DImported, Imported);
+	FImportObjectParams Params;
+	Params.DestData = (BYTE*)Owner;
+	Params.SourceText = Text;
+	Params.ObjectStruct = Owner->GetClass();
+	Params.SubobjectRoot = Params.SubobjectOuter = Owner;
+	Params.Warn = Warn;
+	Params.bShouldCallEditChange = FALSE;
+	return ImportObjectProperties(Params) != NULL;
+}
+
+static UBOOL ReadObjectPropertyLine(const TCHAR*& Text, FString& Line)
+{
+	if (GT3DPass == T3D_Normal)
+		return ParseLine(&Text, Line, TRUE);
+
+	while (*Text)
+	{
+		const TCHAR* Start = Text;
+		while (*Text && *Text != '\r' && *Text != '\n')
+			++Text;
+		const INT Length = Text - Start;
+		if (*Text == '\r') ++Text;
+		if (*Text == '\n') ++Text;
+		if (GT3DPass == T3D_Allocate)
+		{
+			// Read declarations and native-record ownership, never property or bulk data.
+			const TCHAR* Header = Start;
+			if (!GetBEGIN(&Header, TEXT("Object")) && !GetEND(&Header, TEXT("Object")) &&
+				!GetEND(&Header, TEXT("TopLevelPackage")) && !GetBEGIN(&Header, TEXT("NativeData")))
+				continue;
+		}
+		FString Value(Length, Start);
+		ExchangeString(Line, Value);
+		return TRUE;
+	}
+	return FALSE;
+}
+
 /**
  * Parse and import text as property values for the object specified.  This function should never be called directly - use ImportObjectProperties instead.
  * 
@@ -477,7 +680,11 @@ static const TCHAR* ImportProperties(
 
 	// The PortFlags to use for all ImportText calls
 	DWORD PortFlags = PPF_Delimited | PPF_CheckReferences;
-	if (GIsImportingT3D)
+#if UE3_RETAIL_TD
+	if (GT3DPass == T3D_Apply)
+		PortFlags |= PPF_AuthoredObjectPaths;
+#endif
+	if (GIsImportingT3D && GT3DPass == T3D_Normal)
 	{
 		PortFlags |= PPF_AttemptNonQualifiedSearch;
 	}
@@ -507,12 +714,17 @@ static const TCHAR* ImportProperties(
 		}
 	}
 
-    TArray<FDefinedProperty> DefinedProperties;
+	TSet<FDefinedProperty> DefinedProperties;
+#if UE3_RETAIL_TD
+	TArray<UnFbx::FAuthoredStaticLOD> StaticLODs;
+	UINT MaterialSlots = 0, ResourceSlots = 0;
+#endif
 
 	// Parse all objects stored in the actor.
 	// Build list of all text properties.
+	UBOOL Closed = FALSE;
 	UBOOL ImportedBrush = 0;
-	while( ParseLine( &SourceText, StrLine, TRUE ) )
+	while (ReadObjectPropertyLine(SourceText, StrLine))
 	{
 		const TCHAR* Str = *StrLine;
 
@@ -523,6 +735,65 @@ static const TCHAR* ImportProperties(
 		if ( appStrlen(Str) == 0 )
 			continue;
 		
+#if UE3_RETAIL_TD
+		if (GT3DPass == T3D_Allocate && GetBEGIN(&Str, TEXT("NativeData")))
+		{
+			// A previously saved mesh can have stale overrides. Start from the actual class
+			// template before the apply pass sets any tags and restores the native body
+			// (including BodySetup and LODInfo). Scope-only declarations do not own a body.
+			if (SubobjectOuter && SubobjectOuter->IsA(UStaticMesh::StaticClass()))
+			{
+				UObject* Template = SubobjectOuter->GetArchetype();
+				if (Template && Template->HasAnyFlags(RF_ClassDefaultObject))
+					FT3DArchetypeDefaults::FState::InheritProperties(SubobjectOuter, Template, NULL, NULL);
+			}
+			continue;
+		}
+		if (GT3DPass == T3D_Apply && GetBEGIN(&Str, TEXT("NativeData")))
+		{
+			UE3::MapText::FBakedData Body;
+			if (!Body.Read(Str, SourceText, TEXT("NativeData")))
+			{
+				Warn->Logf(NAME_Error, TEXT("Malformed native data on %s"), *SubobjectOuter->GetPathName());
+				return NULL;
+			}
+			if (!UE3::MapText::ImportNativeBody(Body, SubobjectOuter, Warn))
+				return NULL;
+			// UMaterialInstance::Serialize consumes both the shader resource and static
+			// parameters for each slot from the native body. Count those actual slots.
+			if (UMaterialInstance* Instance = Cast<UMaterialInstance>(SubobjectOuter))
+				if (Instance->bHasStaticPermutationResource)
+					for (INT I=0; I<ARRAY_COUNT(Instance->StaticParameters); ++I)
+						if (Instance->StaticPermutationResources[I] && Instance->StaticParameters[I])
+							MaterialSlots |= 1u << I;
+			continue;
+		}
+		if (GT3DPass == T3D_Apply && GetBEGIN(&Str, TEXT("PolyList")) && ObjectStruct->IsChildOf(UModel::StaticClass()))
+		{
+			UModel* Model = CastChecked<UModel>(SubobjectOuter);
+			FString PolysPath;
+			UPolys* Polys = Model->Polys;
+			if (Parse(Str, TEXT("Polys="), PolysPath))
+			{
+				Polys = FindObject<UPolys>(ANY_PACKAGE, *PolysPath);
+				if (!Polys || Polys->GetOutermost() != Model->GetOutermost())
+				{
+					Warn->Logf(NAME_Error, TEXT("Could not bind %s to %s"), *PolysPath, *Model->GetPathName());
+					return NULL;
+				}
+			}
+			if (Polys)
+				Polys->Element.Empty();
+			if (!GT3DTextEnd)
+				GT3DTextEnd = SourceText + appStrlen(SourceText);
+			UFactory* Factory = UE3::RetailEditor::StaticClassPolysFactory()->GetDefaultObject<UFactory>();
+			Model->Polys = Cast<UPolys>(Factory->FactoryCreateText(UPolys::StaticClass(), Model, NAME_None,
+				RF_Transactional, Polys, TEXT("t3d"), SourceText, GT3DTextEnd, Warn));
+			if (!Model->Polys)
+				return NULL;
+		}
+		else
+#endif
 		if( GetBEGIN(&Str,TEXT("Brush")) && ObjectStruct->IsChildOf(ABrush::StaticClass()) )
 		{
 			// If SubobjectOuter is NULL, we are importing defaults for a UScriptStruct's defaultproperties block
@@ -546,7 +817,11 @@ static const TCHAR* ImportProperties(
 					ExistingBrush->Rename();
 
 				// Create model.
+#if UE3_RETAIL_TD
+				UFactory* ModelFactory = ConstructObject<UFactory>(UE3::RetailEditor::StaticClassModelFactory());
+#else
 				UModelFactory* ModelFactory = new UModelFactory;
+#endif
 				ModelFactory->FactoryCreateText( UModel::StaticClass(), SubobjectRoot, FName(BrushName, FNAME_Add, TRUE), 0, NULL, TEXT("t3d"), SourceText, SourceText+appStrlen(SourceText), Warn );
 				ImportedBrush = 1;
 			}
@@ -574,10 +849,15 @@ static const TCHAR* ImportProperties(
 
 				// Parse the static mesh.
 
+#if UE3_RETAIL_TD
+				UFactory* StaticMeshFactory = ConstructObject<UFactory>(UE3::RetailEditor::StaticClassStaticMeshFactory());
+#else
 				UStaticMeshFactory*	StaticMeshFactory = new UStaticMeshFactory;
+#endif
 				StaticMeshFactory->FactoryCreateText(UStaticMesh::StaticClass(),SubobjectRoot,FName(StaticMeshName, FNAME_Add, TRUE),0,NULL,TEXT("t3d"),SourceText,SourceText + appStrlen(SourceText),Warn);
 			}
 		}
+#if !UE3_RETAIL_TD
 		else if( GetBEGIN(&Str,TEXT("Foliage")) )
 		{
 			UStaticMesh* StaticMesh;
@@ -640,6 +920,7 @@ static const TCHAR* ImportProperties(
 				}
 			}
 		}
+#endif
 		else if( GetBEGIN(&Str,TEXT("Object")))
 		{
 			// If SubobjectOuter is NULL, we are importing defaults for a UScriptStruct's defaultproperties block
@@ -767,6 +1048,11 @@ static const TCHAR* ImportProperties(
 					ContextSupplier ? ContextSupplier->CurrentLine : 0,
 					&InstanceGraph
 					);
+				if ( SourceText == NULL )
+				{
+					return NULL;
+				}
+
 
 				ComponentNameToInstanceMap.Set(TemplateName,ComponentTemplate);
 				if ( GIsUCCMake == TRUE )
@@ -815,7 +1101,7 @@ static const TCHAR* ImportProperties(
 				}
 
 				// don't allow Actor-derived subobjects
-				if ( TemplateClass->IsChildOf(AActor::StaticClass()) )
+				if ( TemplateClass->IsChildOf(AActor::StaticClass()) && GT3DPass == T3D_Normal )
 				{
 					Warn->Logf(NAME_Error,TEXT("Cannot create subobjects from Actor-derived classes: %s"), *StrLine);
 					return NULL;
@@ -839,13 +1125,42 @@ static const TCHAR* ImportProperties(
 					// if given a name, break it up along the ' so separate the class from the name
 					TArray<FString> Refs;
 					ArchetypeName.ParseIntoArray(&Refs, TEXT("'"), TRUE);
+					if (Refs.Num() != 2)
+					{
+						Warn->Logf(NAME_Error, TEXT("Invalid archetype: %s"), *ArchetypeName);
+						return NULL;
+					}
 					// find the class
 					UClass* ArchetypeClass = (UClass*)UObject::StaticFindObject(UClass::StaticClass(), ANY_PACKAGE, *Refs(0));
 					if (ArchetypeClass)
 					{
 						// if we had the class, find the archetype
 						// @fixme ronp subobjects: this _may_ need StaticLoadObject, but there is currently a bug in StaticLoadObject that it can't take a non-package pathname properly
-						Archetype = UObject::StaticFindObject(ArchetypeClass, ANY_PACKAGE, *Refs(1));
+						Archetype = UObject::StaticFindObject(ArchetypeClass, ANY_PACKAGE, *Refs(1), GT3DPass != T3D_Normal);
+						if (!Archetype && GT3DPass != T3D_Normal && ComponentOwnerClass && ArchetypeClass->IsChildOf(UComponent::StaticClass()))
+						{
+							for (UClass* Owner = ComponentOwnerClass; Owner && !Archetype; Owner = Owner->GetSuperClass())
+							{
+								UObject* Defaults = Owner->GetDefaultObject();
+								if (!Defaults || Refs(1) != Defaults->GetPathName() + TEXT(".") + TemplateName.ToString())
+								{
+									continue;
+								}
+								for (UClass* DeclaringClass = Owner; DeclaringClass && !Archetype;
+									DeclaringClass = DeclaringClass->GetSuperClass())
+								{
+									Archetype = UObject::StaticFindObjectFast(ArchetypeClass, DeclaringClass->GetDefaultObject(), TemplateName, TRUE);
+									if (Archetype && Archetype->GetClass() != ArchetypeClass)
+									{
+										Archetype = NULL;
+										break;
+									}
+								}
+							}
+						}
+						if (!Archetype && GT3DPass == T3D_Apply)
+							Archetype = UObject::StaticLoadObject(ArchetypeClass, NULL, *Refs(1), NULL, LOAD_NoWarn, NULL);
+
 					}
 				}
 				else
@@ -853,8 +1168,74 @@ static const TCHAR* ImportProperties(
 					Archetype = BaseTemplate;
 				}
 
-				UObject* ExistingObject;
-				if ((ExistingObject = FindObject<UObject>(SubobjectOuter, *ObjectName.ToString())) != NULL)
+				// Native package exports can share a name and outer, but not an exact class.
+				UObject* ExistingObject = GT3DPass == T3D_Normal
+					? UObject::StaticFindObjectFast(UObject::StaticClass(), SubobjectOuter, ObjectName)
+					: UObject::StaticFindObjectFast(TemplateClass, SubobjectOuter, ObjectName, TRUE);
+				// Propagate object flags to the sub object.
+				EObjectFlags NewFlags = SubobjectOuter->GetMaskedFlags(RF_PropagateToSubObjects);
+				if (GT3DPass != T3D_Normal)
+				{
+					QWORD SavedFlags;
+					if (Parse(Str, TEXT("Flags="), SavedFlags))
+						NewFlags = SavedFlags & RF_Load & ~(RF_LoadContextFlags | RF_ClassDefaultObject | RF_Native | RF_HasStack);
+				}
+
+#if UE3_RETAIL_TD
+				if (GT3DPass == T3D_Allocate)
+				{
+					FString SourceFile;
+					INT SourceData = 0, SourceLODs = 0;
+					if (Parse(Str, TEXT("SourceFile="), SourceFile, FALSE))
+					{
+						if (!UFactory::CurrentFilename.Len())
+							return NULL;
+						const FString Filename = FFilename(UFactory::CurrentFilename).GetPath() * SourceFile;
+						if (TemplateClass->IsChildOf(UTexture2D::StaticClass()))
+							ExistingObject = UTextureFactory::ImportSourceImage(TemplateClass, SubobjectOuter, ObjectName, NewFlags, Filename, Warn);
+						else if (TemplateClass->IsChildOf(UFaceFXAsset::StaticClass()) || TemplateClass->IsChildOf(UFaceFXAnimSet::StaticClass()))
+							ExistingObject = UE3::FaceFX::ImportInterchange(TemplateClass, SubobjectOuter, ObjectName, NewFlags, Filename, Str, Warn);
+						else if (TemplateClass == USkeletalMesh::StaticClass())
+						{
+							INT LODs = 0;
+							ExistingObject = Parse(Str, TEXT("SourceLODs="), LODs) && LODs > 0
+								? UnFbx::ImportAuthoredSkeletalMesh(SubobjectOuter, ObjectName, NewFlags, Filename, LODs, *Warn) : NULL;
+						}
+						else if (TemplateClass->IsChildOf(UTextureMovie::StaticClass()))
+						{
+							TGuardValue<FString> EnclosingFile(UFactory::CurrentFilename, UFactory::CurrentFilename);
+							UFactory* Factory = ConstructObject<UFactory>(UE3::RetailEditor::StaticClassTextureMovieFactory());
+							ExistingObject = UFactory::StaticImportObject(TemplateClass, SubobjectOuter, ObjectName, NewFlags,
+								*Filename, NULL, Factory, NULL, Warn);
+						}
+						else
+						{
+							Warn->Logf(NAME_Error, TEXT("No source factory for %s"), *StrLine);
+							return NULL;
+						}
+						if (!ExistingObject)
+						{
+							Warn->Logf(NAME_Error, TEXT("Could not import %s into %s.%s"), *Filename,
+								*SubobjectOuter->GetPathName(), *ObjectName.ToString());
+							return NULL;
+						}
+					}
+					else if (!(TemplateClass->IsChildOf(UStaticMesh::StaticClass()) && Parse(Str, TEXT("SourceLODs="), SourceLODs) && SourceLODs > 0) &&
+						Parse(Str, TEXT("SourceData="), SourceData) && SourceData &&
+						(!ExistingObject || !HasT3DSourcePayload(ExistingObject)))
+					{
+						Warn->Logf(NAME_Error, TEXT("Missing typed source for %s.%s (%s)"),
+							*SubobjectOuter->GetPathName(), *ObjectName.ToString(), *TemplateClass->GetName());
+						return NULL;
+					}
+				}
+#endif
+				if (GT3DPass == T3D_Apply && (!ExistingObject || (ArchetypeName.Len() && !Archetype)))
+				{
+					Warn->Logf(NAME_Error, TEXT("Unresolved T3D identity or archetype: %s"), *StrLine);
+					return NULL;
+				}
+				if (GT3DPass == T3D_Normal && ExistingObject)
 				{
 					// if we're overriding a subobject declared in a parent class, we should already have an object with that name that
 					// was instanced when ComponentOwnerClass's CDO was initialized; if so, it's archetype should be the BaseTemplate.  If it
@@ -878,9 +1259,6 @@ static const TCHAR* ImportProperties(
 					}
 				}
 
-				// Propagate object flags to the sub object.
-				const EObjectFlags NewFlags = SubobjectOuter->GetMaskedFlags( RF_PropagateToSubObjects );
-
 				// disable object instancing if we're importing default properties; it will happen later in ImportDefaultProperties()
 				UBOOL bWasInstancingObjects = InstanceGraph.IsObjectInstancingEnabled();
 				if (PortFlags & PPF_ParsingDefaultProperties)
@@ -888,24 +1266,35 @@ static const TCHAR* ImportProperties(
 					InstanceGraph.EnableObjectInstancing(FALSE);
 				}
 
-				// create the subobject
-				TemplateObject = ConstructObject<UObject>(
+				// A package may contain multiple prefab actors of the same class. Each actor
+				// owns its component instances; the package is only their namespace.
+				const UBOOL StartsInstanceRoot = GT3DPass != T3D_Normal && TemplateClass->IsChildOf(AActor::StaticClass());
+				FObjectInstancingGraph* const ComponentGraph = StartsInstanceRoot ? NULL : &InstanceGraph;
+				TemplateObject = GT3DPass != T3D_Normal && ExistingObject ? ExistingObject : ConstructObject<UObject>(
 					TemplateClass,
 					SubobjectOuter,
 					ObjectName,
 					NewFlags | ((TemplateClass->ClassFlags&CLASS_Localized) ? RF_PerObjectLocalized : 0),
 					Archetype,
-					SubobjectRoot,
-					&InstanceGraph
+					StartsInstanceRoot ? NULL : SubobjectRoot,
+					ComponentGraph
 					);
+
+				if (GT3DPass != T3D_Normal)
+				{
+					TemplateObject->SetFlags(NewFlags);
+					if (GT3DPass == T3D_Apply && Archetype && TemplateObject->GetArchetype() != Archetype)
+						TemplateObject->SetArchetype(Archetype, FALSE, ComponentGraph);
+				}
 
 				InstanceGraph.EnableObjectInstancing(bWasInstancingObjects);
 				// replace any already-overridden non-component subobjects with their new instances in this subobject
+				if (GT3DPass == T3D_Normal)
 				{
 					FArchiveReplaceObjectRef<UObject> ReplaceAr(TemplateObject, *InstanceGraph.GetSourceToDestinationMap(), FALSE, FALSE, TRUE);
 				}
 
-				if ( Archetype != NULL && !Archetype->HasAnyFlags(RF_ClassDefaultObject) )
+				if ( !StartsInstanceRoot && Archetype != NULL && !Archetype->HasAnyFlags(RF_ClassDefaultObject) )
 				{
 					if ( TemplateObject->IsA(UComponent::StaticClass()) )
 					{
@@ -913,24 +1302,77 @@ static const TCHAR* ImportProperties(
 					}
 
 					// replace all properties in the class we're importing with to the original subobject with the new subobject
-					TMap<UObject*, UObject*> ReplacementMap;
-					ReplacementMap.Set(Archetype, TemplateObject);
-					FArchiveReplaceObjectRef<UObject> ReplaceAr(SubobjectOuter, ReplacementMap, FALSE, FALSE, TRUE);
+					if (GT3DPass == T3D_Normal)
+					{
+						TMap<UObject*, UObject*> ReplacementMap;
+						ReplacementMap.Set(Archetype, TemplateObject);
+						FArchiveReplaceObjectRef<UObject> ReplaceAr(SubobjectOuter, ReplacementMap, FALSE, FALSE, TRUE);
+					}
 
 					InstanceGraph.AddObjectPair(TemplateObject, Archetype);
 				}
 
+#if UE3_RETAIL_TD
+				UTexture2D* Texture = GT3DPass == T3D_Apply ? Cast<UTexture2D>(TemplateObject) : NULL;
+				const FInterchangeTextureSettings PreviousTexture(Texture);
+				FString TextureSource;
+				UBOOL bDecodedNewSource = Texture && Parse(Str, TEXT("SourceFile="), TextureSource, FALSE);
+				FString PortableImage, PortableFilename;
+				if (Texture && Parse(Str, TEXT("PortableImage="), PortableImage, FALSE))
+				{
+				    FString ExportRoot;
+				    if (!Parse(appCmdLine(), TEXT("RetailExportRoot="), ExportRoot, FALSE)) return NULL;
+				    PortableFilename = ExportRoot * PortableImage;
+				    if (Texture->SourceFilePath != PortableFilename || !Texture->SourceArt.GetBulkDataSize())
+				    {
+				        // Allocate established the exact UObject. Decode once, apply its retail
+				        // compression settings below, then generate mips from the highest level.
+				        TGuardValue<ET3DObjectPass> DeferCompression(GT3DPass, T3D_Allocate);
+				        if (UTextureFactory::ImportSourceImage(TemplateClass, SubobjectOuter, ObjectName,
+				            NewFlags, PortableFilename, Warn) != Texture)
+				        {
+				            Warn->Logf(NAME_Error, TEXT("Could not read shared image %s into %s"), *PortableFilename, *Texture->GetPathName());
+				            return NULL;
+				        }
+				        bDecodedNewSource = TRUE;
+				    }
+				}
+#endif
 				SourceText = ImportObjectProperties( 
 					(BYTE*)TemplateObject,
 					SourceText,
 					TemplateClass,
-					SubobjectRoot,
+					StartsInstanceRoot ? TemplateObject : SubobjectRoot,
 					TemplateObject,
 					Warn, 
 					Depth+1,
 					ContextSupplier ? ContextSupplier->CurrentLine : 0,
-					&InstanceGraph
+					ComponentGraph
 					);
+				if ( SourceText == NULL )
+				{
+					return NULL;
+				}
+#if UE3_RETAIL_TD
+				if (Texture)
+				{
+					// Loose media already came through the PNG factory. Nested
+					// images were decoded, but not compressed, during Allocate.
+					const UBOOL bRebuild = bDecodedNewSource || !Texture->Mips.Num() ||
+						!Texture->Mips(0).Data.GetBulkDataSize() ||
+						!(PreviousTexture == FInterchangeTextureSettings(Texture));
+					UE3::RetailTextureCompression::FinishSourceEdit(*Texture, bRebuild);
+					if (PortableFilename.Len()) Texture->SourceFilePath = PortableFilename;
+				}
+				INT ExpectedLODs;
+				if (GT3DPass == T3D_Apply && TemplateObject->IsA(UStaticMesh::StaticClass()) &&
+					Parse(Str, TEXT("SourceLODs="), ExpectedLODs) && CastChecked<UStaticMesh>(TemplateObject)->LODModels.Num() != ExpectedLODs)
+				{
+					Warn->Logf(NAME_Error, TEXT("Missing static mesh source LOD on %s"), *TemplateObject->GetPathName());
+					return NULL;
+				}
+#endif
+
 
 				UComponent* ComponentSubobject = Cast<UComponent>(TemplateObject);
 				if( ComponentSubobject != NULL )
@@ -943,11 +1385,55 @@ static const TCHAR* ImportProperties(
 		{
 			check(SubobjectOuter);
 
+#if UE3_RETAIL_TD
+			if (GT3DPass == T3D_Apply && SubobjectOuter->IsA(UStaticMesh::StaticClass()))
+			{
+				if (ParseCommand(&Str, TEXT("StaticMeshLOD")))
+				{
+					if (UnFbx::ReadStaticLOD(Str, UFactory::CurrentFilename, StaticLODs)) continue;
+					Warn->Logf(NAME_Error, TEXT("Invalid static mesh LOD on %s: %s"), *SubobjectOuter->GetPathName(), Str);
+					return NULL;
+				}
+				if (ParseCommand(&Str, TEXT("StaticMeshSection")))
+				{
+					if (UnFbx::ReadStaticSection(Str, StaticLODs)) continue;
+					Warn->Logf(NAME_Error, TEXT("Invalid static mesh section on %s: %s"), *SubobjectOuter->GetPathName(), Str);
+					return NULL;
+				}
+			}
+			if (ParseCommand(&Str, TEXT("MaterialResource")))
+			{
+				if (GT3DPass != T3D_Allocate && !UE3::RetailMaterialInterchange::ReadResource(Cast<UMaterialInterface>(SubobjectOuter), Str, ResourceSlots))
+				{
+					Warn->Logf(NAME_Error, TEXT("Invalid material resource on %s"), *SubobjectOuter->GetPathName());
+					return NULL;
+				}
+				continue;
+			}
+			if (ParseCommand(&Str, TEXT("MaterialPermutation")))
+			{
+				if (GT3DPass != T3D_Allocate && !UE3::RetailMaterialInterchange::Read(Cast<UMaterialInstance>(SubobjectOuter), Str, MaterialSlots))
+				{
+					Warn->Logf(NAME_Error, TEXT("Invalid material permutation on %s"), *SubobjectOuter->GetPathName());
+					return NULL;
+				}
+				continue;
+			}
+			if (GT3DPass == T3D_Apply && ParseCommand(&Str, TEXT("FontData")))
+			{
+				if (!ImportInterchangeFont(Cast<UFont>(SubobjectOuter), Str))
+				{
+					Warn->Logf(NAME_Error, TEXT("Invalid FontData on %s"), *SubobjectOuter->GetPathName());
+					return NULL;
+				}
+				continue;
+			}
+#endif
 			SubobjectOuter->ImportCustomProperties(Str, Warn);
 		}
-		else if( GetEND(&Str,TEXT("Actor")) || GetEND(&Str,TEXT("DefaultProperties")) || GetEND(&Str,TEXT("structdefaultproperties")) || (GetEND(&Str,TEXT("Object")) && Depth) )
+		else if( GetEND(&Str,TEXT("Actor")) || GetEND(&Str,TEXT("DefaultProperties")) || GetEND(&Str,TEXT("structdefaultproperties")) || (GetEND(&Str,TEXT("Object")) && Depth) || (GT3DPass != T3D_Normal && !Depth && GetEND(&Str,TEXT("TopLevelPackage"))) )
 		{
-			// End of properties.
+			Closed = TRUE;
 			break;
 		}
 		else
@@ -1032,10 +1518,19 @@ static const TCHAR* ImportProperties(
 				// an editor user to be able to copy/paste native properties, in which case the properly
 				// will be marked as SerializeText.
 				const UBOOL bIsNativeProperty = ( Property->PropertyFlags & CPF_Native );
-				const UBOOL bAllowSerializeText = ( Property->PropertyFlags & CPF_SerializeText );
-				if ( !GIsUCCMake &&
-					 ( ( bIsNativeProperty && !bAllowSerializeText ) ||
-					   (Property->PropertyFlags&(CPF_NoImport|CPF_DuplicateTransient)) != 0 ) )
+				const UBOOL bAllowSerializeText = ( Property->PropertyFlags & CPF_SerializeText )
+#if UE3_RETAIL_TD
+					|| (GT3DPass == T3D_Apply && UnFbx::IsSkeletalInterchangeProperty(SubobjectOuter, Property))
+#endif
+					;
+				QWORD ExcludedFlags = CPF_NoImport | CPF_DuplicateTransient;
+#if UE3_RETAIL_TD
+				// Copy/paste flags must not discard fields actually serialized in the
+				// retail package (widget child arrays and map identities, for example).
+				if (GIsImportingT3D && GT3DPass == T3D_Apply && !Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated))
+					ExcludedFlags = 0;
+#endif
+				if (!GIsUCCMake && ((bIsNativeProperty && !bAllowSerializeText) || Property->HasAnyPropertyFlags(ExcludedFlags)))
 				{
 					// this property shouldn't be imported, so just skip it
 					continue;
@@ -1211,12 +1706,13 @@ static const TCHAR* ImportProperties(
 					FDefinedProperty D;
 					D.Property = Property;
 					D.Index = Index;
-					if( DefinedProperties.FindItemIndex( D ) != INDEX_NONE )
+					UBOOL AlreadyDefined;
+					DefinedProperties.Add(D, &AlreadyDefined);
+					if (AlreadyDefined)
 					{
 						Warn->Logf( NAME_Warning, TEXT("redundant data: %s"), *StrLine );
 						continue;
 					}
-					DefinedProperties.AddItem( D );
 
 					// strip whitespace before =
 					SkipWhitespace(Str);
@@ -1331,6 +1827,12 @@ static const TCHAR* ImportProperties(
 
 								if ( bFailedImport )
 								{
+									if (GT3DPass == T3D_Apply)
+									{
+										Warn->Logf(NAME_Error, TEXT("%s.%s: %s"), *SubobjectOuter->GetPathName(), *Property->GetName(),
+											ImportError.Len() ? *ImportError : TEXT("invalid native property value"));
+										return NULL;
+									}
 									if ( ImportError.Len() )
 									{
 										TArray<FString> ImportErrors;
@@ -1445,6 +1947,11 @@ static const TCHAR* ImportProperties(
 
 								if( bFailedImport )
 								{
+									if (GT3DPass == T3D_Apply)
+									{
+										Warn->Logf(NAME_Error, TEXT("%s: %s (%s)"), *SubobjectOuter->GetPathName(), *StrLine, *ImportError);
+										return NULL;
+									}
 									if( ImportError.Len() )
 									{
 										TArray<FString> ImportErrors;
@@ -1490,25 +1997,119 @@ static const TCHAR* ImportProperties(
 		}
 	}
 
+	if (GT3DPass != T3D_Normal && !Closed && (Depth || SubobjectOuter->IsA(UPackage::StaticClass())))
+	{
+		Warn->Logf(NAME_Error, TEXT("Unterminated T3D object in %s"), *SubobjectOuter->GetPathName());
+		return NULL;
+	}
+#if UE3_RETAIL_TD
+	if (StaticLODs.Num() && !UnFbx::ImportAuthoredStaticMesh(*CastChecked<UStaticMesh>(SubobjectOuter), StaticLODs, *Warn))
+		return NULL;
+#endif
+
 	// Prepare brush.
+#if UE3_RETAIL_TD
+	// Retail may retain dimensions for stripped mip headers. The PNG factory owns
+	// the editable top level; the LOD setting is relative to that level.
+	if (GT3DPass == T3D_Apply && DestData == reinterpret_cast<BYTE*>(SubobjectOuter))
+	{
+		// Edited raw keys and a serialized retail track stream are different inputs.
+		// Only a declaration of the editable raw tracks should run a compressor.
+		if (UAnimSequence* Sequence = Cast<UAnimSequence>(SubobjectOuter))
+		{
+			static UProperty* RawTracks = FindFieldChecked<UArrayProperty>(UAnimSequence::StaticClass(), TEXT("RawAnimData"));
+			for (TSet<FDefinedProperty>::TConstIterator It(DefinedProperties); It; ++It)
+				if ((*It).Property == RawTracks)
+				{
+					if (!Sequence->RebuildCompressedRawTracks())
+					{
+						Warn->Logf(NAME_Error, TEXT("Invalid editable tracks on %s"), *Sequence->GetPathName());
+						return NULL;
+					}
+					break;
+				}
+		}
+		// ParentSequence is noimport: its persisted inverse belongs to the authoring
+		// of SequenceObjects, not to a later repair when opening the level.
+		if (USequence* Sequence = Cast<USequence>(SubobjectOuter))
+		{
+			for (INT Index = 0; Index < Sequence->SequenceObjects.Num(); ++Index)
+				if (USequenceObject* Child = Sequence->SequenceObjects(Index))
+					Child->ParentSequence = Sequence;
+		}
+
+		UTexture2D* Image = Cast<UTexture2D>(SubobjectOuter);
+		if (Image && Image->SourceArt.GetBulkDataSize() && Image->Mips.Num() && Image->Mips(0).Data.GetBulkDataSize())
+		{
+			const FTexture2DMipMap& Top = Image->Mips(0);
+			if (Image->SizeX != Top.SizeX || Image->SizeY != Top.SizeY)
+			{
+				const FDefinedProperty Bias = { FindField<UProperty>(UTexture::StaticClass(), TEXT("LODBias")), INDEX_NONE };
+				const INT AuthoredBias = DefinedProperties.Contains(Bias) ? Image->LODBias :
+					CastChecked<UTexture>(Image->GetArchetype())->LODBias;
+				Image->LODBias = AuthoredBias + appCeilLogTwo(Max(Top.SizeX, Top.SizeY))
+					- appCeilLogTwo(Max(Image->SizeX, Image->SizeY));
+				Image->SizeX = Top.SizeX;
+				Image->SizeY = Top.SizeY;
+			}
+			Image->MipTailBaseIdx = Image->Mips.Num() - 1;
+		}
+	}
+#endif
 	if( ImportedBrush && ObjectStruct->IsChildOf(ABrush::StaticClass()) )
 	{
 		check(GIsEditor);
 		ABrush* Actor = (ABrush*)DestData;
-		check(Actor->BrushComponent);
-		if( Actor->IsStatic() )
+		if (!Actor->BrushComponent || !Actor->Brush)
 		{
-			// Prepare static brush.
+			Warn->Logf(NAME_Error, TEXT("Could not resolve the imported brush and component for %s"), *Actor->GetPathName());
+			return NULL;
+		}
+		if (Actor->IsStatic() && !Actor->IsAVolume())
+		{
 			Actor->SetFlags       ( RF_NotForClient | RF_NotForServer );
 			Actor->Brush->SetFlags( RF_NotForClient | RF_NotForServer );
 		}
-		else
+		else if (!Actor->IsStatic())
 		{
-			// Prepare moving brush.
 			FBSPOps::csgPrepMovingBrush( Actor );
 		}
 	}
 
+#if UE3_RETAIL_TD
+	if (GT3DPass == T3D_Apply)
+	{
+		if (UMaterialInstance* Instance = Cast<UMaterialInstance>(SubobjectOuter))
+		{
+			// Forced fragments also emit *scope-only* parent declarations. Only a
+			// fragment carrying an explicit permutation declaration owns its keys.
+			const FDefinedProperty Flag = { FindField<UProperty>(UMaterialInstance::StaticClass(), TEXT("bHasStaticPermutationResource")), INDEX_NONE };
+			if ((MaterialSlots || DefinedProperties.Contains(Flag)) &&
+				MaterialSlots != (Instance->bHasStaticPermutationResource ? (1u << ARRAY_COUNT(Instance->StaticParameters)) - 1 : 0u))
+			{
+				Warn->Logf(NAME_Error, TEXT("Incomplete material permutation on %s"), *Instance->GetPathName());
+				return NULL;
+			}
+		}
+		if (GT3DDefaults && (BYTE*)SubobjectOuter == DestData && SubobjectOuter->GetClass() == ObjectStruct)
+		{
+			GT3DDefaults->Children.AddUnique(SubobjectOuter->GetOuter(), SubobjectOuter);
+			UObject* Template = SubobjectOuter->GetArchetype();
+			if (Template && !Template->HasAnyFlags(RF_ClassDefaultObject))
+			{
+				TSet<FDefinedProperty>& Tags = GT3DDefaults->Tags.FindOrAdd(SubobjectOuter);
+				for (TSet<FDefinedProperty>::TConstIterator It(DefinedProperties); It; ++It)
+				{
+					FDefinedProperty Field = *It;
+					if (Field.Index == INDEX_NONE || Cast<UArrayProperty>(Field.Property))
+						Field.Index = 0;
+					Tags.Add(Field);
+				}
+			}
+		}
+		FinishInterchangeFont(Cast<UFont>(SubobjectOuter));
+	}
+#endif
 	return SourceText;
 }
 
@@ -1659,7 +2260,7 @@ const TCHAR* ImportObjectProperties( FImportObjectParams& InParams )
 		InParams.Warn->SetContext(ContextSupplier);
 	}
 
-	if ( InParams.bShouldCallEditChange && InParams.SubobjectOuter != NULL && GIsUCCMake == FALSE )
+	if ( GT3DPass == T3D_Normal && InParams.bShouldCallEditChange && InParams.SubobjectOuter != NULL && GIsUCCMake == FALSE )
 	{
 		InParams.SubobjectOuter->PreEditChange(NULL);
 	}
@@ -1692,7 +2293,7 @@ const TCHAR* ImportObjectProperties( FImportObjectParams& InParams )
 			InstanceGraph
 			);
 
-	if ( InParams.SubobjectOuter != NULL )
+	if ( InParams.SubobjectOuter != NULL && GT3DPass != T3D_Allocate && NewSourceText )
 	{
 		check(InParams.SubobjectRoot);
 
@@ -1719,7 +2320,10 @@ const TCHAR* ImportObjectProperties( FImportObjectParams& InParams )
 				InParams.SubobjectOuter, CurrentInstanceGraph);
 		}
 
-		if ( InParams.bShouldCallEditChange && !GIsUCCMake )
+		if (GT3DPass == T3D_Apply && GT3DImported && InParams.Depth)
+			GT3DImported->AddItem(InParams.SubobjectOuter);
+
+		if ( GT3DPass == T3D_Normal && InParams.bShouldCallEditChange && !GIsUCCMake )
 		{
 			// notify the object that it has just been imported
 			InParams.SubobjectOuter->PostEditImport();
