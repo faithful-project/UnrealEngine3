@@ -2159,6 +2159,7 @@ UBOOL appWriteStringToFileInternal (const FString& String, const TCHAR* Filename
 //
 // C++ style memory allocation.
 //
+// Win32 uses the shared CRT for objects whose ownership crosses DLL boundaries.
 #if !defined(_MSC_VER) || (!_WINDOWS && !UE3_GENERIC_EDITOR)
 OPERATOR_NEW_INLINE void* operator new( size_t Size )
 #if __GNUC__ && __cplusplus < 201703L && !PS3 && !IPHONE && !ANDROID && !FLASH
