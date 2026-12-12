@@ -85,6 +85,7 @@ class UEditorEngine : public UEngine, public FCallbackEventDevice
 	void Tick(FLOAT DeltaSeconds) override;
 	void SetClientTravel(const TCHAR* NextURL, ETravelType TravelType) override;
 	UBOOL Exec(const TCHAR* Cmd, FOutputDevice& Ar) override;
+	void ExecFile(const TCHAR* InFilename, FOutputDevice& Ar);
 	UBOOL Exec_Class(const TCHAR* Cmd, FOutputDevice& Ar);
 	UBOOL Exec_StaticMesh(const TCHAR* Cmd, FOutputDevice& Ar);
 	UBOOL Exec_Brush(const TCHAR* Cmd, FOutputDevice& Ar, const TCHAR* Stream);
