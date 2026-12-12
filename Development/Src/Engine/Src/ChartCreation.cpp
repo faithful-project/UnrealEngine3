@@ -160,6 +160,7 @@ void UEngine::TickFPSChart( FLOAT DeltaSeconds )
 	}
 	LastTime = CurrentTime;
 
+#if !UE3_RETAIL_TD
 	if (GEngine->GamePlayers.Num())
 	{
 		ULocalPlayer* Player = GEngine->GamePlayers(0);
@@ -178,6 +179,8 @@ void UEngine::TickFPSChart( FLOAT DeltaSeconds )
 			return;
 		}
 	}
+
+#endif
 
 	// now gather some stats on what this frame was bound by (game, render, gpu)
 	extern DWORD GGameThreadTime;
@@ -525,6 +528,7 @@ void UEngine::DumpFPSChartToLog( FLOAT TotalTime, FLOAT DeltaTime, INT NumFrames
 		// Log bucket index, time and frame Percentage.
 		debugf(TEXT("Bucket: %2i - %2i  Time: %5.2f  Frame: %5.2f"), StartFPS, EndFPS, BucketTimePercentage, BucketFramePercentage );
 
+#if !UE3_RETAIL_TD
 		if( GSentinelRunID != -1 )
 		{
 			// send the FPS Bucket info to the DB
@@ -541,8 +545,10 @@ void UEngine::DumpFPSChartToLog( FLOAT TotalTime, FLOAT DeltaTime, INT NumFrames
 
 			GTaskPerfMemDatabase->SendExecCommand( *AddRunData );
 		}
+#endif
 	}
 
+#if !UE3_RETAIL_TD
 	if( GSentinelRunID != -1 )
 	{
 		FString AddRunData = FString::Printf(TEXT("EXEC AddRunData @RunID=%i, @StatGroupName='%s', @StatName='%s', @StatValue=%f")
@@ -612,6 +618,7 @@ void UEngine::DumpFPSChartToLog( FLOAT TotalTime, FLOAT DeltaTime, INT NumFrames
 		GTaskPerfMemDatabase->SendExecCommand( *AddRunData );
 
 	}
+#endif
 
 
 	debugf(TEXT("%i frames collected over %4.2f seconds, disregarding %4.2f seconds for a %4.2f FPS average, %4.2f percent of time spent > 30 FPS"),
@@ -1046,15 +1053,27 @@ void UEngine::DumpFPSChart( UBOOL bForceDump )
 {
 #if FINAL_RELEASE_DEBUGCONSOLE || !FINAL_RELEASE
 	// Iterate over all buckets, gathering total frame count and cumulative time.
-	FLOAT TotalTime = 0;
+#if UE3_RETAIL_TD
+	DOUBLE BucketTime = 0.0;
+#else
+	FLOAT BucketTime = 0.0f;
+#endif
 	const FLOAT DeltaTime = appSeconds() - GFPSChartStartTime;
 	INT	  NumFrames = 0;
 	for( INT BucketIndex=0; BucketIndex<ARRAY_COUNT(GFPSChart); BucketIndex++ )
 	{
 		NumFrames += GFPSChart[BucketIndex].Count;
-		TotalTime += GFPSChart[BucketIndex].CummulativeTime;
+		BucketTime += GFPSChart[BucketIndex].CummulativeTime;
 	}
 
+	const FLOAT TotalTime = FLOAT(BucketTime);
+
+#if UE3_RETAIL_TD
+	UBOOL bFPSChartIsActive = FALSE;
+	UBOOL bMemoryChartIsActive = FALSE;
+	ParseUBOOL(appCmdLine(), TEXT("-CaptureFPSChartInfo="), bFPSChartIsActive);
+	ParseUBOOL(appCmdLine(), TEXT("-CaptureMemoryChartInfo="), bMemoryChartIsActive);
+#else
 	// check to see if we should auto start a sentinel run as there is not one in existence
 	if( GSentinelRunID == -1 )
 	{
@@ -1083,6 +1102,8 @@ void UEngine::DumpFPSChart( UBOOL bForceDump )
 		bMemoryChartIsActive = TRUE;
 	}
 
+#endif
+
 	if( ( bFPSChartIsActive == TRUE )
 		&& ( TotalTime > 0.f ) 
 		&& ( NumFrames > 0 )
@@ -1096,7 +1117,9 @@ void UEngine::DumpFPSChart( UBOOL bForceDump )
 		if( GIsGame && !GIsEditor )
 		{
 			DumpFPSChartToStatsLog( TotalTime, DeltaTime, NumFrames );
+#if !UE3_RETAIL_TD
 			DumpFrameTimesToStatsLog( TotalTime, DeltaTime, NumFrames );
+#endif
 
 			DumpFPSChartToHTML( TotalTime, DeltaTime, NumFrames, FALSE );
 			DumpFPSChartToHTML( TotalTime, DeltaTime, NumFrames, TRUE );

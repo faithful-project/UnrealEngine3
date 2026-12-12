@@ -30,7 +30,11 @@ public:
 				for (INT Idx = 0; Idx < Nav->PathList.Num(); Idx++)
 				{
 					UReachSpec* ReachSpec = Nav->PathList(Idx);
-					if( ReachSpec != NULL && !ReachSpec->bDisabled )
+					if (ReachSpec != NULL
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+						&& !ReachSpec->bDisabled
+#endif
+						)
 					{
 						ReachSpec->AddToDebugRenderProxy(this);
 					}
@@ -81,6 +85,10 @@ public:
 //=============================================================================
 // UPathRenderingComponent
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static_assert(sizeof(UPathRenderingComponent) == 0x1c0);
+#endif
+
 IMPLEMENT_CLASS(UPathRenderingComponent);
 
 /**
@@ -104,7 +112,9 @@ void UPathRenderingComponent::UpdateBounds()
 		{
 			UReachSpec* Reach = Nav->PathList(Idx);
 			if(  Reach != NULL &&
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				!Reach->bDisabled &&
+#endif
 				 Reach->Start != NULL &&
 				*Reach->End != NULL )
 			{

@@ -12,7 +12,7 @@ UnWTInterface.cpp: Debugger Interface Interface
 #include "UnWTInterface.h"
 
 #include "PreWindowsApi.h"
-#include <ShellApi.h>
+#include <shellapi.h>
 #include "PostWindowsApi.h"
 
 #define UCSIDE
@@ -402,7 +402,7 @@ void WTInterface::UpdateClassTree()
 	ClassTree.Empty();
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
-		UClass* ParentClass = Cast<UClass>(It->SuperStruct);
+		UClass* ParentClass = It->GetSuperClass();
 		if (ParentClass)
 		{
 			ClassTree.Add( ParentClass, *It );

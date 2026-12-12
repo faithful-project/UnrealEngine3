@@ -11,7 +11,6 @@
 #include "RetailUnrealEdEngine.h"
 #include "ScopedTransaction.h"
 #include "UnAudio.h"
-#include "NativeEditorFixture.inl"
 
 UWorld* SetPlayInEditorWorld(UWorld* PlayWorld)
 {
@@ -189,115 +188,7 @@ void UEditorEngine::StartQueuedPlayMapRequest()
 
 namespace
 {
-void CaptureInitialEditorViewport(UUnrealEdEngine& Editor)
-{
-	static FString CapturePath;
-	static FString InitialMap;
-	static const UBOOL Requested = Parse(appCmdLine(), TEXT("EditorViewportCapture="), CapturePath)
-		&& FFilename(CapturePath).GetExtension() == TEXT("bmp");
-	static UBOOL Captured = FALSE;
-	if (!Requested || Captured || !GWorld || !GWorld->PersistentLevel || GUsingNullRHI)
-		return;
-	const TCHAR* Cmd = appCmdLine();
-	if (!ParseToken(Cmd, InitialMap, FALSE) || GWorld->GetMapName() != FFilename(InitialMap).GetBaseFilename())
-		return;
-	for (INT I = 0; I < Editor.ViewportClients.Num(); ++I)
-	{
-		FEditorLevelViewportClient* View = Editor.ViewportClients(I);
-		if (!View || View->ViewportType != LVT_Perspective || !View->Viewport ||
-			View->GetScene() != GWorld->Scene || !View->Viewport->GetSizeX() || !View->Viewport->GetSizeY())
-			continue;
-		View->ShowFlags = (View->ShowFlags & ~SHOW_ViewMode_Mask) | SHOW_ViewMode_Lit;
-		View->Viewport->Draw();
-		TArray<FColor> Bitmap;
-		const INT Width = View->Viewport->GetSizeX();
-		const INT Height = View->Viewport->GetSizeY();
-		if (View->Viewport->ReadPixels(Bitmap) && Bitmap.Num() == Width * Height)
-		{
-			for (INT Pixel = 1; Pixel < Bitmap.Num(); ++Pixel)
-			{
-				if (Bitmap(Pixel) != Bitmap(0))
-				{
-					Captured = appCreateBitmap(*CapturePath, Width, Height, &Bitmap(0));
-					if (Captured) debugf(TEXT("Editor viewport saved for %s: %s"), *GWorld->GetMapName(), *CapturePath);
-					return;
-				}
-			}
-		}
-		return;
-	}
-}
 
-void TestEditorMap(UUnrealEdEngine& Editor)
-{
-	static UBOOL Initialized = FALSE, Finished = FALSE;
-	static FString Source, Destination, ActorName;
-	if (!Initialized)
-	{
-		Initialized = TRUE;
-		if (!ParseParam(appCmdLine(), TEXT("unattended")) ||
-			!Parse(appCmdLine(), TEXT("EditorTestMap="), Source)) { Finished = TRUE; return; }
-		Parse(appCmdLine(), TEXT("EditorTestSave="), Destination);
-		Parse(appCmdLine(), TEXT("EditorTestActor="), ActorName);
-		if (GFileManager->FileSize(*Source) < 0 || ActorName.Len() == 0 ||
-			(Destination.Len() && GFileManager->FileSize(*Destination) >= 0))
-		{
-			warnf(NAME_Error, TEXT("EditorMapTest: missing input, actor, or nonempty output"));
-			Finished = TRUE; appRequestExit(FALSE); return;
-		}
-		if (!Editor.Exec(*FString::Printf(TEXT("MAP LOAD FILE=\"%s\""), *Source), *GLog))
-		{
-			warnf(NAME_Error, TEXT("EditorMapTest: MAP LOAD rejected %s"), *Source);
-			Finished = TRUE; appRequestExit(FALSE);
-		}
-		return;
-	}
-	if (Finished || !GWorld || !GWorld->PersistentLevel ||
-		GWorld->GetMapName() != FFilename(Source).GetBaseFilename()) return;
-	FEditorLevelViewportClient* Target = NULL;
-	for (INT I = 0; I < Editor.ViewportClients.Num(); ++I)
-	{
-		FEditorLevelViewportClient* View = Editor.ViewportClients(I);
-		if (View && View->ViewportType == LVT_Perspective && View->Viewport &&
-			View->GetScene() == GWorld->Scene && View->Viewport->GetSizeX() && View->Viewport->GetSizeY())
-		{
-			Target = View; break;
-		}
-	}
-	if (!Target || GUsingNullRHI) return;
-	Target->Viewport->Draw();
-	TArray<FColor> Pixels;
-	if (!Target->Viewport->ReadPixels(Pixels) || !Pixels.Num()) return;
-	UBOOL Colored = FALSE;
-	for (INT I = 1; I < Pixels.Num() && !Colored; ++I) Colored = Pixels(I) != Pixels(0);
-	if (!Colored) return;
-	Finished = TRUE;
-	AActor* Chosen = NULL;
-	for (INT I = 0; I < GWorld->PersistentLevel->Actors.Num(); ++I)
-	{
-		AActor* Actor = GWorld->PersistentLevel->Actors(I);
-		if (Actor && Actor->GetName() == ActorName) { Chosen = Actor; break; }
-	}
-	if (!Chosen) { warnf(NAME_Error, TEXT("EditorMapTest: actor not found: %s"), *ActorName); appRequestExit(FALSE); return; }
-	Editor.SelectActor(Chosen, TRUE, Target, TRUE);
-	if (Destination.Len())
-	{
-		Chosen->Modify();
-		Chosen->EditorApplyTranslation(FVector(64.f,0.f,0.f), FALSE, FALSE, FALSE);
-		Chosen->PostEditMove(TRUE);
-		Chosen->MarkPackageDirty();
-		Editor.Exec(*FString::Printf(TEXT("MAP SAVE FILE=\"%s\""), *Destination), *GLog);
-		if (GFileManager->FileSize(*Destination) <= 0)
-		{
-			warnf(NAME_Error,TEXT("EditorMapTest: failed MAP SAVE to %s"),*Destination);
-			appRequestExit(FALSE); return;
-		}
-	}
-	debugf(TEXT("EditorMapTest: actor=%s class=%s location=%.9g,%.9g,%.9g component=%s"), *ActorName,
-		*Chosen->GetClass()->GetPathName(), Chosen->Location.X, Chosen->Location.Y, Chosen->Location.Z,
-		Chosen->CollisionComponent ? *Chosen->CollisionComponent->GetName() : TEXT("None"));
-	appRequestExit(FALSE);
-}
 }
 
 void UEditorEngine::Tick(FLOAT DeltaSeconds)
@@ -422,12 +313,6 @@ void UEditorEngine::Tick(FLOAT DeltaSeconds)
 		{
 			RestoreEditorWorld(EditorWorld);
 		}
-	}
-	TickNativeEditorFixture(*this);
-	if (GUnrealEd == this)
-	{
-		CaptureInitialEditorViewport(*GUnrealEd);
-		TestEditorMap(*GUnrealEd);
 	}
 }
 

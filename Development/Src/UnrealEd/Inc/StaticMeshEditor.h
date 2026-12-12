@@ -14,6 +14,7 @@ struct FVoronoiRegion;
 
 class WxViewportHolder;
 class WxPropertyWindow;
+class WxPropertyWindowHost;
 class WxStaticMeshEditorBar;
 class WxStaticMeshEditMenu;
 class WxGenerateUVsWindow;
@@ -40,7 +41,10 @@ struct FFractureEdInfo
 	UBOOL bNeverSpawnPhysics;
 };
 
-class WxStaticMeshEditor : public WxTrackableFrame, public FSerializableObject, public FDockingParent, public FConvexDecompOptionHook, public FCallbackEventDevice
+class WxStaticMeshEditor : public WxTrackableFrame, public FSerializableObject, public FDockingParent, public FConvexDecompOptionHook
+#if !UE3_RETAIL_TD
+	, public FCallbackEventDevice
+#endif
 {
 	/**The highest LOD level allowed (by design)*/
 	static const INT MaxAllowedLOD = 3;
@@ -49,7 +53,11 @@ public:
 	DECLARE_DYNAMIC_CLASS(WxStaticMeshEditor)
 
 	WxStaticMeshEditor();
-	WxStaticMeshEditor(wxWindow* parent, wxWindowID id, UStaticMesh* InStaticMesh, UBOOL bForceSimplificationWindowVisible);
+#if UE3_RETAIL_TD
+	WxStaticMeshEditor(wxWindow* Parent, wxWindowID Id, UStaticMesh* InStaticMesh);
+#else
+	WxStaticMeshEditor(wxWindow* Parent, wxWindowID Id, UStaticMesh* InStaticMesh, UBOOL bForceSimplificationWindowVisible);
+#endif
 	virtual ~WxStaticMeshEditor();
 
 	/**
@@ -59,9 +67,17 @@ public:
 
 	UStaticMesh* StaticMesh;
 	UBOOL DrawUVOverlay;
-	UINT NumTriangles, NumVertices, NumUVChannels;
+	UINT NumTriangles;
+#if !UE3_RETAIL_TD
+	UINT NumVertices;
+#endif
+	UINT NumUVChannels;
 	WxViewportHolder* ViewportHolder;
+#if UE3_RETAIL_TD
+	WxPropertyWindow* PropertyWindow;
+#else
 	WxPropertyWindowHost* PropertyWindow;
+#endif
 	FStaticMeshEditorViewportClient* ViewportClient;
 	WxStaticMeshEditorBar* ToolBar;
 	WxStaticMeshEditMenu* MenuBar;
@@ -70,7 +86,9 @@ public:
 #if WITH_SIMPLYGON
 	class WxMeshSimplificationWindow* MeshSimplificationWindow;
 #endif // #if WITH_SIMPLYGON
+#if !UE3_RETAIL_TD
 	WxGenerateUVsWindow* GenerateUVsWindow;
+#endif
 
 	INT LightMapCoordinateIndex;
 
@@ -167,7 +185,11 @@ public:
 	void BeginAdjustCore();
 	void AcceptAddCore();
 	void CancelAddCore();
+#if UE3_RETAIL_TD
+	void DoMergeStaticMesh(UStaticMesh* OtherMesh, const FVector& InOffset, FLOAT InScale, const FVector& InScale3D);
+#else
 	void DoMergeStaticMesh(UStaticMesh* OtherMesh, const FVector& InOffset, const FRotator& InRotation, FLOAT InScale, const FVector& InScale3D);
+#endif
 
 	/** Change the selected chunk. */
 	void AddChunkToSelection(INT NewChunkIndex);
@@ -193,7 +215,9 @@ public:
 	virtual void Serialize(FArchive& Ar);
 
 	/** Handle callback events. */
+#if !UE3_RETAIL_TD
 	void Send( ECallbackEventType InType );
+#endif
 
 protected:
 	/**
@@ -292,9 +316,10 @@ private:
 	void OnGenerateUVs( wxCommandEvent& In );
 	/** Event for importing an LOD */
 	void OnImportMeshLOD( wxCommandEvent& In );
-	/** Updates NumTriangles, NumVertices, NumOpenEdges, NumDoubleSidedShadowTriangles and NumUVChannels for the given LOD */
+	/** Updates the displayed statistics for the selected LOD. */
 	void UpdateLODStats(INT CurrentLOD);
 
+#if !UE3_RETAIL_TD
 	/** Event for exporting the light map channel of a static mesh to an intermediate file for Max/Maya */
 	void OnExportLightmapMesh( wxCommandEvent& In, UBOOL IsFBX );
 	/** Event for importing the light map channel to a static mesh from an intermediate file from Max/Maya */
@@ -308,10 +333,13 @@ private:
 	void OnImportLightmapMeshFBX( wxCommandEvent& In );
 #endif // WITH_FBX
 
+#endif
 	void OnChangeMesh( wxCommandEvent& In );
 
+#if !UE3_RETAIL_TD
 	/** Event for removing zero triangle elements from the static mesh */
 	void OnRemoveZeroTriangleElements( wxCommandEvent& In );
+#endif
 
 	/*
 	*Displays a file dialog and tests for single selection (no empty or multi file selections).

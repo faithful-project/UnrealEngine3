@@ -6,6 +6,8 @@
 #ifndef __FACTORIES_H__
 #define __FACTORIES_H__
 
+class UFbxImportUI;
+
 class UTexture2DFactoryNew : public UFactory
 {
 	DECLARE_CLASS_INTRINSIC(UTexture2DFactoryNew,UFactory,CLASS_CollapseCategories|0,UnrealEd)
@@ -137,13 +139,7 @@ public:
 	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,EObjectFlags Flags,UObject* Context,FFeedbackContext* Warn);
 };
 
-class UTerrainLayerSetupFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainLayerSetupFactory,UFactory,CLASS_CollapseCategories,UnrealEd);
-	UTerrainLayerSetupFactory();
-	void StaticConstructor();
-	UObject* FactoryCreateText(UClass* InClass, UObject* InParent, FName InName, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-};
+#include "UnEdTerrainFactories.h"
 
 class UTerrainLayerSetupFactoryNew : public UFactory
 {
@@ -159,33 +155,7 @@ public:
 	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,EObjectFlags Flags,UObject* Context,FFeedbackContext* Warn);
 };
 
-class UClassFactoryUC : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UClassFactoryUC,UFactory,0,UnrealEd)
-	UClassFactoryUC();
-	UObject* FactoryCreateText( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	static const TCHAR* const ProcessedFileExtension;
-	static const TCHAR* const ProcessedFileDirectory;
-	static const TCHAR* const ExportPostProcessedParameter;
-	static const TCHAR* const SuppressPreprocessorParameter;
-
-private:
-	/**
-	 * Parses the text specified for a collection of comma-delimited class names, surrounded by parenthesis, using the specified keyword.
-	 *
-	 * @param	InputText				pointer to the text buffer to parse; will be advanced past the text that was parsed.
-	 * @param	GroupName				the group name to parse (i.e. DependsOn, Implements, Inherits, etc.)
-	 * @param	out_ParsedClassNames	receives the list of class names that were parsed.
-	 *
-	 * @return	TRUE if the group name specified was found and entries were added to the list
-	 */
-	UBOOL ParseDependentClassGroup( const TCHAR*& InputText, const TCHAR* const GroupName, TArray<FName>& out_ParsedClassNames );
-};
+#include "UClassFactoryUC.h"
 
 class ULevelFactory : public UFactory
 {
@@ -211,57 +181,9 @@ class UPackageFactory : public UFactory
 	UObject* FactoryCreateText( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
 };
 
-class UPolysFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UPolysFactory,UFactory,0,UnrealEd)
-	UPolysFactory();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateText( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
-};
+#include "UnEdBrushFactories.h"
 
-class UModelFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UModelFactory,UFactory,0,UnrealEd)
-	UModelFactory();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateText( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
-};
-
-class UStaticMeshFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UStaticMeshFactory,UFactory,0,UnrealEd)
-	INT	Pitch,
-		Roll,
-		Yaw;
-	UBOOL bOneConvexPerUCXObject;
-	UBOOL bSingleSmoothGroupSingleTangent;
-	// Whether or not to replace vertex colors with ones from the imported file.
-	UBOOL bReplaceVertexColors;
-
-	UStaticMeshFactory();
-	void StaticConstructor();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateText( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn );
-
-	/**
-	 *	Initializes the given staticmesh from the SMData text block supplied.
-	 *	The SMData text block is assumed to have been generated by the UStaticMeshExporterT3D.
-	 *
-	 */
-	UBOOL InitializeFromT3DSMDataText(UStaticMesh* InStaticMesh, const FString& Text, FFeedbackContext* Warn );
-};
+#include "StaticMeshFactory.h"
 
 class UReimportStaticMeshFactory : public UStaticMeshFactory, FReimportHandler
 {
@@ -342,6 +264,9 @@ public:
 	virtual UBOOL Reimport( UObject* Obj );
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "../../Editor/Inc/SkeletalMeshFactory.h"
+#else
 class USkeletalMeshFactory : public UFactory
 {
 	DECLARE_CLASS_INTRINSIC(USkeletalMeshFactory,UFactory,0,UnrealEd)	
@@ -356,6 +281,7 @@ class USkeletalMeshFactory : public UFactory
 	void InitializeIntrinsicPropertyValues();
 	UObject* FactoryCreateBinary( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn );
 };
+#endif
 
 /**
  * Factory for re-importing skeletal meshes
@@ -543,18 +469,7 @@ class USoundClassFactory : public UFactory
 	UObject* FactoryCreateNew( UClass* InClass, UObject* InParent, FName InName, EObjectFlags Flags, UObject* Context, FFeedbackContext* Warn );
 };
 
-class UFonixFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC( UFonixFactory, UFactory, 0, UnrealEd )
-	UFonixFactory( void );
-	void StaticConstructor( void );
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues( void );
-	UObject* FactoryCreateNew( UClass* InClass, UObject* InParent, FName InName, EObjectFlags Flags, UObject* Context, FFeedbackContext* Warn );
-};
+#include "UnEdFonixFactory.h"
 
 class ULensFlareFactoryNew : public UFactory
 {
@@ -716,51 +631,7 @@ class UTextureMovieFactory : public UFactory
 	UObject* FactoryCreateBinary( UClass* Class, UObject* InParent, FName Name, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn );
 };
 
-/** 
- * Factory that creates TextureRenderTarget objects
- */
-class UTextureRenderTargetFactoryNew : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTextureRenderTargetFactoryNew,UFactory,0,UnrealEd);
-
-	/** width of new texture */
-	INT		Width;
-	/** height of new texture */
-	INT		Height;
-	/** surface format of new texture */
-	BYTE	Format;
-	
-	UTextureRenderTargetFactoryNew();
-	void StaticConstructor();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,EObjectFlags Flags,UObject* Context,FFeedbackContext* Warn);
-};
-
-/** 
- * Factory that creates TextureRenderTargetCube objects
- */
-class UTextureRenderTargetCubeFactoryNew : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTextureRenderTargetCubeFactoryNew,UFactory,0,UnrealEd);
-
-	/** width of new texture */
-	INT		Width;
-	/** surface format of new texture */
-	BYTE	Format;
-	
-	UTextureRenderTargetCubeFactoryNew();
-	void StaticConstructor();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,EObjectFlags Flags,UObject* Context,FFeedbackContext* Warn);
-};
+#include "UnEdTextureFactories.h"
 
 class UTextureFactory : public UFactory
 {
@@ -1003,7 +874,14 @@ public:
 
 class USequenceFactory : public UFactory
 {
+#if UE3_RETAIL_TD
+	DECLARE_BASE_CLASS(USequenceFactory, UFactory, CLASS_None, CASTCLASS_None, Editor)
+	DECLARE_SERIALIZER_AND_DTOR(USequenceFactory)
+	enum { IsIntrinsic = 0 };
+	DECLARE_INTRINSIC_CONSTRUCTOR(USequenceFactory)
+#else
 	DECLARE_CLASS_INTRINSIC(USequenceFactory,UFactory,0,UnrealEd);
+#endif
 	USequenceFactory();
 	/**
 	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
@@ -1029,84 +907,6 @@ class ULinkedObjectFactory : public UFactory
 	
 	
 };
-
-struct	FNoiseParameter;
-struct	FFilterLimit;
-class	UTerrainLayerSetup;
-struct	FTerrainFilteredMaterial;
-struct	FTerrainDecorationInstance;
-struct	FTerrainDecoration;
-struct	FTerrainDecoLayer;
-struct	FTerrainLayer;
-class	UTerrainHeightMapFactory;
-struct	FAlphaMap;
-
-class UTerrainFactory : public UFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainFactory, UFactory, 0, UnrealEd);
-	UTerrainFactory();
-	/**
-	 * Initializes property values for intrinsic classes.  It is called immediately after the class default object
-	 * is initialized against its archetype, but before any objects of this class are created.
-	 */
-	void InitializeIntrinsicPropertyValues();
-	UObject* FactoryCreateText(UClass* InClass, UObject* InParent, FName InName, EObjectFlags Flags, UObject* Context, const TCHAR* Type, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-
-	TMap<AActor*,FString>*	ActorMap;
-
-	UBOOL	ParseNoiseParameter(FNoiseParameter* Noise, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseFilterLimit(FFilterLimit* Limit, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseLayerSetupMaterial(ATerrain* Terrain, UTerrainLayerSetup& Setup, FTerrainFilteredMaterial& Material, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseLayerSetup(ATerrain* Terrain, FTerrainLayer& Layer, UTerrainLayerSetup& Setup, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseLayer(ATerrain* Terrain, FTerrainLayer& Layer, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseLayerData(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseDecorationInstace(ATerrain* Terrain, FTerrainDecorationInstance& Instance, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseDecoration(ATerrain* Terrain, FTerrainDecoration& Decoration, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseDecoLayer(ATerrain* Terrain, FTerrainDecoLayer& DecoLayer, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseDecoLayerData(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseAlphaMap(FAlphaMap& AlphaMap, INT Count, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-	UBOOL	ParseAlphaMapData(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn);
-
-	static	UTerrainHeightMapFactory*	GetHeightMapImporter(const TCHAR* FactoryName);
-};
-
-class UTerrainHeightMapFactory : public UObject
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapFactory, UObject,CLASS_Abstract|0,UnrealEd);
-	UTerrainHeightMapFactory();
-	void StaticConstructor();
-	virtual UBOOL ImportHeightDataFromText(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-	virtual UBOOL ImportHeightDataFromBinary(ATerrain* Terrain, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-};
-
-class UTerrainHeightMapFactoryTextT3D : public UTerrainHeightMapFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapFactoryTextT3D, UTerrainHeightMapFactory, 0,UnrealEd);
-	UTerrainHeightMapFactoryTextT3D();
-	void StaticConstructor();
-	virtual UBOOL ImportHeightDataFromText(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-};
-
-class UTerrainHeightMapFactoryG16BMP : public UTerrainHeightMapFactory
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapFactoryG16BMP, UTerrainHeightMapFactory, 0,UnrealEd);
-	UTerrainHeightMapFactoryG16BMP();
-	void StaticConstructor();
-	virtual UBOOL ImportHeightDataFromFile(ATerrain* Terrain, const TCHAR* FileName, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-	virtual UBOOL ImportHeightDataFromBinary(ATerrain* Terrain, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-	virtual UBOOL ImportLayerDataFromFile(ATerrain* Terrain, FTerrainLayer* Layer, const TCHAR* FileName, FFeedbackContext* Warn);
-	virtual UBOOL ImportLayerDataFromBinary(ATerrain* Terrain, FTerrainLayer* Layer, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn);
-};
-
-class UTerrainHeightMapFactoryG16BMPT3D : public UTerrainHeightMapFactoryG16BMP
-{
-	DECLARE_CLASS_INTRINSIC(UTerrainHeightMapFactoryG16BMPT3D, UTerrainHeightMapFactoryG16BMP, 0,UnrealEd);
-	UTerrainHeightMapFactoryG16BMPT3D();
-	void StaticConstructor();
-	virtual UBOOL ImportHeightDataFromText(ATerrain* Terrain, const TCHAR*& Buffer, const TCHAR* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-	virtual UBOOL ImportHeightDataFromBinary(ATerrain* Terrain, const BYTE*& Buffer, const BYTE* BufferEnd, FFeedbackContext* Warn, UBOOL bGenerateTerrainFromHeightMap = false);
-};
-
 
 /** morph target import error codes */
 enum EMorphImportError
@@ -1201,6 +1001,7 @@ public:
 
 };
 
+#if !UE3_RETAIL_TD
 class USpeedTreeFactory : public UFactory
 {
 	DECLARE_CLASS_INTRINSIC(USpeedTreeFactory, UFactory, 0, UnrealEd)
@@ -1220,6 +1021,8 @@ class USpeedTreeFactory : public UFactory
 		FFeedbackContext* Warn);
 };
 
+#endif
+
 /** TemplateMapMetadataFactory factory */
 class UTemplateMapMetadataFactory : public UFactory
 {
@@ -1234,33 +1037,7 @@ public:
 	UObject* FactoryCreateNew(UClass* Class,UObject* InParent,FName Name,EObjectFlags Flags,UObject* Context,FFeedbackContext* Warn);
 };
 
-#pragma pack(push,1)
-
-struct FTGAFileHeader
-{
-	BYTE IdFieldLength;
-	BYTE ColorMapType;
-	BYTE ImageTypeCode;		// 2 for uncompressed RGB format
-	WORD ColorMapOrigin;
-	WORD ColorMapLength;
-	BYTE ColorMapEntrySize;
-	WORD XOrigin;
-	WORD YOrigin;
-	WORD Width;
-	WORD Height;
-	BYTE BitsPerPixel;
-	BYTE ImageDescriptor;
-	friend FArchive& operator<<( FArchive& Ar, FTGAFileHeader& H )
-	{
-		Ar << H.IdFieldLength << H.ColorMapType << H.ImageTypeCode;
-		Ar << H.ColorMapOrigin << H.ColorMapLength << H.ColorMapEntrySize;
-		Ar << H.XOrigin << H.YOrigin << H.Width << H.Height << H.BitsPerPixel;
-		Ar << H.ImageDescriptor;
-		return Ar;
-	}
-};
-
-#pragma pack(pop)
+#include "EditorImageClasses.h"
 
 /**
  * This helper allows to decompress TGA data in a pre-allocated memory block.

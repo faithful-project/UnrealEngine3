@@ -6,77 +6,20 @@
 #ifndef _INC_EDITOR_COMMANDLETS
 #define _INC_EDITOR_COMMANDLETS
 
-BEGIN_COMMANDLET(AnalyzeScript,UnrealEd)
-	static UFunction* FindSuperFunction(UFunction* evilFunc);
-END_COMMANDLET
+#include "AnalyzeScriptCommandlet.h"
+
+#if UE3_RETAIL_TD
+#define UE3_EDITOR_UTILITY_PACKAGE Editor
+#else
+#define UE3_EDITOR_UTILITY_PACKAGE UnrealEd
+#endif
 
 BEGIN_COMMANDLET(AnalyzeContent,UnrealEd)
 	void StaticInitialize();
 END_COMMANDLET
 
 
-/**
- * Contains stats about a single resource in a package file.
- */
-struct FObjectResourceStat
-{
-	/** the complete path name for this resource */
-	INT ResourceNameIndex;
-
-	/** the name of the class for this resource */
-	FName ClassName;
-
-	/** the size of this resource, on disk */
-	INT ResourceSize;
-
-	/** Standard Constructor */
-	FObjectResourceStat( FName InClassName, const FString& InResourceName, INT InResourceSize );
-
-	/** Copy constructor */
-	FObjectResourceStat( const FObjectResourceStat& Other )
-	{
-		ResourceNameIndex = Other.ResourceNameIndex;
-		ClassName = Other.ClassName;
-		ResourceSize = Other.ResourceSize;
-	}
-};
-
-/**
- * A mapping of class name to the resource stats for objects of that class
- */
-class FClassResourceMap : public TMultiMap<FName,FObjectResourceStat>
-{
-};
-
-struct FPackageResourceStat
-{
-	/** the name of the package this struct contains resource stats for */
-	FName				PackageName;
-
-	/** the filename of the package; will be different from PackageName if this package is one of the loc packages */
-	FName				PackageFilename;
-
-	/** the map of 'Class name' to 'object resources of that class' for this package */
-	FClassResourceMap	PackageResources;
-
-	/**
-	 * Constructor
-	 */
-	FPackageResourceStat( FName InPackageName )
-	: PackageName(InPackageName)
-	{ }
-
-	/**
-	 * Creates a new resource stat using the specified parameters.
-	 *
-	 * @param	ResourceClassName	the name of the class for the resource
-	 * @param	ResourcePathName	the complete path name for the resource
-	 * @param	ResourceSize		the size on disk for the resource
-	 *
-	 * @return	a pointer to the FObjectResourceStat that was added
-	 */
-	struct FObjectResourceStat* AddResourceStat( FName ResourceClassName, const FString& ResourcePathName, INT ResourceSize );
-};
+#include "AnalyzeCookedContentCommandlet.h"
 
 struct FKismetResourceStat
 {
@@ -100,128 +43,7 @@ struct FKismetResourceStat
 typedef TMap<FName,FKismetResourceStat> KismetResourceMap;
 
 
-enum EReportOutputType
-{
-	/** write the results to the log only */
-	OUTPUTTYPE_Log,
-
-	/** write the results to a CSV file */
-	OUTPUTTYPE_CSV,
-
-	/** write the results to an XML file (not implemented) */
-	OUTPUTTYPE_XML,
-};
-
-/**
- * Generates various types of reports for the list of resources collected by the AnalyzeCookedContent commandlet.  Each derived version of this struct
- * generates a different type of report.
- */
-struct FResourceStatReporter
-{
-	EReportOutputType OutputType;
-
-	/**
-	 * Creates a report using the specified stats.  The type of report created depends on the reporter type.
-	 *
-	 * @param	ResourceStats	the list of resource stats to create a report for.
-	 *
-	 * @return	TRUE if the report was created successfully; FALSE otherwise.
-	 */
-	virtual UBOOL CreateReport( const TArray<struct FPackageResourceStat>& ResourceStats )=0;
-
-	/** Constructor */
-	FResourceStatReporter()
-	: OutputType(OUTPUTTYPE_Log)
-	{}
-
-	/** Destructor */
-	virtual ~FResourceStatReporter()
-	{}
-};
-
-/**
- * This reporter generates a report on the disk-space taken by each asset type.
- */
-struct FResourceStatReporter_TotalMemoryPerAsset : public FResourceStatReporter
-{
-	/**
-	 * Creates a report using the specified stats.  The type of report created depends on the reporter type.
-	 *
-	 * @param	ResourceStats	the list of resource stats to create a report for.
-	 *
-	 * @return	TRUE if the report was created successfully; FALSE otherwise.
-	 */
-	virtual UBOOL CreateReport( const TArray<struct FPackageResourceStat>& ResourceStats );
-};
-
-/**
- * This reporter generates a report which displays objects which are duplicated into more than one package.
- */
-struct FResourceStatReporter_AssetDuplication : public FResourceStatReporter
-{
-	/**
-	 * Creates a report using the specified stats.  The type of report created depends on the reporter type.
-	 *
-	 * @param	ResourceStats	the list of resource stats to create a report for.
-	 *
-	 * @return	TRUE if the report was created successfully; FALSE otherwise.
-	 */
-	virtual UBOOL CreateReport( const TArray<struct FPackageResourceStat>& ResourceStats );
-};
-
-struct FResourceDiskSize
-{
-	FString ClassName;
-	QWORD TotalSize;
-
-	/** Default constructor */
-	FResourceDiskSize( FName InClassName )
-	: ClassName(InClassName.ToString()), TotalSize(0)
-	{}
-
-	/** Copy constructor */
-	FResourceDiskSize( const FResourceDiskSize& Other )
-	{
-		ClassName = Other.ClassName;
-		TotalSize = Other.TotalSize;
-	}
-};
-
-BEGIN_COMMANDLET(AnalyzeCookedContent,UnrealEd)
-
-	/**
-	 * the list of packages to process
-	 */
-	TArray<FFilename> CookedPackageNames;
-
-	/**
-	 * the class, path name, and size on disk for all resources
-	 */
-	TArray<struct FPackageResourceStat> PackageResourceStats;
-
-	/**
-	 * Builds the list of package names to load
-	 */
-	void Init();
-
-	/**
-	 * Loads each package and adds stats for its exports to the main list of stats
-	 */
-	void AssembleResourceStats();
-
-	/**
-	 * Determines which report type is desired based on the command-line parameters specified and creates the appropriate reporter.
-	 *
-	 * @param	Params	the command-line parameters passed to Main
-	 *
-	 * @return	a pointer to a reporter which generates output in the desired format, or NULL if no valid report type was specified.
-	 */
-	struct FResourceStatReporter* CreateReporter( const FString& Params );
-
-END_COMMANDLET
-
-BEGIN_COMMANDLET(AnalyzeCookedPackages,UnrealEd)
-END_COMMANDLET
+#include "AnalyzeCookedPackagesCommandlet.h"
 
 BEGIN_COMMANDLET(MineCookedPackages,UnrealEd)
 END_COMMANDLET
@@ -229,85 +51,10 @@ END_COMMANDLET
 BEGIN_COMMANDLET(CheckForSimplifiedMeshes,UnrealEd)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(AnalyzeFallbackMaterials,UnrealEd)
-/**
-* Encapsulates gathered stats for a particular UMaterial object.
-*/
-struct FMaterialStats
-{
-	/**
-	* Stringifies gathered stats for generated fallbacks in CSV format.
-	*
-	* @return comma separated list of stats
-	*/
-	FString GeneratedFallbackToCSV() const;
-
-	/**
-	* Stringifies gathered stats for manually specified fallbacks with errors in CSV format.
-	*
-	* @return comma separated list of stats
-	*/
-	FString FallbackErrorsToCSV() const;
-
-	/**
-	* Returns a Generated Fallback header row for CSV
-	*
-	* @return comma separated header row
-	*/
-	static FString GetGeneratedFallbackCSVHeaderRow();
-
-	/**
-	* Returns a Fallback Error header row for CSV
-	*
-	* @return comma separated header row
-	*/
-	static FString GetFallbackErrorsCSVHeaderRow();
-
-	/** Resource type.																*/
-	FString ResourceType;
-	/** Resource name.																*/
-	FString ResourceName;
-	/** Whether resource is referenced by script.									*/
-	UBOOL bIsReferencedByScript;
-	/** Compile errors from trying to cache the material's shaders.					*/
-	TArray<FString> CompileErrors;
-};
-
-/**
-* Retrieves/ creates material stats associated with passed in material.
-*
-* @warning: returns pointer into TMap, only valid till next time Set is called
-*
-* @param	Material	Material to retrieve/ create material stats for
-* @return	pointer to material stats associated with material
-*/
-FMaterialStats* GetMaterialStats( UMaterial* Material );
-
-/**
-* Handles encountered object, routing to various sub handlers.
-*
-* @param	Object			Object to handle
-* @param	LevelPackage	Currently loaded level package, can be NULL if not a level
-* @param	bIsScriptReferenced Whether object is handled because there is a script reference
-*/
-void HandleObject( UObject* Object, UPackage* LevelPackage, UBOOL bIsScriptReferenced );
-
-/**
-* Handles gathering stats for passed in material.
-*
-* @param Material		Material to gather stats for
-* @param LevelPackage	Currently loaded level package, can be NULL if not a level
-* @param bIsScriptReferenced Whether object is handled because there is a script reference
-*/
-void HandleMaterial( UMaterial* Material, UPackage* LevelPackage, UBOOL bIsScriptReferenced );
-
-/** Mapping from a fully qualified resource string (including type) to material stats info.									*/
-TMap<FString,FMaterialStats> ResourceNameToMaterialStats;
-END_COMMANDLET
+#include "AnalyzeFallbackMaterialsCommandlet.h"
 
 
-BEGIN_COMMANDLET(BatchExport,UnrealEd)
-END_COMMANDLET
+#include "BatchExportCommandlet.h"
 
 BEGIN_COMMANDLET(ExportLoc,UnrealEd)
 END_COMMANDLET
@@ -546,7 +293,11 @@ BEGIN_COMMANDLET(FindEmitterModuleLODErrors,UnrealEd)
 	void CheckPackageForModuleLODErrors( const FFilename& Filename, UBOOL bFixup );
 END_COMMANDLET
 
+#if UE3_RETAIL_TD
+BEGIN_COMMANDLET(FixupRedirects,Editor)
+#else
 BEGIN_COMMANDLET(FixupRedirects,UnrealEd)
+#endif
 	/**
 	 * Allows commandlets to override the default behavior and create a custom engine class for the commandlet. If
 	 * the commandlet implements this function, it should fully initialize the UEngine object as well.  Commandlets
@@ -749,7 +500,7 @@ BEGIN_CHILD_COMMANDLET(ChangePrefabSequenceClass, ResavePackages, UnrealEd)
 
 END_CHILD_COMMANDLET
 
-BEGIN_COMMANDLET(ScaleAudioVolume,UnrealEd)
+BEGIN_COMMANDLET(ScaleAudioVolume,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 /** Forward declaration of config cache class... */
@@ -1781,7 +1532,7 @@ BEGIN_COMMANDLET(DumpShaders, UnrealEd)
 	TArray<EShaderPlatform> ShaderPlatforms;
 END_COMMANDLET
 
-BEGIN_COMMANDLET(TestCompression,UnrealEd)
+BEGIN_COMMANDLET(TestCompression,UE3_EDITOR_UTILITY_PACKAGE)
 	/**
 	 * Run a compression/decompress test with the given package and compression options
 	 *
@@ -1793,7 +1544,7 @@ BEGIN_COMMANDLET(TestCompression,UnrealEd)
 	void RunTest(const FFilename& PackageName, ECompressionFlags Flags, DWORD& UncompressedSize, DWORD& CompressedSize);
 END_COMMANDLET
 
-BEGIN_COMMANDLET(StripSource,UnrealEd)
+BEGIN_COMMANDLET(StripSource,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(MergePackages,UnrealEd)
@@ -1803,181 +1554,13 @@ BEGIN_COMMANDLET(MergeConflictingPackages,UnrealEd)
 	void MergeConflicting(UObject* From, UObject* To, TMap<UObject*, UObject*>& Matches);
 END_COMMANDLET
 
-//====================================================================
-// UDiffPackagesCommandlet and helper structs
-//====================================================================
+#include "DiffPackagesCommandlet.h"
 
-/**
- * The different types of comparison differences that can exist between packages.
- */
-enum EObjectDiff
-{
-	/** no difference */
-	OD_None,
-
-	/** the object exist in the first package only */
-	OD_AOnly,
-
-	/** the object exists in the second package only */
-	OD_BOnly,
-
-	/** (three-way merges) the value has been changed from the ancestor package, but the new value is identical in the two packages being compared */
-	OD_ABSame,
-
-	/** @todo */
-	OD_ABConflict,
-
-	/** @todo */
-	OD_Invalid,
-};
-
-/**
- * Contains an object and the object's path name.
- */
-struct FObjectReference
-{
-	UObject* Object;
-	FString ObjectPathName;
-
-	FObjectReference( UObject* InObject )
-	: Object(InObject)
-	{
-		if ( Object != NULL )
-		{
-			ObjectPathName = Object->GetPathName();
-		}
-	}
-};
-
-
-/**
- * Represents a single top-level object along with all its subobjects.
- */
-struct FObjectGraph
-{
-	/**
-	 * The list of objects in this object graph.  The first element is always the root object.
-	 */
-	TArray<struct FObjectReference> Objects;
-
-	/**
-	 * Constructor
-	 *
-	 * @param	RootObject			the top-level object for this object graph
-	 * @param	PackageIndex		the index [into the Packages array] for the package that this object graph belongs to
-	 * @param	ObjectsToIgnore		optional list of objects to not include in this object graph, even if they are contained within RootObject
-	 */
-	FObjectGraph( UObject* RootObject, INT PackageIndex, TArray<struct FObjectComparison>* ObjectsToIgnore=NULL);
-
-	/**
-	 * Returns the root of this object graph.
-	 */
-	inline UObject* GetRootObject() const { return Objects(0).Object; }
-};
-
-/**
- * Contains the natively serialized property data for a single UObject.
- */
-struct FNativePropertyData 
-{
-	/** the object that this property data is for */
-	UObject*				Object;
-
-	/** the raw bytes corresponding to this object's natively serialized property data */
-	TArray<BYTE>			PropertyData;
-
-	/** the property names and textual representations of this object's natively serialized data */
-	TMap<FString,FString>	PropertyText;
-
-	/** Constructor */
-	FNativePropertyData( UObject* InObject );
-
-	/**
-	 * Changes the UObject associated with this native property data container and re-initializes the
-	 * PropertyData and PropertyText members
-	 */
-	void SetObject( UObject* NewObject );
-
-	/** Comparison operators */
-	inline UBOOL operator==( const FNativePropertyData& Other ) const
-	{
-		return ((Object == NULL) == (Other.Object == NULL)) && PropertyData == Other.PropertyData && LegacyCompareEqual(PropertyText,Other.PropertyText);
-	}
-	inline UBOOL operator!=( const FNativePropertyData& Other ) const
-	{
-		return ((Object == NULL) != (Other.Object == NULL)) || PropertyData != Other.PropertyData || LegacyCompareNotEqual(PropertyText,Other.PropertyText);
-	}
-
-	/** bool operator */
-	inline operator UBOOL() const
-	{
-		return PropertyData.Num() || PropertyText.Num();
-	}
-};
-
-BEGIN_COMMANDLET(DiffPackages,UnrealEd)
-
-	/**
-	 * Parses the command-line and loads the packages being compared.
-	 *
-	 * @param	Parms	the full command-line used to invoke this commandlet
-	 *
-	 * @return	TRUE if all parameters were parsed successfully; FALSE if any of the specified packages couldn't be loaded
-	 *			or the parameters were otherwise invalid.
-	 */
-	UBOOL Initialize( const TCHAR* Parms );
-
-	/**
-	 * Generates object graphs for the specified object and its corresponding objects in all packages being diffed.
-	 *
-	 * @param	RootObject			the object to generate the object comparison for
-	 * @param	out_Comparison		the object graphs for the specified object for each package being diffed
-	 * @param	ObjectsToIgnore		if specified, this list will be passed to the FObjectGraphs created for this comparison; this will prevent those object graphs from containing
-	 *								these objects.  Useful when generating an object comparison for package-root type objects, such as levels, worlds, etc. to prevent their comparison's
-	 *								object graphs from containing all objects in the level/world
-	 *
-	 * @return	TRUE if RootObject was found in any of the packages being compared.
-	 */
-	UBOOL GenerateObjectComparison( UObject* RootObject, struct FObjectComparison& out_Comparison, TArray<struct FObjectComparison>* ObjectsToIgnore=NULL );
-	UBOOL ProcessDiff(struct FObjectComparison& Diff);
-
-	EObjectDiff DiffObjects(UObject* ObjA, UObject* ObjB, UObject* ObjAncestor, struct FObjectComparison& PropDiffs);
-
-	/**
-	 * Copies the raw property values for the natively serialized properties of the specified object into the output var.
-	 *
-	 * @param	Object	the object to load values for
-	 * @param	out_NativePropertyData	receives the raw bytes corresponding to Object's natively serialized property values.
-	 */
-	static void LoadNativePropertyData( UObject* Object, TArray<BYTE>& out_NativePropertyData );
-
-	/**
-	 * Compares the natively serialized property values for the specified objects by comparing the non-script serialized portion of each object's data as it
-	 * is on disk.  If a different is detected, gives each object the chance to generate a textual representation of its natively serialized property values
-	 * that will be displayed to the user in the final comparison report.
-	 *
-	 * @param	ObjA		the object from the first package being compared.  Can be NULL if both ObjB and ObjAncestor are valid, which indicates that this object
-	 *						doesn't exist in the first package.
-	 * @param	ObjB		the object from the second package being compared.  Can be NULL if both ObjA and ObjAncestor are valid, which indicates that this object
-	 *						doesn't exist in the second package.
-	 * @param	ObjAncestor	the object from the optional common base package.  Can only be NULL if both ObjA and ObjB are valid, which indicates that this is either
-	 *						a two-comparison (if NumPackages == 2) or the object was added to both packages (if NumPackages == 3)
-	 * @param	PropertyValueComparisons	contains the results for all property values that were different so far; for any native property values which are determined
-	 *										to be different, new entries will be added to the ObjectComparison's list of PropDiffs.
-	 *
-	 * @return	The cumulative comparison result type for a comparison of all natively serialized property values.
-	 */
-	EObjectDiff CompareNativePropertyValues( UObject* ObjA, UObject* ObjB, UObject* ObjAncestor, struct FObjectComparison& PropertyValueComparisons );
-
-	UBOOL bDiffNonEditProps;
-	UBOOL bDiffAllProps;
-
-	UPackage* Packages[3];
-	FString PackageFilenames[3];
-	INT NumPackages;
-END_COMMANDLET
-
+#if UE3_RETAIL_TD
+BEGIN_COMMANDLET(Make,Editor)
+#else
 BEGIN_COMMANDLET(Make,UnrealEd)
+#endif
 	/**
 	 * Allows commandlets to override the default behavior and create a custom engine class for the commandlet. If
 	 * the commandlet implements this function, it should fully initialize the UEngine object as well.  Commandlets
@@ -1987,7 +1570,9 @@ BEGIN_COMMANDLET(Make,UnrealEd)
 	/**
 	 * Builds a text manifest of the class hierarchy to be used instead of loading all editor packages at start up
 	 */
+#if !UE3_RETAIL_TD
 	UBOOL BuildManifest(void);
+#endif
 
 	/**
 	 * Deletes all dependent .u files.  Given an index into the EditPackages array, deletes the .u files corresponding to
@@ -2116,7 +1701,7 @@ END_COMMANDLET
 BEGIN_COMMANDLET(ExamineOuters,UnrealEd)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(ListCorruptedComponents,UnrealEd)
+BEGIN_COMMANDLET(ListCorruptedComponents,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(FindSoundCuesWithMissingGroups,UnrealEd)
@@ -2160,7 +1745,7 @@ END_COMMANDLET
 
 
 /** lists all content referenced in the default properties of script classes */
-BEGIN_COMMANDLET(ListScriptReferencedContent,UnrealEd)
+BEGIN_COMMANDLET(ListScriptReferencedContent,UE3_EDITOR_UTILITY_PACKAGE)
 	/** processes a value found by ListReferencedContent(), possibly recursing for inline objects
 	 * @param Value the object to be processed
 	 * @param Property the property where Value was found (for a dynamic array, this is the Inner property)
@@ -2180,7 +1765,7 @@ END_COMMANDLET
 BEGIN_COMMANDLET(FixAmbiguousMaterialParameters,UnrealEd)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(TestWordWrap,UnrealEd)
+BEGIN_COMMANDLET(TestWordWrap,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(SetMaterialUsage,UnrealEd)
@@ -2189,7 +1774,7 @@ END_COMMANDLET
 BEGIN_COMMANDLET(SetPackageFlags,UnrealEd)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(PIEToNormal,UnrealEd)
+BEGIN_COMMANDLET(PIEToNormal,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(UT3MapStats,UnrealEd)
@@ -2332,7 +1917,7 @@ END_COMMANDLET
 BEGIN_COMMANDLET(PerformTerrainMaterialDump,UnrealEd)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(ListLoopingEmitters,UnrealEd)
+BEGIN_COMMANDLET(ListLoopingEmitters,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(SoundClassInfo,UnrealEd)
@@ -2482,10 +2067,10 @@ BEGIN_COMMANDLET(ContentComparison,UnrealEd)
 END_COMMANDLET
 
 
-BEGIN_COMMANDLET(ListPSysFixedBoundSetting,UnrealEd)
+BEGIN_COMMANDLET(ListPSysFixedBoundSetting,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
-BEGIN_COMMANDLET(ListEmittersUsingModule,UnrealEd)
+BEGIN_COMMANDLET(ListEmittersUsingModule,UE3_EDITOR_UTILITY_PACKAGE)
 END_COMMANDLET
 
 BEGIN_COMMANDLET(ReplaceActor,UnrealEd)
@@ -4641,5 +4226,7 @@ END_COMMANDLET
 
 BEGIN_COMMANDLET(ReplaceMaterial,UnrealEd)
 END_COMMANDLET
+
+#undef UE3_EDITOR_UTILITY_PACKAGE
 
 #endif

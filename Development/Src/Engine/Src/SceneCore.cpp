@@ -65,6 +65,43 @@ DWORD FLightPrimitiveInteraction::GetMemoryPoolSize()
 	return GLightPrimitiveInteractionAllocator.GetAllocatedSize();
 }
 
+#if UE3_RETAIL_TD
+FModulatedShadowInteraction::FModulatedShadowInteraction(FLightSceneInfo* Light, FPrimitiveSceneInfo* InPrimitive)
+	: Primitive(InPrimitive)
+	, PrevReceiverLink(&Light->ModulatedShadowReceivers)
+	, NextReceiver(*PrevReceiverLink)
+	, PrevShadowLink(&Primitive->ModulatedShadows)
+	, NextShadow(*PrevShadowLink)
+{
+	if (NextReceiver)
+	{
+		NextReceiver->PrevReceiverLink = &NextReceiver;
+	}
+	*PrevReceiverLink = this;
+
+	if (NextShadow)
+	{
+		NextShadow->PrevShadowLink = &NextShadow;
+	}
+	*PrevShadowLink = this;
+}
+
+FModulatedShadowInteraction::~FModulatedShadowInteraction()
+{
+	if (NextReceiver)
+	{
+		NextReceiver->PrevReceiverLink = PrevReceiverLink;
+	}
+	*PrevReceiverLink = NextReceiver;
+
+	if (NextShadow)
+	{
+		NextShadow->PrevShadowLink = PrevShadowLink;
+	}
+	*PrevShadowLink = NextShadow;
+}
+#endif
+
 void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimitiveSceneInfo* PrimitiveSceneInfo)
 {
 	// Attach the light to the primitive's static meshes.
@@ -76,6 +113,7 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 	check(PrimitiveSceneInfo->Proxy);
 	PrimitiveSceneInfo->Proxy->GetLightRelevance(LightSceneInfo, bDynamic, bRelevant, bLightMapped);
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Special case handling for movable actors with precomputed lighting interacting with static lights that are active
 	// during gameplay, like e.g. toggleable ones. The intention for precomputing lighting on moving objects is that
 	// other 'static' lights won't affect them so we remove those interactions.
@@ -91,13 +129,22 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 		// If all that is the case, don't create the interaction.
 		bRelevant = FALSE;
 	}
+#endif
 
 	if( bRelevant )
 	{
+#if UE3_RETAIL_TD
+		for (INT ElementIndex = 0; ElementIndex < PrimitiveSceneInfo->StaticMeshes.Num(); ++ElementIndex)
+		{
+			FMeshLightingDrawingPolicyFactory::AddStaticMesh(
+				PrimitiveSceneInfo->Scene, &PrimitiveSceneInfo->StaticMeshes(ElementIndex), LightSceneInfo);
+		}
+#endif
 		// Create the light interaction.
 		FLightPrimitiveInteraction* Interaction = new FLightPrimitiveInteraction(LightSceneInfo,PrimitiveSceneInfo,bDynamic,bLightMapped);
 
-#if !CONSOLE
+#if !CONSOLE && !UE3_RETAIL_TD
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		if (GIsEditor)
 		{
 			// Treat the light as completely unbuilt if it has more unbuilt interactions than the threshold.
@@ -108,6 +155,7 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 				LightSceneInfo->bPrecomputedLightingIsValid = FALSE;
 			}
 		}
+#endif
 
 		if (!PrimitiveSceneInfo->Proxy->IsHiddenGame() && IsDominantLightType(LightSceneInfo->LightType))
 		{
@@ -122,6 +170,7 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 		// Attach the light to the primitive.
 		LightSceneInfo->AttachPrimitive(*Interaction);
 
+#if !UE3_RETAIL_TD
 		if (Interaction->ShouldAddStaticMeshesToLightingDrawLists())
 		{
 			// Attach the light to the primitive's static meshes.
@@ -148,8 +197,10 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 				}
 			}
 		}
+#endif
 	}
 
+#if !UE3_RETAIL_TD
 	// Add the mesh to the shadow depth draw list if any whole scene shadows are active,
 	// Or if we are in the editor, because a whole scene shadow may be activated past this point for previewing unbuilt lighting.
 	// Moved outside of the bRelevant check to match the functionality of AddToDrawLists, which disregards light relevance for whole scene shadow lights
@@ -165,6 +216,7 @@ void FLightPrimitiveInteraction::Create(FLightSceneInfo* LightSceneInfo,FPrimiti
 			}
 		}
 	}
+#endif
 }
 
 void FLightPrimitiveInteraction::Destroy(FLightPrimitiveInteraction* LightPrimitiveInteraction)
@@ -172,6 +224,7 @@ void FLightPrimitiveInteraction::Destroy(FLightPrimitiveInteraction* LightPrimit
 	delete LightPrimitiveInteraction;
 }
 
+#if !UE3_RETAIL_TD
 /** Returns TRUE if the primitive's static meshes should be added to the light's static draw lists. */
 UBOOL FLightPrimitiveInteraction::ShouldAddStaticMeshesToLightingDrawLists() const
 {
@@ -185,6 +238,7 @@ UBOOL FLightPrimitiveInteraction::ShouldAddStaticMeshesToLightingDrawLists() con
 		// This happens if a light environment is applied to a static mesh, because the DLE directional light is set as DynamicLightSceneInfo
 		|| !bIsDominantLight && PrimitiveSceneInfo->DynamicLightSceneInfo != LightSceneInfo;
 }
+#endif
 
 #if !FINAL_RELEASE
 static TArray<FString> UnbuiltInteractionsLightLog;
@@ -208,16 +262,50 @@ FLightPrimitiveInteraction::FLightPrimitiveInteraction(
 	UBOOL bInLightMapped
 	):
 	ModShadowStartFadeOutPercent(1.0f),
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	ModShadowStartFadeInPercent(0.0f),
+#else
 	// Disable the fade in, as there is currently a one frame pop and moving the shadow between DPG's is not handled.
 	ModShadowStartFadeInPercent(1.0f),
+#endif
 	LightId(InLightSceneInfo->Id),
 	LightSceneInfo(InLightSceneInfo),
 	PrimitiveSceneInfo(InPrimitiveSceneInfo),
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	bCastsShadowVolume(FALSE),
+	bCastsProjectedShadow(FALSE),
+#endif
 	bLightMapped(bInLightMapped),
 	bIsDynamic(bInIsDynamic),
 	bUncachedStaticLighting(FALSE),
 	bNeedsLightRenderingPass(FALSE)
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	bCastShadow = PrimitiveSceneInfo->bStaticShadowing
+		? LightSceneInfo->bCastStaticShadow && PrimitiveSceneInfo->bCastStaticShadow
+		: LightSceneInfo->bCastDynamicShadow && PrimitiveSceneInfo->bCastDynamicShadow;
+	if (bCastShadow && bIsDynamic)
+	{
+		if (PrimitiveSceneInfo->bStaticShadowing)
+		{
+			bUncachedStaticLighting = LightSceneInfo->bStaticShadowing && PrimitiveSceneInfo->bCastStaticShadow;
+			bCastsShadowVolume = bUncachedStaticLighting || PrimitiveSceneInfo->bCastDynamicShadow;
+		}
+		else
+		{
+			bCastsShadowVolume = !LightSceneInfo->bProjectedShadows && PrimitiveSceneInfo->bCastDynamicShadow;
+			bCastsProjectedShadow = !bCastsShadowVolume;
+		}
+	}
+	if (bUncachedStaticLighting)
+	{
+		appInterlockedIncrement(&PrimitiveSceneInfo->Scene->NumUncachedStaticLightingInteractions);
+	}
+	if (bCastsShadowVolume)
+	{
+		++LightSceneInfo->NumShadowVolumeInteractions;
+	}
+#else
 	// Determine whether this light-primitive interaction produces a shadow.
 	if(PrimitiveSceneInfo->bStaticShadowing)
 	{
@@ -296,6 +384,7 @@ FLightPrimitiveInteraction::FLightPrimitiveInteraction(
 			}
 		}
 	}
+#endif
 #endif
 
 #if USE_MASSIVE_LOD
@@ -444,7 +533,20 @@ FLightPrimitiveInteraction::~FLightPrimitiveInteraction()
 {
 	check(IsInRenderingThread());
 
-#if !FINAL_RELEASE
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (PrimitiveSceneInfo->Proxy)
+	{
+		PrimitiveSceneInfo->Proxy->OnDetachLight(LightSceneInfo);
+	}
+	if (bUncachedStaticLighting)
+	{
+		appInterlockedDecrement(&PrimitiveSceneInfo->Scene->NumUncachedStaticLightingInteractions);
+	}
+	if (bCastsShadowVolume)
+	{
+		--LightSceneInfo->NumShadowVolumeInteractions;
+	}
+#elif !FINAL_RELEASE
 	// Update the game thread's counter of number of uncached static lighting interactions.
 	if(bUncachedStaticLighting)
 	{
@@ -453,7 +555,7 @@ FLightPrimitiveInteraction::~FLightPrimitiveInteraction()
 	}
 #endif
 
-#if !CONSOLE
+#if !CONSOLE && !UE3_RETAIL_TD
 	if (!PrimitiveSceneInfo->Proxy->IsHiddenGame() && IsDominantLightType(LightSceneInfo->LightType))
 	{
 		checkSlow(PrimitiveSceneInfo->NumAffectingDominantLights > 0);
@@ -610,6 +712,28 @@ void FStaticMesh::UnlinkDrawList(FStaticMesh::FDrawListElementLink* Link)
 
 void FStaticMesh::AddToDrawLists(FScene* Scene)
 {
+#if UE3_RETAIL_TD
+	if (Scene->RequiresHitProxies())
+	{
+		FHitProxyDrawingPolicyFactory::AddStaticMesh(Scene, this);
+	}
+	if (!IsTranslucent())
+	{
+		if (DepthPriorityGroup == SDPG_World)
+		{
+			FDepthDrawingPolicyFactory::AddStaticMesh(Scene, this);
+			if (!PrimitiveSceneInfo->bStaticShadowing)
+			{
+				FVelocityDrawingPolicyFactory::AddStaticMesh(Scene, this);
+			}
+		}
+		FBasePassOpaqueDrawingPolicyFactory::AddStaticMesh(Scene, this);
+	}
+	for (FLightPrimitiveInteraction* Interaction = PrimitiveSceneInfo->LightList; Interaction; Interaction = Interaction->GetNextLight())
+	{
+		FMeshLightingDrawingPolicyFactory::AddStaticMesh(Scene, this, Interaction->GetLight());
+	}
+#else
 	if ( !GIsRHIInitialized )
 	{
 		return;
@@ -685,6 +809,7 @@ void FStaticMesh::AddToDrawLists(FScene* Scene)
 			}
 		}
 	}
+#endif
 }
 
 void FStaticMesh::RemoveFromDrawLists()
@@ -699,7 +824,7 @@ void FStaticMesh::RemoveFromDrawLists()
 		check(DrawListLinks.Num() == OriginalNumLinks - 1);
 		if(DrawListLinks.Num())
 		{
-			check(DrawListLinks(0) != Link);
+			check(DrawListLinks(0).GetReference() != Link);
 		}
 	}
 }

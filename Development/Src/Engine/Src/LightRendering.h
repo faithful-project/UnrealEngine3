@@ -444,7 +444,9 @@ protected:
 	{
 		LightTypePolicy::VertexParametersType::Bind(Initializer.ParameterMap);
 		ShadowingTypePolicy::VertexParametersType::Bind(Initializer.ParameterMap);
+#if !UE3_RETAIL_TD
 		MaterialParameters.Bind(Initializer.ParameterMap);
+#endif
 	}
 
 	static void ModifyCompilationEnvironment(EShaderPlatform Platform, FShaderCompilerEnvironment& OutEnvironment)
@@ -468,22 +470,29 @@ public:
 		LightTypePolicy::VertexParametersType::Serialize(Ar);
 		ShadowingTypePolicy::VertexParametersType::Serialize(Ar);
 		bShaderHasOutdatedParameters |= Ar << VertexFactoryParameters;
+#if !UE3_RETAIL_TD
 		Ar << MaterialParameters;
+#endif
 		return bShaderHasOutdatedParameters;
 	}
 
 	void SetParameters(const FMaterialRenderProxy* MaterialRenderProxy,const FMaterial& MaterialResource,const FVertexFactory* VertexFactory,const FSceneView& View)
 	{
 		VertexFactoryParameters.Set(this,VertexFactory,View);
+#if !UE3_RETAIL_TD
 		FMaterialRenderContext MaterialRenderContext(MaterialRenderProxy, MaterialResource, View.Family->CurrentWorldTime, View.Family->CurrentRealTime, &View);
 		MaterialParameters.Set(this,MaterialRenderContext);
+#endif
 	}
 	void SetMesh(const FPrimitiveSceneInfo* PrimitiveSceneInfo,const FMeshBatch& Mesh,INT BatchElementIndex,const FSceneView& View)
 	{
 		VertexFactoryParameters.SetMesh(this,Mesh,BatchElementIndex,View);
+#if !UE3_RETAIL_TD
 		MaterialParameters.SetMesh(this,PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
+#endif
 	}
 
+#if !UE3_RETAIL_TD
 	virtual UBOOL IsUniformExpressionSetValid(const FUniformExpressionSet& UniformExpressionSet) const 
 	{ 
 		return MaterialParameters.IsUniformExpressionSetValid(UniformExpressionSet); 
@@ -492,9 +501,10 @@ public:
 private:
 
 	FMaterialVertexShaderParameters MaterialParameters;
+#endif
 };
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 
 /**
  * The domain shader used to draw the effect of a light on a mesh.
@@ -561,7 +571,11 @@ protected:
  */
 template<typename LightTypePolicy,typename ShadowingTypePolicy>
 class TLightPixelShader :
+#if UE3_RETAIL_TD
+	public FShader,
+#else
 	public FMeshMaterialPixelShader,
+#endif
 	public LightTypePolicy::PixelParametersType,
 	public ShadowingTypePolicy::PixelParametersType
 {
@@ -593,13 +607,23 @@ public:
 	TLightPixelShader() {}
 
 	TLightPixelShader(const ShaderMetaType::CompiledShaderInitializerType& Initializer):
+#if UE3_RETAIL_TD
+		FShader(Initializer)
+#else
 		FMeshMaterialPixelShader(Initializer)
+#endif
 	{
 		LightTypePolicy::PixelParametersType::Bind(Initializer.ParameterMap);
 		ShadowingTypePolicy::PixelParametersType::Bind(Initializer.ParameterMap);
+#if UE3_RETAIL_TD
+		MaterialParameters.BindRetail(Initializer.ParameterMap);
+#else
 		MaterialParameters.Bind(Initializer.ParameterMap);
+#endif
 		LightAttenuationTextureParameter.Bind(Initializer.ParameterMap,TEXT("LightAttenuationTexture"),TRUE);
+#if !UE3_RETAIL_TD
 		ForwardShadowingParameters.Bind(Initializer.ParameterMap);
+#endif
 	}
 
 	void SetParameters(
@@ -610,11 +634,15 @@ public:
 		UBOOL bReceiveDynamicShadows,
 		UBOOL bUseTranslucencyLightAttenuation)
 	{
+#if !UE3_RETAIL_TD
 		VertexFactoryParameters.Set(this, VertexFactory, *View);
+#endif
 		FMaterialRenderContext MaterialRenderContext(MaterialRenderProxy, MaterialResource, View->Family->CurrentWorldTime, View->Family->CurrentRealTime, View);
 		MaterialParameters.Set(this,MaterialRenderContext);
 
+#if !UE3_RETAIL_TD
 		ForwardShadowingParameters.SetReceiveShadows(this, bReceiveDynamicShadows);
+#endif
 
 		if(LightAttenuationTextureParameter.IsBound())
 		{
@@ -622,7 +650,11 @@ public:
 				GetPixelShader(),
 				LightAttenuationTextureParameter,
 				TStaticSamplerState<SF_Point,AM_Wrap,AM_Wrap,AM_Wrap>::GetRHI(),
+#if UE3_RETAIL_TD
+				GSceneRenderTargets.GetEffectiveLightAttenuationTexture(TRUE, TRUE)
+#else
 				bUseTranslucencyLightAttenuation ? (const FTextureRHIRef&)GSceneRenderTargets.GetTranslucencyDominantLightAttenuationTexture() : GSceneRenderTargets.GetEffectiveLightAttenuationTexture(TRUE, TRUE)
+#endif
 				);
 		}
 	}
@@ -637,20 +669,28 @@ public:
 		UBOOL bOverrideDynamicShadowsOnTranslucency,
 		UBOOL bBackFace)
 	{
+#if !UE3_RETAIL_TD
 		VertexFactoryParameters.SetMesh(this,Mesh,BatchElementIndex,View);
+#endif
 		MaterialParameters.SetMesh(this,PrimitiveSceneInfo,Mesh,BatchElementIndex,View,bBackFace);
+#if !UE3_RETAIL_TD
 		ForwardShadowingParameters.Set(View, this, bOverrideDynamicShadowsOnTranslucency, TranslucentPreShadowInfo);
+#endif
 	}
 
 	virtual UBOOL Serialize(FArchive& Ar)
 	{
 		UBOOL bShaderHasOutdatedParameters = FShader::Serialize(Ar);
+#if !UE3_RETAIL_TD
 		bShaderHasOutdatedParameters |= Ar << VertexFactoryParameters;
+#endif
 		LightTypePolicy::PixelParametersType::Serialize(Ar);
 		ShadowingTypePolicy::PixelParametersType::Serialize(Ar);
 		Ar << MaterialParameters;
 		Ar << LightAttenuationTextureParameter;
+#if !UE3_RETAIL_TD
 		ForwardShadowingParameters.Serialize(Ar);
+#endif
 		return bShaderHasOutdatedParameters;
 	}
 
@@ -662,11 +702,13 @@ public:
 private:
 	FMaterialPixelShaderParameters MaterialParameters;
 	FShaderResourceParameter LightAttenuationTextureParameter;
+#if !UE3_RETAIL_TD
 	FForwardShadowingShaderParameters ForwardShadowingParameters;
+#endif
 };
 
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 
 	#define IMPLEMENT_LIGHTSHADOWING_SHADER_TYPE_TESSELLATION(LightPolicyType,HullShaderFilename,DomainShaderFilename,ShadowingPolicyType,MinPackageVersion,MinLicenseePackageVersion) \
 		typedef TLightHullShader<LightPolicyType,ShadowingPolicyType> TLightHullShader##LightPolicyType##ShadowingPolicyType; \
@@ -765,6 +807,35 @@ private:
 	IMPLEMENT_LIGHTSHADOWING_SHADER_TYPE(LightPolicyType,VertexShaderFilename,VertexShaderFilename,VertexShaderFilename,PixelShaderFilename,FSignedDistanceFieldShadowTexturePolicy,Max((UINT)VER_ONEPASS_TRANSLUCENCY_LIGHTING,(UINT)MinPackageVersion),MinLicenseePackageVersion) \
 	IMPLEMENT_LIGHTSHADOWING_SHADER_TYPE(LightPolicyType,VertexShaderFilename,VertexShaderFilename,VertexShaderFilename,PixelShaderFilename,FShadowVertexBufferPolicy,Max((UINT)VER_ONEPASS_TRANSLUCENCY_LIGHTING,(UINT)MinPackageVersion),MinLicenseePackageVersion)
 
+#if UE3_RETAIL_TD
+
+#define IMPLEMENT_RETAIL_LIGHT_VS(Policy, StaticShadowPolicy, Source) \
+	template<> \
+	TLightVertexShader<Policy, StaticShadowPolicy>::ShaderMetaType TLightVertexShader<Policy, StaticShadowPolicy>::StaticType( \
+		TEXT("TLightVertexShader" #Policy #StaticShadowPolicy), Source, TEXT("Main"), SF_Vertex, VER_DIFFUSEPOWER_DEFAULT, 40, \
+		TLightVertexShader<Policy, StaticShadowPolicy>::ConstructSerializedInstance, \
+		TLightVertexShader<Policy, StaticShadowPolicy>::ConstructCompiledInstance, \
+		TLightVertexShader<Policy, StaticShadowPolicy>::ModifyCompilationEnvironment, \
+		TLightVertexShader<Policy, StaticShadowPolicy>::ShouldCache);
+
+#define IMPLEMENT_RETAIL_LIGHT_PS(Policy, StaticShadowPolicy, Source) \
+	template<> \
+	TLightPixelShader<Policy, StaticShadowPolicy>::ShaderMetaType TLightPixelShader<Policy, StaticShadowPolicy>::StaticType( \
+		TEXT("TLightPixelShader" #Policy #StaticShadowPolicy), Source, TEXT("Main"), SF_Pixel, VER_DIFFUSEPOWER_DEFAULT, 40, \
+		TLightPixelShader<Policy, StaticShadowPolicy>::ConstructSerializedInstance, \
+		TLightPixelShader<Policy, StaticShadowPolicy>::ConstructCompiledInstance, \
+		TLightPixelShader<Policy, StaticShadowPolicy>::ModifyCompilationEnvironment, \
+		TLightPixelShader<Policy, StaticShadowPolicy>::ShouldCache);
+
+#define IMPLEMENT_LIGHT_SHADER_TYPE(Policy, VertexShaderFilename, PixelShaderFilename, MinPackageVersion, MinLicenseePackageVersion) \
+	IMPLEMENT_RETAIL_LIGHT_VS(Policy, FNoStaticShadowingPolicy, VertexShaderFilename) \
+	IMPLEMENT_RETAIL_LIGHT_PS(Policy, FNoStaticShadowingPolicy, PixelShaderFilename) \
+	IMPLEMENT_RETAIL_LIGHT_VS(Policy, FShadowTexturePolicy, VertexShaderFilename) \
+	IMPLEMENT_RETAIL_LIGHT_PS(Policy, FShadowTexturePolicy, PixelShaderFilename) \
+	IMPLEMENT_RETAIL_LIGHT_VS(Policy, FShadowVertexBufferPolicy, VertexShaderFilename) \
+	IMPLEMENT_RETAIL_LIGHT_PS(Policy, FShadowVertexBufferPolicy, PixelShaderFilename)
+
+#else
 #define IMPLEMENT_LIGHT_SHADER_TYPE(LightPolicyType,VertexShaderFilename,PixelShaderFilename,MinPackageVersion,MinLicenseePackageVersion) \
 	IMPLEMENT_SHADOWLESS_LIGHT_SHADER_TYPE(LightPolicyType,VertexShaderFilename,PixelShaderFilename,MinPackageVersion,MinLicenseePackageVersion) \
 	IMPLEMENT_LIGHT_UNIFORMPCF_SHADER_TYPE(LightPolicyType,TEXT("HardwarePCFMain"),F4SampleHwPCF,Max((UINT)VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,(UINT)MinPackageVersion),MinLicenseePackageVersion) \
@@ -780,7 +851,8 @@ private:
 	IMPLEMENT_LIGHT_BPCF_SHADER_TYPE(LightPolicyType,TEXT("Fetch4Main"),FHighQualityFetch4PCF,MinPackageVersion,MinLicenseePackageVersion) \
 	IMPLEMENT_LIGHT_BPCF_SHADER_TYPE(LightPolicyType,TEXT("Main"),FLowQualityManualPCF,Max((UINT)VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,(UINT)MinPackageVersion),MinLicenseePackageVersion) \
 	IMPLEMENT_LIGHT_BPCF_SHADER_TYPE(LightPolicyType,TEXT("Main"),FMediumQualityManualPCF,Max((UINT)VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,(UINT)MinPackageVersion),MinLicenseePackageVersion) \
-	IMPLEMENT_LIGHT_BPCF_SHADER_TYPE(LightPolicyType,TEXT("Main"),FHighQualityManualPCF,Max((UINT)VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,(UINT)MinPackageVersion),MinLicenseePackageVersion) \
+	IMPLEMENT_LIGHT_BPCF_SHADER_TYPE(LightPolicyType,TEXT("Main"),FHighQualityManualPCF,Max((UINT)VER_CONTENT_RESAVE_AUGUST_2007_QA_BUILD,(UINT)MinPackageVersion),MinLicenseePackageVersion)
+#endif
 
 /**
  * A drawing policy factory for the lighting drawing policy.
@@ -824,7 +896,7 @@ public:
 
 	typedef TLightVertexShader<LightPolicyType,ShadowPolicyType> VertexShaderType;
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 	typedef TLightHullShader<LightPolicyType,ShadowPolicyType> HullShaderType;
 	typedef TLightDomainShader<LightPolicyType,ShadowPolicyType> DomainShaderType;
 #endif
@@ -835,7 +907,7 @@ public:
 	{
 		// Find the shaders used to render this material/vertexfactory/light combination.
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 		HullShader = NULL;
 		DomainShader = NULL;
 
@@ -899,7 +971,7 @@ public:
 		return FMeshDrawingPolicy::Matches(Other) &&
 			VertexShader == Other.VertexShader &&
 			PixelShader == Other.PixelShader &&
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 			HullShader == Other.HullShader &&
 			DomainShader == Other.DomainShader &&
 #endif
@@ -925,15 +997,17 @@ public:
 #endif
 		{
 			PixelShader->SetMesh(PrimitiveSceneInfo,Mesh,BatchElementIndex,View,bReceiveDynamicShadows,TranslucentPreShadowInfo,bOverrideDynamicShadowsOnTranslucency,bBackFace);
+#if !UE3_RETAIL_TD
 			// Apply the light function's disabled brightness setting if it is disabled due to show flags,
 			// So that the light will be the right overall brightness even though the light function is disabled.
 			const UBOOL bApplyLightFunctionDisabledBrightness = Light->LightFunction && !(View.Family->ShowFlags & SHOW_DynamicShadows);
 			PixelShader->SetLightMesh(PixelShader,PrimitiveSceneInfo,Light,bApplyLightFunctionDisabledBrightness);
+#endif
 		}
 
 		VertexShader->SetMesh(PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 		if(HullShader && DomainShader)
 		{
 			HullShader->SetMesh(PrimitiveSceneInfo,Mesh,BatchElementIndex,View);
@@ -966,7 +1040,7 @@ public:
 		VertexShader->SetParameters(MaterialRenderProxy,*MaterialResource,VertexFactory,*View);
 		VertexShader->SetLight(VertexShader->GetVertexShader(),Light,View);
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 		if(HullShader && DomainShader)
 		{
 			HullShader->SetParameters(MaterialRenderProxy,*View);
@@ -1007,7 +1081,7 @@ public:
 
 		FBoundShaderStateRHIRef BoundShaderState;
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 		BoundShaderState = RHICreateBoundShaderStateD3D11(
 			VertexDeclaration, 
 			StreamStrides, 
@@ -1028,7 +1102,7 @@ public:
 	{
 		COMPAREDRAWINGPOLICYMEMBERS(VertexShader);
 		COMPAREDRAWINGPOLICYMEMBERS(PixelShader);
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 		COMPAREDRAWINGPOLICYMEMBERS(HullShader);
 		COMPAREDRAWINGPOLICYMEMBERS(DomainShader);
 #endif
@@ -1049,7 +1123,7 @@ protected:
 	VertexShaderType* VertexShader;
 	PixelShaderType* PixelShader;
 
-#if WITH_D3D11_TESSELLATION
+#if WITH_D3D11_TESSELLATION && !UE3_RETAIL_TD
 	HullShaderType* HullShader;
 	DomainShaderType* DomainShader;
 #endif
@@ -1080,15 +1154,21 @@ UBOOL DrawLitDynamicMesh(
 	}
 
 	const UBOOL bRenderShaderComplexity = (View.Family->ShowFlags & SHOW_ShaderComplexity) != 0;
-	// Only allow receiving dynamic shadows from non-dominant lights or from dominant lights
-	// When bUseAsOccluder == TRUE, to emulate the behavior when doing one pass dominant lighting, and when bAcceptsDynamicDominantLightShadows == TRUE.
+#if UE3_RETAIL_TD
+	const UBOOL bReceiveDynamicShadows = PrimitiveSceneInfo &&
+		(!bTranslucent || bUseTranslucencyLightAttenuation || TranslucentPreShadowInfo != NULL);
+	const UBOOL bOverrideDynamicShadowsOnTranslucency = FALSE;
+#else
 	UBOOL bReceiveDynamicShadows = FALSE;
 	if (PrimitiveSceneInfo)
 	{	
 		bReceiveDynamicShadows = bTranslucent && (bUseTranslucencyLightAttenuation || TranslucentPreShadowInfo || !PrimitiveSceneInfo->bAllowDynamicShadowsOnTranslucency && PrimitiveSceneInfo->bTranslucencyShadowed)
-			|| !bTranslucent && (!IsDominantLightType(LightSceneInfo->LightType) || PrimitiveSceneInfo->bUseAsOccluder && PrimitiveSceneInfo->bAcceptsDynamicDominantLightShadows);
+			|| !bTranslucent
+				&& (!IsDominantLightType(LightSceneInfo->LightType) || PrimitiveSceneInfo->bUseAsOccluder && PrimitiveSceneInfo->bAcceptsDynamicDominantLightShadows)
+			;
 	}
 	const UBOOL bOverrideDynamicShadowsOnTranslucency = bTranslucent && !PrimitiveSceneInfo->bAllowDynamicShadowsOnTranslucency && PrimitiveSceneInfo->bTranslucencyShadowed;
+#endif
 
 	const FMaterial& MaterialResource = *Mesh.MaterialRenderProxy->GetMaterial();
 
@@ -1096,6 +1176,9 @@ UBOOL DrawLitDynamicMesh(
 	switch(CachedInteraction.GetType())
 	{
 	case LIT_CachedShadowMap1D:
+#if UE3_RETAIL_TD
+		if constexpr (LightPolicyType::ShouldCacheStaticLightingShaders())
+#endif
 		{
 			TMeshLightingDrawingPolicy<FShadowVertexBufferPolicy,LightPolicyType> DrawingPolicy(
 				Mesh.VertexFactory,
@@ -1117,7 +1200,13 @@ UBOOL DrawLitDynamicMesh(
 			}
 			return TRUE;
 		}
+#if UE3_RETAIL_TD
+		return FALSE;
+#endif
 	case LIT_CachedShadowMap2D:
+#if UE3_RETAIL_TD
+		if constexpr (LightPolicyType::ShouldCacheStaticLightingShaders())
+#endif
 		{
 			TMeshLightingDrawingPolicy<FShadowTexturePolicy,LightPolicyType> DrawingPolicy(
 				Mesh.VertexFactory,
@@ -1149,6 +1238,10 @@ UBOOL DrawLitDynamicMesh(
 			}
 			return TRUE;
 		}
+#if UE3_RETAIL_TD
+		return FALSE;
+#endif
+#if !UE3_RETAIL_TD
 	case LIT_CachedSignedDistanceFieldShadowMap2D:
 		{
 			checkSlow(!GOnePassDominantLight);
@@ -1184,6 +1277,7 @@ UBOOL DrawLitDynamicMesh(
 			}
 			return TRUE;
 		}
+#endif
 	case LIT_Uncached:
 		{
 			TMeshLightingDrawingPolicy<FNoStaticShadowingPolicy,LightPolicyType> DrawingPolicy(
@@ -1229,7 +1323,9 @@ public:
 		UBOOL bDirty = FALSE;
 		bDirty |= NoStaticShadowingDrawList[DrawType].DrawVisible(View,StaticMeshVisibilityMap);
 		bDirty |= ShadowTextureDrawList[DrawType].DrawVisible(View,StaticMeshVisibilityMap);
+#if !UE3_RETAIL_TD
 		bDirty |= SignedDistanceFieldShadowTextureDrawList[DrawType].DrawVisible(View,StaticMeshVisibilityMap);
+#endif
 		bDirty |= ShadowVertexBufferDrawList[DrawType].DrawVisible(View,StaticMeshVisibilityMap);
 		return bDirty;
 	}
@@ -1244,16 +1340,20 @@ public:
 		}
 
 		ELightPassDrawListType DrawType = ELightPass_Default;
+#if !UE3_RETAIL_TD
 		if( Mesh->IsDecal() )
 		{	
 			// handle decal case by adding to the decal lightinfo draw lists
 			DrawType = ELightPass_Decals;
 		}
+#endif
 
-		// Only allow receiving dynamic shadows from non-dominant lights or from dominant lights
-		// When bUseAsOccluder == TRUE, to emulate the behavior when doing one pass dominant lighting, and when bAcceptsDynamicDominantLightShadows == TRUE.
-		const UBOOL bReceiveDynamicShadows = !IsDominantLightType(LightSceneInfo->LightType) 
+#if UE3_RETAIL_TD
+		const UBOOL bReceiveDynamicShadows = TRUE;
+#else
+		const UBOOL bReceiveDynamicShadows = !IsDominantLightType(LightSceneInfo->LightType)
 			|| (Mesh->PrimitiveSceneInfo ? Mesh->PrimitiveSceneInfo->bUseAsOccluder && Mesh->PrimitiveSceneInfo->bAcceptsDynamicDominantLightShadows : FALSE);
+#endif
 
 		const FMaterial& MaterialResource = *Mesh->MaterialRenderProxy->GetMaterial();
 
@@ -1261,6 +1361,9 @@ public:
 		switch(CachedInteraction.GetType())
 		{
 		case LIT_CachedShadowMap1D:
+#if UE3_RETAIL_TD
+			if constexpr (LightPolicyType::ShouldCacheStaticLightingShaders())
+#endif
 			{
 				ShadowVertexBufferDrawList[DrawType].AddMesh(
 					Mesh,
@@ -1274,9 +1377,12 @@ public:
 						bReceiveDynamicShadows
 						)
 					);
-				break;
 			}
+			break;
 		case LIT_CachedShadowMap2D:
+#if UE3_RETAIL_TD
+			if constexpr (LightPolicyType::ShouldCacheStaticLightingShaders())
+#endif
 			{
 				ShadowTextureDrawList[DrawType].AddMesh(
 					Mesh,
@@ -1293,8 +1399,9 @@ public:
 						bReceiveDynamicShadows
 						)
 					);
-				break;
 			}
+			break;
+#if !UE3_RETAIL_TD
 		case LIT_CachedSignedDistanceFieldShadowMap2D:
 			{
 				checkSlow(!GOnePassDominantLight);
@@ -1317,6 +1424,7 @@ public:
 					);
 				break;
 			}
+#endif
 		case LIT_Uncached:
 			{
 				NoStaticShadowingDrawList[DrawType].AddMesh(
@@ -1348,7 +1456,9 @@ public:
 		{
 			NoStaticShadowingDrawList[PassIndex].RemoveAllMeshes();
 			ShadowTextureDrawList[PassIndex].RemoveAllMeshes();
+#if !UE3_RETAIL_TD
 			SignedDistanceFieldShadowTextureDrawList[PassIndex].RemoveAllMeshes();
+#endif
 			ShadowVertexBufferDrawList[PassIndex].RemoveAllMeshes();
 		}
 	}
@@ -1369,7 +1479,9 @@ public:
 private:
 	TStaticMeshDrawList<TMeshLightingDrawingPolicy<FNoStaticShadowingPolicy,LightPolicyType> > NoStaticShadowingDrawList[ELightPass_MAX];
 	TStaticMeshDrawList<TMeshLightingDrawingPolicy<FShadowTexturePolicy,LightPolicyType> > ShadowTextureDrawList[ELightPass_MAX];
+#if !UE3_RETAIL_TD
 	TStaticMeshDrawList<TMeshLightingDrawingPolicy<FSignedDistanceFieldShadowTexturePolicy,LightPolicyType> > SignedDistanceFieldShadowTextureDrawList[ELightPass_MAX];
+#endif
 	TStaticMeshDrawList<TMeshLightingDrawingPolicy<FShadowVertexBufferPolicy,LightPolicyType> > ShadowVertexBufferDrawList[ELightPass_MAX];
 };
 

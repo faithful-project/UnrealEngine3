@@ -283,6 +283,20 @@ static void CreateBackupCopy(TCHAR* Filename)
 	}
 }
 
+// Fatal reporting can run while the allocator is locked. Use the registered
+// category literals rather than converting an FName to an allocated FString.
+static const TCHAR* GetFatalLogCategory(EName Event)
+{
+	switch (Event)
+	{
+#define REGISTER_NAME(Index, Name) case static_cast<EName>(Index): return TEXT(#Name);
+#include "UnNames.h"
+#undef REGISTER_NAME
+	default:
+		return TEXT("Invalid");
+	}
+}
+
 /**
  * Serializes the passed in data unless the current event is suppressed.
  *
@@ -396,7 +410,7 @@ void FOutputDeviceFile::Serialize( const TCHAR* Data, enum EName Event )
 						LogAr->Serialize( ACh, Len );
 					}
 
-					appStrcat(Ch,*FName::SafeString(Event));
+					appStrcat(Ch,GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event));
 					appStrcat(Ch,TEXT(": "));
 					for( i=0; Ch[i]; i++ )
 					{
@@ -426,7 +440,7 @@ void FOutputDeviceFile::Serialize( const TCHAR* Data, enum EName Event )
 #else
 				if (!bSuppressEventTag)
 				{
-					WriteRaw( *FName::SafeString(Event) );
+					WriteRaw( GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event) );
 					WriteRaw( TEXT(": ") );
 				}
 				WriteRaw( Data );
@@ -530,11 +544,11 @@ void FOutputDeviceDebug::Serialize( const TCHAR* Data, enum EName Event )
 			{
 				if(GPrintLogTimes)
 				{
-					appOutputDebugStringf(TEXT("[%07.2f] %s: %s%s"), appSeconds() - GStartTime, *FName::SafeString(Event), Data, LINE_TERMINATOR);
+					appOutputDebugStringf(TEXT("[%07.2f] %s: %s%s"), appSeconds() - GStartTime, GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event), Data, LINE_TERMINATOR);
 				}
 				else
 				{
-					appOutputDebugStringf(TEXT("%s: %s%s"),*FName::SafeString(Event), Data, LINE_TERMINATOR);
+					appOutputDebugStringf(TEXT("%s: %s%s"),GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event), Data, LINE_TERMINATOR);
 				}
 			}
 		}
@@ -661,7 +675,7 @@ void FOutputDeviceAnsiError::LocalPrint( const TCHAR* Str )
 #endif
 }
 
-#if !CONSOLE && defined(_MSC_VER)
+#if _WINDOWS && !CONSOLE
 
 /** Constructor, initializing member variables */
 FOutputDeviceWindowsError::FOutputDeviceWindowsError()
@@ -686,14 +700,13 @@ void FOutputDeviceWindowsError::Serialize( const TCHAR* Msg, enum EName Event )
 		GIsCriticalError = 1;
 		ErrorType        = Event;
 #if !NO_LOGGING
-		TCHAR ErrorBuffer[1024];
 		// pop up a crash window if we are not in unattended mode
 		if( GIsUnattended == FALSE )
 		{ 
 			debugf( NAME_Critical, TEXT("appError called: %s"), Msg );
 
 			// Windows error.
-			debugf( NAME_Critical, TEXT("Windows GetLastError: %s (%i)"), appGetSystemErrorMessage(ErrorBuffer,1024,Error), Error );
+			debugf( NAME_Critical, TEXT("Windows GetLastError: %s (%i)"), appGetSystemErrorMessage(Error), Error );
 		} 
 		// log the warnings to the log
 		else
@@ -701,7 +714,7 @@ void FOutputDeviceWindowsError::Serialize( const TCHAR* Msg, enum EName Event )
 			warnf( NAME_Critical, TEXT("appError called: %s"), Msg );
 
 			// Windows error.
-			warnf( NAME_Critical, TEXT("Windows GetLastError: %s (%i)"), appGetSystemErrorMessage(ErrorBuffer,1024,Error), Error );
+			warnf( NAME_Critical, TEXT("Windows GetLastError: %s (%i)"), appGetSystemErrorMessage(Error), Error );
 		}
 #endif
 		appStrncpy( GErrorHist, Msg, ARRAY_COUNT(GErrorHist) - 5 );
@@ -789,7 +802,7 @@ void FOutputDeviceWindowsError::HandleError()
 	FOutputDeviceConsole subclasses.
 -----------------------------------------------------------------------------*/
 
-#if !CONSOLE && defined(_MSC_VER)
+#if _WINDOWS && !CONSOLE
 
 /** 
  * Constructor, setting console control handler.
@@ -1224,11 +1237,11 @@ void FOutputDeviceConsoleWindows::Serialize( const TCHAR* Data, enum EName Event
 					{
 						if (GPrintLogTimes)
 						{
-							appSprintf(OutputString,TEXT("[%07.2f] %s: %s%s"),appSeconds() - GStartTime,*FName::SafeString(Event),Data,LINE_TERMINATOR);
+							appSprintf(OutputString,TEXT("[%07.2f] %s: %s%s"),appSeconds() - GStartTime,GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event),Data,LINE_TERMINATOR);
 						}
 						else
 						{
-							appSprintf(OutputString,TEXT("%s: %s%s"),*FName::SafeString(Event),Data,LINE_TERMINATOR);
+							appSprintf(OutputString,TEXT("%s: %s%s"),GIsCriticalError ? GetFatalLogCategory(Event) : *FName::SafeString(Event),Data,LINE_TERMINATOR);
 						}
 					}
 
@@ -1254,7 +1267,7 @@ void FOutputDeviceConsoleWindows::Serialize( const TCHAR* Data, enum EName Event
 
 #endif // CONSOLE
 
-#ifdef _MSC_VER
+#if _WINDOWS
 
 /**
  * Set/restore the Console Interrupt (Control-C, Control-Break, Close) handler
@@ -1267,7 +1280,7 @@ void appSetConsoleInterruptHandler()
 #endif
 }
 
-#endif // _MSC_VER
+#endif // _WINDOWS
 
 #if WANTS_WINDOWS_EVENT_LOGGING
 /**

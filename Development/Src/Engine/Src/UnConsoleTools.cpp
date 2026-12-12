@@ -9,32 +9,144 @@
 
 #if _WINDOWS 
 #include "PreWindowsApi.h"
-#include <d3dx9.h>
+#include <d3dcompiler.h>
 #include "PostWindowsApi.h"
 #endif
 
-/**
- * TranslateCompilerFlag - translates the platform-independent compiler flags into D3DX defines
- * @param CompilerFlag - the platform-independent compiler flag to translate
- * @return DWORD - the value of the appropriate D3DX enum
- */
 static DWORD TranslateCompilerFlag(ECompilerFlags CompilerFlag)
 {
 #if _WINDOWS
-	//@todo: Make this platform independent.
 	switch(CompilerFlag)
 	{
-
-	case CFLAG_PreferFlowControl: return D3DXSHADER_PREFER_FLOW_CONTROL;
-	case CFLAG_Debug: return D3DXSHADER_DEBUG | D3DXSHADER_SKIPOPTIMIZATION;
-	case CFLAG_AvoidFlowControl: return D3DXSHADER_AVOID_FLOW_CONTROL;
-	case CFLAG_SkipValidation: return D3DXSHADER_SKIPVALIDATION;
+	case CFLAG_PreferFlowControl: return D3DCOMPILE_PREFER_FLOW_CONTROL;
+	case CFLAG_Debug: return D3DCOMPILE_DEBUG | D3DCOMPILE_SKIP_OPTIMIZATION;
+	case CFLAG_AvoidFlowControl: return D3DCOMPILE_AVOID_FLOW_CONTROL;
+	case CFLAG_SkipValidation: return D3DCOMPILE_SKIP_VALIDATION;
 	default: return 0;
 	};
 #else
 	return 0;
 #endif // _WINDOWS
 }
+
+static FString GetConsoleShaderDefinitions(const FShaderCompilerEnvironment& Environment)
+{
+	FString Definitions;
+	for (TMap<FName, FString>::TConstIterator It(Environment.Definitions); It; ++It)
+	{
+		if (Definitions.Len())
+		{
+			Definitions += TEXT(" ");
+		}
+		Definitions += FString(TEXT("-D")) + It.Key().ToString() + TEXT("=") + It.Value();
+	}
+	return Definitions;
+}
+
+#if UE3_RETAIL_NATIVE_LOOKUP
+
+static void BindConsoleShaderConstants(const ANSICHAR* Constants, FShaderParameterMap& ParameterMap)
+{
+	TArray<FString> Entries;
+	FString(ANSI_TO_TCHAR(Constants)).ParseIntoArray(&Entries, TEXT(" "), TRUE);
+	for (INT Index = 0; Index < Entries.Num(); ++Index)
+	{
+		TArray<FString> Fields;
+		Entries(Index).ParseIntoArray(&Fields, TEXT(","), TRUE);
+		checkf(Fields.Num() == 3, TEXT("Malformed console shader constant: %s"), *Entries(Index));
+		FString Name = Fields(0);
+		const INT RegisterIndex = appAtoi(*Fields(1));
+		const INT RegisterCount = appAtoi(*Fields(2));
+		const INT Bracket = Name.InStr(TEXT("["));
+		if (Bracket == INDEX_NONE)
+		{
+			ParameterMap.AddParameterAllocation(*Name, 0, RegisterIndex, RegisterCount, RegisterIndex);
+		}
+		else
+		{
+			const INT ArrayRegisterCount = (appAtoi(*Name.Mid(Bracket + 1)) + 1) * RegisterCount;
+			Name = Name.Left(Bracket);
+			WORD ExistingBuffer = 0;
+			WORD ExistingBase = RegisterIndex;
+			WORD ExistingSize = 0;
+			WORD ExistingSampler = 0;
+			ParameterMap.FindParameterAllocation(*Name, ExistingBuffer, ExistingBase, ExistingSize, ExistingSampler);
+			if (ArrayRegisterCount >= ExistingSize)
+			{
+				ParameterMap.AddParameterAllocation(*Name, ExistingBuffer, ExistingBase, ArrayRegisterCount, ExistingBase);
+			}
+		}
+	}
+}
+
+UBOOL PrecompileConsoleShader(
+	const TCHAR* SourceFilename,
+	const TCHAR* FunctionName,
+	const FShaderTarget& Target,
+	const FShaderCompilerEnvironment& Environment,
+	FShaderCompilerOutput& Output)
+{
+	FConsoleShaderPrecompiler* Precompiler = GConsoleShaderPrecompilers[Target.Platform];
+	checkf(Precompiler, TEXT("No shader precompiler registered for %s"), ShaderPlatformToText(EShaderPlatform(Target.Platform)));
+	const FString ShaderDir = FString(appBaseDir()) * appShaderDir();
+	FString ShaderPath = ShaderDir * (FString(SourceFilename) + TEXT(".usf"));
+	if (Target.Platform == SP_PS3)
+	{
+		ShaderPath = GFileManager->ConvertAbsolutePathToUserPath(*GFileManager->ConvertToAbsolutePath(*ShaderPath));
+	}
+
+	for (TMap<FString, FString>::TConstIterator It(Environment.IncludeFiles); It; ++It)
+	{
+		if (!appSaveStringToFile(It.Value(), *(ShaderDir * It.Key()), TRUE))
+		{
+			return FALSE;
+		}
+	}
+	if (Environment.MaterialShaderCode &&
+		!appSaveStringToFile(ANSI_TO_TCHAR(Environment.MaterialShaderCode), *(ShaderDir * TEXT("Material.usf")), TRUE))
+	{
+		return FALSE;
+	}
+	if (Environment.VFFileName && !Environment.IncludeFiles.Find(TEXT("VertexFactory.usf")) &&
+		!appSaveStringToFile(LoadShaderSourceFile(Environment.VFFileName), *(ShaderDir * TEXT("VertexFactory.usf")), TRUE))
+	{
+		return FALSE;
+	}
+
+	const FString Definitions = GetConsoleShaderDefinitions(Environment);
+	DWORD CompileFlags = 0;
+	for (INT Index = 0; Index < Environment.CompilerFlags.Num(); ++Index)
+	{
+		CompileFlags |= TranslateCompilerFlag(Environment.CompilerFlags(Index));
+	}
+
+	// The console SDK ABI has no buffer-size parameters.
+	const INT BytecodeCapacity = 1024 * 1024;
+	const INT TextCapacity = 256 * 1024;
+	TArray<BYTE> Bytecode;
+	TArray<ANSICHAR> Constants;
+	TArray<ANSICHAR> Errors;
+	Bytecode.AddZeroed(BytecodeCapacity);
+	Constants.Add(TextCapacity);
+	Errors.Add(TextCapacity);
+	Constants(0) = Errors(0) = 0;
+	INT BytecodeSize = 0;
+	const bool bSucceeded = Precompiler->PrecompileShader(
+		TCHAR_TO_ANSI(*ShaderPath), TCHAR_TO_ANSI(FunctionName), Target.Frequency == SF_Vertex,
+		CompileFlags, TCHAR_TO_ANSI(*Definitions), Bytecode.GetData(), BytecodeSize, Constants.GetData(), Errors.GetData());
+	if (bSucceeded)
+	{
+		check(BytecodeSize > 0 && BytecodeSize <= Bytecode.Num());
+		Output.Code.Empty(BytecodeSize);
+		Output.Code.Add(BytecodeSize);
+		appMemcpy(Output.Code.GetData(), Bytecode.GetData(), BytecodeSize);
+		BindConsoleShaderConstants(Constants.GetData(), Output.ParameterMap);
+	}
+	Output.Target = Target;
+	return bSucceeded;
+}
+
+#else
 
 /** Compiles a console shader directly through the console tools dll. */
 static bool PrecompileConsoleShaderThroughDll(
@@ -382,19 +494,7 @@ UBOOL PrecompileConsoleShader(
 	const FShaderCompilerEnvironment& Environment, 
 	FShaderCompilerOutput& Output)
 {
-	// build up a string of definitions
-	FString Definitions;
-	for(TMap<FName,FString>::TConstIterator DefinitionIt(Environment.Definitions);DefinitionIt;++DefinitionIt)
-	{
-		if (Definitions.Len())
-		{
-			Definitions += TEXT(" ");
-		}
-
-		FString Name = DefinitionIt.Key().ToString();
-		FString Definition = DefinitionIt.Value();
-		Definitions += FString("-D") + Name + TEXT("=") + Definition;
-	}
+	const FString Definitions = GetConsoleShaderDefinitions(Environment);
 
 	// Translate compiler flags
 	DWORD CompileFlags = 0;
@@ -694,5 +794,7 @@ UBOOL PreprocessConsoleShader(
 
 	return bSucceeded;
 }
+
+#endif // UE3_RETAIL_NATIVE_LOOKUP
 
 #endif // !CONSOLE

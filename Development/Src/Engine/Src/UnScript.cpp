@@ -7,7 +7,8 @@ Description:
 =============================================================================*/
 
 #include "EnginePrivate.h"
-#include "EngineAudioDeviceClasses.h"
+#include "DebugDrawGeometry.h"
+#include "EngineAudioDeviceClassesProfile.h"
 #include "UnNet.h"
 #include "UnPhysicalMaterial.h"
 #include "DemoRecording.h"
@@ -15,6 +16,9 @@ Description:
 #include "EngineMaterialClasses.h"
 #include "OpCode.h"
 #include "NetworkProfiler.h"
+#if UE3_RETAIL_NATIVE_LOOKUP
+#include "UnCoreNative.h"
+#endif
 #include "DynamicLightEnvironmentComponent.h"
 
 extern FParticleDataManager	GParticleDataManager;
@@ -147,6 +151,7 @@ UBOOL AWorldInfo::IsDemoBuild() const
  */
 UBOOL AWorldInfo::IsConsoleBuild(BYTE ConsoleType) const
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// look for some overrides
 	static UBOOL bForceIPhone = ParseParam(appCmdLine(), TEXT("fakeiphone"));
 	static UBOOL bForceAndroid = ParseParam(appCmdLine(), TEXT("fakeandroid"));
@@ -158,6 +163,8 @@ UBOOL AWorldInfo::IsConsoleBuild(BYTE ConsoleType) const
 	{
 		return TRUE;
 	}
+
+#endif
 
 #if CONSOLE
 	switch (ConsoleType)
@@ -536,6 +543,7 @@ void AWorldInfo::execAllPawns(FFrame& Stack, RESULT_DECL)
 	}
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /**
  * Returns all NetConnections in the NetDriver ClientConnections list, along with their IP and Port
  * NOTE: Serverside only
@@ -588,6 +596,7 @@ void AWorldInfo::execAllClientConnections(FFrame& Stack, RESULT_DECL)
 		SKIP_ITERATOR;
 	}
 }
+#endif
 
 ////////////////////////////////
 // Latent function initiators //
@@ -788,6 +797,23 @@ void AActor::execSetZone(FFrame& Stack, RESULT_DECL)
 // Line tracing //
 //////////////////
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(FTraceHitInfo) == 0x1c);
+static_assert(offsetof(FTraceHitInfo, PhysMaterial) == 0x04);
+static_assert(offsetof(FTraceHitInfo, BoneName) == 0x10);
+static_assert(offsetof(FTraceHitInfo, HitComponent) == 0x18);
+#endif
+
+static void PopulateTraceHitInfo(const FCheckResult& Hit, FTraceHitInfo& HitInfo)
+{
+	HitInfo.PhysMaterial = DetermineCorrectPhysicalMaterial(Hit);
+	HitInfo.Material = Hit.Material ? Hit.Material->GetMaterial() : NULL;
+	HitInfo.Item = Hit.Item;
+	HitInfo.LevelIndex = Hit.LevelIndex;
+	HitInfo.BoneName = Hit.BoneName;
+	HitInfo.HitComponent = Hit.Component;
+}
+
 void AActor::execTrace( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_VECTOR_REF(HitLocation);
@@ -829,14 +855,23 @@ void AActor::execTrace( FFrame& Stack, RESULT_DECL )
 		TraceFlags -= TRACE_Movers;
 	}
 
-	if( bMoveIgnoresDestruction )
+#if UE3_RETAIL_NATIVE_LOOKUP
+	if (ExtraTraceFlags & UCONST_TRACEFLAG_AIBlocking)
+	{
+		TraceFlags |= TRACE_AIBlocking;
+	}
+#else
+	if (bMoveIgnoresDestruction)
 	{
 		TraceFlags |= TRACE_MoveIgnoresDestruction;
 	}
- 
+#endif
+
 
 	AActor* TraceActor = this;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	if (!(ExtraTraceFlags & UCONST_TRACEFLAG_ForceController))
+#endif
 	{
 		AController* C = GetAController();
 		if (C != NULL && C->Pawn != NULL)
@@ -855,14 +890,7 @@ void AActor::execTrace( FFrame& Stack, RESULT_DECL )
 
 	if(pHitInfo)
 	{
-		HitInfo.PhysMaterial = DetermineCorrectPhysicalMaterial(Hit);
-
-		HitInfo.Material = Hit.Material ? Hit.Material->GetMaterial() : NULL;
-
-		HitInfo.Item = Hit.Item;
-		HitInfo.LevelIndex = Hit.LevelIndex;
-		HitInfo.BoneName = Hit.BoneName;
-		HitInfo.HitComponent = Hit.Component;
+		PopulateTraceHitInfo(Hit, HitInfo);
 	}
 }
 
@@ -876,7 +904,9 @@ void AActor::execTraceComponent( FFrame& Stack, RESULT_DECL )
 	P_GET_VECTOR_OPTX(TraceStart,Location);
 	P_GET_VECTOR_OPTX(TraceExtent,FVector(0,0,0));
 	P_GET_STRUCT_OPTX_REF(FTraceHitInfo, HitInfo, FTraceHitInfo());
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	P_GET_UBOOL_OPTX(bComplexCollision,FALSE);
+#endif
 	P_FINISH;
 
 	UBOOL bNoHit = TRUE;
@@ -887,10 +917,12 @@ void AActor::execTraceComponent( FFrame& Stack, RESULT_DECL )
 	if( InComponent != NULL && InComponent->IsAttached() )
 	{
 		DWORD TraceFlags = TRACE_AllBlocking;
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		if (bComplexCollision)
 		{
 			TraceFlags |= TRACE_ComplexCollision;
 		}
+#endif
 		bNoHit = InComponent->LineCheck(Hit, TraceEnd, TraceStart, TraceExtent, TraceFlags);
 
 		HitLocation      = Hit.Location;
@@ -898,14 +930,7 @@ void AActor::execTraceComponent( FFrame& Stack, RESULT_DECL )
 
 		if(pHitInfo)
 		{
-			HitInfo.PhysMaterial = DetermineCorrectPhysicalMaterial(Hit);
-
-			HitInfo.Material = Hit.Material ? Hit.Material->GetMaterial() : NULL;
-
-			HitInfo.Item = Hit.Item;
-			HitInfo.LevelIndex = Hit.LevelIndex;
-			HitInfo.BoneName = Hit.BoneName;
-			HitInfo.HitComponent = Hit.Component;
+			PopulateTraceHitInfo(Hit, HitInfo);
 		}
 	}
 
@@ -956,6 +981,7 @@ void AActor::execFastTrace( FFrame& Stack, RESULT_DECL )
 	*(DWORD*)Result = !Hit.Actor;
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void AActor::execTraceAllPhysicsAssetInteractions( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_OBJECT( USkeletalMeshComponent, SkelMeshComp );
@@ -981,13 +1007,7 @@ void AActor::execTraceAllPhysicsAssetInteractions( FFrame& Stack, RESULT_DECL )
 			out_Hits(Idx).HitLocation = TempResult->Location;
 			out_Hits(Idx).HitNormal	  = TempResult->Normal;
 
-			out_Hits(Idx).HitInfo.PhysMaterial	= DetermineCorrectPhysicalMaterial(*TempResult);
-			out_Hits(Idx).HitInfo.Material		= TempResult->Material ? TempResult->Material->GetMaterial() : NULL;
-
-			out_Hits(Idx).HitInfo.Item			= TempResult->Item;
-			out_Hits(Idx).HitInfo.LevelIndex	= TempResult->LevelIndex;
-			out_Hits(Idx).HitInfo.BoneName		= TempResult->BoneName;
-			out_Hits(Idx).HitInfo.HitComponent	= TempResult->Component;
+			PopulateTraceHitInfo(*TempResult, out_Hits(Idx).HitInfo);
 
 			bResult = TRUE;
 		}
@@ -998,6 +1018,7 @@ void AActor::execTraceAllPhysicsAssetInteractions( FFrame& Stack, RESULT_DECL )
 
 	*(DWORD*)Result = bResult;
 }
+#endif
 
 ///////////////////////
 // Spawn and Destroy //
@@ -1047,7 +1068,7 @@ void AActor::execSpawn( FFrame& Stack, RESULT_DECL )
 	const DOUBLE MSec = ( DOUBLE )SpawnTime * GSecondsPerCycle * 1000.0f;
 	if( MSec > PERF_SHOW_SLOW_SPAWN_CALLS_TAKING_LONG_TIME_AMOUNT )
 	{
-		debugf( NAME_PerfWarning, TEXT( "Time: %10f  Spawning: %s  For: %s " ), MSec, *SpawnClass->GetName(), *SpawnOwner->GetName() );
+		debugf( NAME_PerfWarning, TEXT( "Time: %10f  Spawning: %s  For: %s " ), MSec, *GetNameSafe(SpawnClass), *GetNameSafe(SpawnOwner) );
 	}
 #endif
 }
@@ -1059,237 +1080,6 @@ void AActor::execDestroy( FFrame& Stack, RESULT_DECL )
 	//TODO:	
 	*(DWORD*)Result = GWorld->DestroyActor( this );
 }
-
-////////////
-// Timing //
-////////////
-
-/**
- * Sets a timer to call the given function at a set
- * interval.  Defaults to calling the 'Timer' event if
- * no function is specified.  If inRate is set to
- * 0.f it will effectively disable the previous timer.
- *
- * NOTE: Functions with parameters are not supported!
- *
- * @param Rate the amount of time to pass between firing
- * @param bLoop whether to keep firing or only fire once
- * @param TimerFunc the name of the function to call when the timer fires
- * @param inObj the object that this timer function should be called on
- */
-void AActor::SetTimer( FLOAT Rate,UBOOL bLoop,FName FuncName, UObject* inObj )
-{
-	if (bStatic)
-	{
-		debugf(NAME_Error, TEXT("SetTimer() called on bStatic Actor %s"), *GetName());
-	}
-	else
-	{
-		if( !inObj ) { inObj = this; }
-
-		// search for an existing timer first
-		UBOOL bFoundEntry = 0;
-		for (INT Idx = 0; Idx < Timers.Num() && !bFoundEntry; Idx++)
-		{
-			// If matching function and object
-			if( Timers(Idx).FuncName == FuncName &&
-				Timers(Idx).TimerObj == inObj )
-			{
-				bFoundEntry = 1;
-				// if given a 0.f rate, disable the timer
-				if (Rate == 0.f)
-				{
-					// timer will be cleared in UpdateTimers
-					Timers(Idx).Rate = 0.f;
-				}
-				// otherwise update with new rate
-				else
-				{
-					Timers(Idx).bLoop = bLoop;
-					Timers(Idx).Rate = Rate;
-					Timers(Idx).Count = 0.f;
-				}
-				Timers(Idx).bPaused = FALSE;
-			}
-		}
-		// if no timer was found, add a new one
-		if (!bFoundEntry)
-		{
-#ifdef _DEBUG
-			// search for the function and assert that it exists
-			UFunction *newFunc = inObj->FindFunctionChecked(FuncName);
-			newFunc = NULL;
-#endif
-			const INT Idx = Timers.AddZeroed();
-			Timers(Idx).TimerObj = inObj;
-			Timers(Idx).FuncName = FuncName;
-			Timers(Idx).bLoop = bLoop;
-			Timers(Idx).Rate = Rate;
-			Timers(Idx).Count = 0.f;
-			Timers(Idx).bPaused = FALSE;
-			Timers(Idx).TimerTimeDilation = 1.0f;
-		}
-	}
-}
-
-/**
- * Clears a previously set timer, identical to calling
- * SetTimer() with a <= 0.f rate.
- *
- * @param FuncName the name of the timer to remove or the default one if not specified
- */
-void AActor::ClearTimer( FName FuncName, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for (INT Idx = 0; Idx < Timers.Num(); Idx++)
-	{
-		// If matching function and object
-		if( Timers(Idx).FuncName == FuncName &&
-			Timers(Idx).TimerObj == inObj )
-		{
-			// set the rate to 0.f and let UpdateTimers clear it
-			Timers(Idx).Rate = 0.f;
-		}
-	}
-}
-
-/**
- * Clears all previously set timers
- */
-void AActor::ClearAllTimers( UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for (INT Idx = 0; Idx < Timers.Num(); Idx++)
-	{
-		// If matching function and object
-		if( Timers(Idx).TimerObj == inObj )
-		{
-			// set the rate to 0.f and let UpdateTimers clear it
-			Timers(Idx).Rate = 0.f;
-		}
-	}
-}
-
-/**
- *	Pauses/Unpauses a previously set timer
- *
- * @param bPause whether to pause/unpause the timer
- * @param inTimerFunc the name of the timer to pause or the default one if not specified
- * @param inObj object timer is attached to
- */
-void AActor::PauseTimer( UBOOL bPause, FName inTimerFunc, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for( INT Idx = 0; Idx < Timers.Num(); Idx++ )
-	{
-		// If matching function and object
-		if( Timers(Idx).FuncName == inTimerFunc &&
-			Timers(Idx).TimerObj == inObj )
-		{
-			// Set paused value
-			Timers(Idx).bPaused = bPause;
-		}
-	}
-}
-
-/**
- * Returns true if the specified timer is active, defaults
- * to 'Timer' if no function is specified.
- *
- * @param FuncName the name of the timer to remove or the default one if not specified
- */
-UBOOL AActor::IsTimerActive( FName FuncName, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	UBOOL Return = FALSE;
-	for (INT Idx = 0; Idx < Timers.Num(); Idx++)
-	{
-		if( Timers(Idx).FuncName == FuncName &&
-			Timers(Idx).TimerObj == inObj )
-		{
-			Return = (Timers(Idx).Rate > 0.f);
-			break;
-		}
-	}
-	return Return;
-}
-
-/**
- * Gets the current rate for the specified timer.
- *
- * @note: GetTimerRate('SomeTimer') - GetTimerCount('SomeTimer') is the time remaining before 'SomeTimer' is called
- *
- * @param: TimerFuncName the name of the function to check for a timer for; 'Timer' is the default
- *
- * @return the rate for the given timer, or -1.f if that timer is not active
- */
-FLOAT AActor::GetTimerCount( FName FuncName, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	FLOAT Result = -1.f;
-	for (INT Idx = 0; Idx < Timers.Num(); Idx++)
-	{
-		if( Timers(Idx).FuncName == FuncName &&
-			Timers(Idx).TimerObj == inObj )
-		{
-			Result = Timers(Idx).Count;
-			break;
-		}
-	}
-	return Result;
-}
-
-FLOAT AActor::GetTimerRate( FName FuncName, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for (INT Idx = 0; Idx < Timers.Num(); Idx++)
-	{
-		if( Timers(Idx).FuncName == FuncName &&
-			Timers(Idx).TimerObj == inObj )
-		{
-			return Timers(Idx).Rate;
-		}
-	}
-
-	return -1.f;
-}
-
-
-void AActor::ModifyTimerTimeDilation( const FName TimerName, const FLOAT InTimerTimeDilation, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for( INT Idx = 0; Idx < Timers.Num(); Idx++ )
-	{
-		if( ( Timers(Idx).FuncName == TimerName ) && ( Timers(Idx).TimerObj == inObj ) )
-		{
-			Timers(Idx).TimerTimeDilation = InTimerTimeDilation;
-			break;
-		}
-	}
-}
-
-
-void AActor::ResetTimerTimeDilation( const FName TimerName, UObject* inObj )
-{
-	if( !inObj ) { inObj = this; }
-
-	for( INT Idx = 0; Idx < Timers.Num(); Idx++ )
-	{
-		if( ( Timers(Idx).FuncName == TimerName ) && ( Timers(Idx).TimerObj == inObj ) )
-		{
-			Timers(Idx).TimerTimeDilation = 1.0f;
-			break;
-		}
-	}
-}
-
 
 /*-----------------------------------------------------------------------------
 	Native iterator functions.
@@ -1565,14 +1355,7 @@ void AActor::execTraceActors( FFrame& Stack, RESULT_DECL )
 				HitNormal   = Hit->Normal;
 				if(pHitInfo)
 				{
-					HitInfo.PhysMaterial = DetermineCorrectPhysicalMaterial(*Hit);
-			
-					HitInfo.Material = Hit->Material ? Hit->Material->GetMaterial() : NULL;
-			
-					HitInfo.Item = Hit->Item;
-					HitInfo.LevelIndex = Hit->LevelIndex;
-					HitInfo.BoneName = Hit->BoneName;
-					HitInfo.HitComponent = Hit->Component;
+					PopulateTraceHitInfo(*Hit, HitInfo);
 				}
 				Hit = Hit->GetNext();
 			}
@@ -1639,22 +1422,12 @@ void AActor::execVisibleCollidingActors( FFrame& Stack, RESULT_DECL )
 	P_GET_FLOAT(Radius);
 	P_GET_VECTOR_OPTX(TraceLocation,Location);
 	P_GET_UBOOL_OPTX(bIgnoreHidden, FALSE);
-	P_GET_VECTOR_OPTX(Extent,FVector(0.f));
-	P_GET_UBOOL_OPTX(bTraceActors, FALSE);
-	P_GET_OBJECT_OPTX(UClass,InterfaceClass,NULL);
-	P_GET_STRUCT_OPTX_REF(FTraceHitInfo,HitInfo,FTraceHitInfo());	// optional
 	P_FINISH;
 
 	BaseClass = BaseClass ? BaseClass : AActor::StaticClass();
 	FMemMark Mark(GMainThreadMemStack);
 	FCheckResult* Link = GWorld->Hash->ActorRadiusCheck( GMainThreadMemStack, TraceLocation, Radius, TRUE );
 
-	DWORD TraceFlags = TRACE_World;
-	if (bTraceActors)
-	{
-		TraceFlags |= TRACE_ProjTargets;
-	}
-	
 	PRE_ITERATOR;
 		// Fetch next actor in the iteration.
 		OutActor = NULL;
@@ -1664,22 +1437,20 @@ void AActor::execVisibleCollidingActors( FFrame& Stack, RESULT_DECL )
 		{
 			while ( Link )
 			{
-				if( !Link->Actor ||  
+				if( !Link->Actor ||
 					Link->Actor == this ||
-					!Link->Actor->bCollideActors ||	
+					!Link->Actor->bCollideActors ||
 					Link->Actor->bDeleteMe ||
 					!Link->Actor->IsA(BaseClass) ||
-					(bIgnoreHidden && Link->Actor->bHidden) ||
-					(InterfaceClass != NULL && !Link->Actor->GetClass()->ImplementsInterface(InterfaceClass)) )
+					(bIgnoreHidden && Link->Actor->bHidden) )
 				{
 					Link = Link->GetNext();
 				}
 				else
 				{
-					// instead of Actor->Location, we use center of bounding box. It gives better results.
-					FBox Box			= Link->Actor->GetComponentsBoundingBox();
-					FVector ActorOrigin = Box.GetCenter();
-					GWorld->SingleLineCheck( Hit, this, ActorOrigin, TraceLocation, TraceFlags, Extent );
+					const FBox Box = Link->Actor->GetComponentsBoundingBox(FALSE);
+					const FVector ActorOrigin = Box.GetCenter();
+					GWorld->SingleLineCheck( Hit, this, ActorOrigin, TraceLocation, TRACE_World );
 					if( Hit.Actor && (Hit.Actor != Link->Actor))
 					{
 						Link = Link->GetNext();
@@ -1694,16 +1465,6 @@ void AActor::execVisibleCollidingActors( FFrame& Stack, RESULT_DECL )
 			if ( Link )
 			{
 				OutActor = Link->Actor;
-				if(pHitInfo)
-				{
-					//HitInfo.PhysMaterial = DetermineCorrectPhysicalMaterial(*Hit);
-					//HitInfo.Material = Hit->Material ? Hit->Material->GetMaterial() : NULL;
-			
-					HitInfo.Item = Link->Item;
-					HitInfo.LevelIndex = Link->LevelIndex;
-					HitInfo.BoneName = Link->BoneName;
-					HitInfo.HitComponent = Link->Component;
-				}
 				Link = Link->GetNext();
 			}
 		}
@@ -1840,22 +1601,33 @@ void AInventoryManager::execInventoryActors( FFrame& Stack, RESULT_DECL )
 	AInventory	*InvItem;
 	InvItem = InventoryChain;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+	constexpr INT MaxNonmatchingItems = 100;
+#endif
 	INT InventoryCount = 0;
 	PRE_ITERATOR;
 		// Fetch next actor in the iteration.
 		OutActor = NULL;
 		while ( InvItem )
 		{	
+#if !UE3_RETAIL_NATIVE_LOOKUP
 			// limit inventory checked, since temporary loops in linked list may sometimes be created on network clients while link pointers are being replicated
 			InventoryCount++;
 			if ( InventoryCount > 100 )
 				break;
+#endif
 			if ( InvItem->IsA(BaseClass) )
 			{
 				OutActor	= InvItem;
 				InvItem		= InvItem->Inventory; // Jump to next InvItem in case OutActor is removed from inventory, for next iteration
 				break;
 			}
+#if UE3_RETAIL_NATIVE_LOOKUP
+			if (++InventoryCount > MaxNonmatchingItems)
+			{
+				break;
+			}
+#endif
 			InvItem	= InvItem->Inventory;
 		}
 		if( OutActor == NULL )
@@ -1962,11 +1734,14 @@ void AActor::execPlaySound( FFrame& Stack, RESULT_DECL )
 	P_GET_UBOOL_OPTX(bStopWhenOwnerDestroyed, FALSE);
 	P_GET_VECTOR_OPTX(SoundLocation, Location);
 	P_GET_UBOOL_OPTX(bNoRepToRelevant, FALSE);
+#if UE3_RETAIL_TD
+	P_GET_UBOOL_OPTX(bPlayOnSelf, TRUE);
+#endif
 	P_FINISH;
 
 	if ( InSoundCue == NULL )
 	{
-#if !CONSOLE
+#if !UE3_RETAIL_TD && !CONSOLE
 		debugf(TEXT("%s PLAYSOUND with no sound cue called from %s"), *GetName(), *Stack.Node->GetName());
 		debugf(TEXT("%s"), *Stack.GetStackTrace() );
 #endif
@@ -1974,14 +1749,24 @@ void AActor::execPlaySound( FFrame& Stack, RESULT_DECL )
 		return;
 	}
 
-	PlaySound(InSoundCue, bNotReplicated, bNoRepToOwner, bStopWhenOwnerDestroyed, &SoundLocation, bNoRepToRelevant);
+	PlaySound(InSoundCue, bNotReplicated, bNoRepToOwner, bStopWhenOwnerDestroyed, &SoundLocation, bNoRepToRelevant
+#if UE3_RETAIL_TD
+		, bPlayOnSelf
+#endif
+	);
 }
 
-void AActor::PlaySound(USoundCue* InSoundCue, UBOOL bNotReplicated/*=FALSE*/, UBOOL bNoRepToOwner/*=FALSE*/, UBOOL bStopWhenOwnerDestroyed/*=FALSE*/, FVector* pSoundLocation/*=NULL*/, UBOOL bNoRepToRelevant/*=FALSE*/)
+void AActor::PlaySound(USoundCue* InSoundCue, UBOOL bNotReplicated/*=FALSE*/, UBOOL bNoRepToOwner/*=FALSE*/, UBOOL bStopWhenOwnerDestroyed/*=FALSE*/, FVector* pSoundLocation/*=NULL*/, UBOOL bNoRepToRelevant/*=FALSE*/
+#if UE3_RETAIL_TD
+	, UBOOL bPlayOnSelf
+#endif
+)
 {
 	if ( InSoundCue == NULL )
 	{
+#if !UE3_RETAIL_TD
 		debugf(NAME_Warning, TEXT("%s::PlaySound: NULL sound cue specified!"), *GetName());
+#endif
 		return;
 	}
 
@@ -1992,7 +1777,7 @@ void AActor::PlaySound(USoundCue* InSoundCue, UBOOL bNotReplicated/*=FALSE*/, UB
 		? *pSoundLocation
 		: Location;
 
-#if !FINAL_RELEASE
+#if !UE3_RETAIL_TD && !FINAL_RELEASE
 	if( GShouldLogAllPlaySoundCalls == TRUE )
 	{
 		warnf( TEXT("%f %s::PlaySound %s  Loc: %s"), WorldInfo->TimeSeconds, *GetName(), *InSoundCue->GetName(), *SoundLocation.ToString() );
@@ -2043,12 +1828,19 @@ void AActor::PlaySound(USoundCue* InSoundCue, UBOOL bNotReplicated/*=FALSE*/, UB
 				APlayerController *NextListener = GEngine->GamePlayers(iPlayers)->Actor;
 				if( NextListener && NextListener->IsLocalPlayerController() )
 				{
+#if UE3_RETAIL_TD
+					if (bPlayOnSelf || NextListener != GetTopPlayerController())
+					{
+						NextListener->HearSound(InSoundCue, this, SoundLocation, bStopWhenOwnerDestroyed);
+					}
+#else
 					// break once someone plays the sound ( so we don't double up on splitscreen )
 					if(NextListener->HearSound(InSoundCue, this, SoundLocation, bStopWhenOwnerDestroyed))
 					{
 						//debugf(TEXT("%s played %s"),*NextListener->GetName(),*InSoundCue->GetPathName());
 						break;
 					}
+#endif
 				}
 			}
 		}
@@ -2092,6 +1884,18 @@ UBOOL APlayerController::HearSound( USoundCue* InSoundCue, AActor* SoundPlayer, 
 	return FALSE;
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void APlayerController::HearSoundFinished(UAudioComponent* AudioComponent)
+{
+	HearSoundActiveComponents.RemoveItem(AudioComponent);
+	if (!AudioComponent->IsPendingKill())
+	{
+		AudioComponent->ResetToDefaults();
+		HearSoundPoolComponents.AddItem(AudioComponent);
+	}
+}
+#endif
+
 /** get an audio component from the HearSound pool
  * creates a new component if the pool is empty and MaxConcurrentHearSounds has not been exceeded
  * the component is initialized with the values passed in, ready to call Play() on
@@ -2107,6 +1911,7 @@ UAudioComponent* APlayerController::GetPooledAudioComponent(USoundCue* ASound, A
 {
 	UAudioComponent* Result = NULL;
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// here we need to check against the MaxConcurrentPlayCount of the SoundCue.
 	// if we don't do that then we will incorrectly allocate an AC that will never get Play() called on it. @see UAudioComponent::Play(
 	// This will cause that AC to never get HearSoundFinished Delegate called on it.  So it will stick around around in the
@@ -2118,6 +1923,7 @@ UAudioComponent* APlayerController::GetPooledAudioComponent(USoundCue* ASound, A
 		debugf( NAME_DevAudio, TEXT( "GetPooledAudioComponent: MaxConcurrentPlayCount AudioComponent : '%s' with Sound Cue: '%s' Max: %d   Curr: %d " ), *GetFullName(), ASound ? *ASound->GetName() : TEXT( "NULL" ), ASound->MaxConcurrentPlayCount, ASound->CurrentPlayCount );
 		return NULL;
 	}
+#endif
 
 	// try to grab one from the pool
 	while (HearSoundPoolComponents.Num() > 0)
@@ -2153,6 +1959,7 @@ UAudioComponent* APlayerController::GetPooledAudioComponent(USoundCue* ASound, A
 
 		if (MaxConcurrentHearSounds > 0 && HearSoundActiveComponents.Num() >= MaxConcurrentHearSounds)
 		{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			if (bLogHearSoundOverflow)
 			{
 				debugf(NAME_Warning, TEXT("Exceeded max concurrent active HearSound() sounds! Sound list:"));
@@ -2162,6 +1969,7 @@ UAudioComponent* APlayerController::GetPooledAudioComponent(USoundCue* ASound, A
 					debugf( TEXT("%s  Vol: %f  IsPlaying: %d "), *AC->SoundCue->GetPathName(), AC->CurrentVolume, AC->IsPlaying() );
 				}
 			}
+#endif
 			// overwrite oldest sound
 			Result = HearSoundActiveComponents(0);
 			OBJ_SET_DELEGATE(Result, OnAudioFinished, NULL, NAME_None); // so HearSoundFinished() doesn't get called and mess with the arrays
@@ -2209,6 +2017,7 @@ UAudioComponent* APlayerController::GetPooledAudioComponent(USoundCue* ASound, A
 /** set to each pool component's finished delegate to return it to the pool
  * for custom lifetime PSCs, must be called manually when done with the component
  */
+#if !UE3_RETAIL_TD
 void AEmitterPool::OnParticleSystemFinished(UParticleSystemComponent* PSC)
 {
 	// remove from active arrays
@@ -2235,6 +2044,8 @@ void AEmitterPool::OnParticleSystemFinished(UParticleSystemComponent* PSC)
 * 
 *  @param  bClearActive    If TRUE, clear active as well as inactive pool components
 */
+#endif
+
 extern void ParticleVertexFactoryPool_ClearPool();
 void AEmitterPool::ClearPoolComponents(UBOOL bClearActive)
 {
@@ -2292,6 +2103,7 @@ void AEmitterPool::ReturnToPool(UParticleSystemComponent* PSC)
 		PSC->DetachFromAny();
 		OBJ_SET_DELEGATE(PSC, OnSystemFinished, NULL, NAME_None);
 
+#if !UE3_RETAIL_TD
 		PSC->LightEnvironmentSharedInstigator = NULL;
 
 		if (PSC->LightEnvironment)
@@ -2308,6 +2120,7 @@ void AEmitterPool::ReturnToPool(UParticleSystemComponent* PSC)
 			PSC->LightEnvironment = NULL;
 		}
 
+#endif
 		PoolComponents.AddItem(PSC);
 	}
 }
@@ -2373,8 +2186,12 @@ UStaticMeshComponent* AEmitterPool::GetFreeStaticMeshComponent(UBOOL bCreateNewO
 	if ((Result == NULL) && (bCreateNewObject == TRUE))
 	{
 		Result = ConstructObject<UStaticMeshComponent>(UStaticMeshComponent::StaticClass(), this);
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Result->bAcceptsDecals = FALSE;
+#else
 		Result->bAcceptsStaticDecals = FALSE;
 		Result->bAcceptsDynamicDecals = FALSE;
+#endif
 		Result->CollideActors		= FALSE;
 		Result->BlockActors			= FALSE;
 		Result->BlockZeroExtent		= FALSE;
@@ -2456,6 +2273,75 @@ DECLARE_CYCLE_STAT(TEXT("Particle Pool Time"),STAT_ParticlePoolTime,STATGROUP_Pa
  * includes creating a new one if necessary as well as taking one from the active list if the max number active has been exceeded
  * @return the ParticleSystemComponent to use
  */
+#if UE3_RETAIL_TD
+UParticleSystemComponent* AEmitterPool::GetPooledComponent(UParticleSystem* EmitterTemplate)
+{
+	SCOPE_CYCLE_COUNTER(STAT_ParticlePoolTime);
+	UParticleSystemComponent* Result = NULL;
+	while (PoolComponents.Num())
+	{
+		Result = PoolComponents.Pop();
+		if (Result && !Result->IsPendingKill())
+		{
+			break;
+		}
+		Result = NULL;
+	}
+
+	if (!Result)
+	{
+		for (INT Index = 0; Index < ActiveComponents.Num(); )
+		{
+			const UParticleSystemComponent* Active = ActiveComponents(Index);
+			if (!Active || Active->IsPendingKill())
+			{
+				ActiveComponents.Remove(Index, 1);
+			}
+			else
+			{
+				++Index;
+			}
+		}
+
+		if (MaxActiveEffects > 0 && ActiveComponents.Num() >= MaxActiveEffects)
+		{
+			Result = ActiveComponents(0);
+			Result->DeactivateSystem();
+			GParticleDataManager.RemoveParticleSystemComponent(Result);
+			if (OBJ_DELEGATE_IS_SET(Result, OnSystemFinished) && Result->__OnSystemFinished__Delegate.Object &&
+				Result->__OnSystemFinished__Delegate.Object != this)
+			{
+				Result->delegateOnSystemFinished(Result);
+			}
+			OBJ_SET_DELEGATE(Result, OnSystemFinished, NULL, NAME_None);
+			ActiveComponents.Remove(0, 1);
+		}
+		else if (PSCTemplate)
+		{
+			Result = ConstructObject<UParticleSystemComponent>(PSCTemplate->GetClass(), this, NAME_None, 0, PSCTemplate, INVALID_OBJECT);
+		}
+		else
+		{
+			return NULL;
+		}
+	}
+
+	if (Result->Template == EmitterTemplate)
+	{
+		Result->RewindEmitterInstances();
+		Result->KillParticlesForced();
+		Result->bJustAttached = TRUE;
+		Result->ActivateSystem();
+	}
+	else
+	{
+		Result->ResetToDefaults();
+		Result->SetTemplate(EmitterTemplate);
+	}
+	ActiveComponents.AddItem(Result);
+	return Result;
+}
+#else
 UParticleSystemComponent* AEmitterPool::GetPooledComponent(UParticleSystem* EmitterTemplate, UBOOL bAutoActivate)
 {
 	SCOPE_CYCLE_COUNTER(STAT_ParticlePoolTime);
@@ -2709,7 +2595,7 @@ UParticleSystemComponent* AEmitterPool::SpawnEmitter(class UParticleSystem* Emit
 		}
 		AttachComponent(Result);
 		Result->ActivateSystem(TRUE);
-		OBJ_SET_DELEGATE(Result, OnSystemFinished, this, NAME_OnParticleSystemFinished);
+		OBJ_SET_DELEGATE(Result, OnSystemFinished, this, FName(TEXT("OnParticleSystemFinished")));
 	}
 	else
 	{
@@ -2728,7 +2614,7 @@ UParticleSystemComponent* AEmitterPool::SpawnEmitterMeshAttachment(class UPartic
 	Result->AbsoluteTranslation = FALSE;
 	Result->AbsoluteRotation = FALSE;
 	Result->BeginDeferredUpdateTransform();
-	OBJ_SET_DELEGATE(Result, OnSystemFinished, this, NAME_OnParticleSystemFinished);
+	OBJ_SET_DELEGATE(Result, OnSystemFinished, this, FName(TEXT("OnParticleSystemFinished")));
 	checkf(Mesh, TEXT("EmitterPool::SpawnEmitterMeshAttachment> Invalid mesh for attaching %s"), EmitterTemplate ? *(EmitterTemplate->GetPathName()) : TEXT("NULL"));
 	if (bAttachToSocket)
 	{
@@ -2746,6 +2632,8 @@ UParticleSystemComponent* AEmitterPool::SpawnEmitterCustomLifetime(class UPartic
 	return GetPooledComponent(EmitterTemplate, !bSkipAutoActivate);
 }
 
+#endif
+
 /*-----------------------------------------------------------------------------
 	Script processing function.
 -----------------------------------------------------------------------------*/
@@ -2759,7 +2647,11 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 	(	GetStateFrame()
 	&&	GetStateFrame()->Code
 	&&	(Role>=ROLE_Authority || (GetStateFrame()->StateNode->StateFlags & STATE_Simulated))
+#if UE3_RETAIL_TD
+	&&	!IsPendingKill() )
+#else
 	&&	!ActorIsPendingKill() )
+#endif
 	{
 		// If a latent action is in progress, update it.
 		if (GetStateFrame()->LatentAction != 0)
@@ -2770,12 +2662,15 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 		if (GetStateFrame()->LatentAction == 0)
 		{
 			// Execute code.
+#if !UE3_RETAIL_TD
 			INT NumStates = 0;
+#endif
 			DWORD Buffer[MAX_SIMPLE_RETURN_VALUE_SIZE_IN_DWORDS];
 			// create a copy of the state frame to execute state code from so that if the state is changed from within the code, the executing frame's code pointer isn't modified while it's being used
 			FStateFrame ExecStateFrame(*GetStateFrame());
 			while (!bDeleteMe && ExecStateFrame.Code != NULL && GetStateFrame()->LatentAction == 0)
 			{
+#if !UE3_RETAIL_TD
 				// if we are continuing interrupted state code, we need to manually push the frame onto the script debugger's stack
 				if (GetStateFrame()->bContinuedState)
 				{
@@ -2787,10 +2682,11 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 #endif
 					GetStateFrame()->bContinuedState = FALSE;
 				}
+#endif
 				// remember old starting point (+1 for the about-to-be-executed byte so we can detect a state/label jump back to the same byte we're at now)
 				BYTE* OldCode = ++GetStateFrame()->Code;
 
-				ExecStateFrame.Step( this, Buffer ); 
+				ExecStateFrame.Step( this, Buffer );
 				// if a state was pushed onto the stack, we need to correct the originally executing state's code pointer to reflect the code *after* the last state command was executed
 				if (GetStateFrame()->StateStack.Num() > ExecStateFrame.StateStack.Num())
 				{
@@ -2799,23 +2695,16 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 				// if the state frame's code pointer was directly modified by a state or label change, we need to update our copy
 				if (GetStateFrame()->Node != ExecStateFrame.Node)
 				{
-					// we have changed states
-					if( ++NumStates > 4 )
+#if !UE3_RETAIL_TD
+					if (++NumStates > 4)
 					{
-						//debugf(TEXT("%s pause going from state %s to %s"), *ExecStateFrame.StateNode->GetName(), *GetStateFrame()->StateNode->GetName());
-						// shouldn't do any copying as the StateFrame was modified for the new state/label
 						break;
 					}
-					else
-					{
-						//debugf(TEXT("%s went from state %s to %s"), *GetName(), *ExecStateFrame.StateNode->GetName(), *GetStateFrame()->StateNode->GetName());
-						ExecStateFrame = *GetStateFrame();
-					}
+#endif
+					ExecStateFrame = *GetStateFrame();
 				}
 				else if (GetStateFrame()->Code != OldCode)
 				{
-					// transitioned to a new label
-					//debugf(TEXT("%s went to new label in state %s"), *GetName(), *GetStateFrame()->StateNode->GetName());
 					ExecStateFrame = *GetStateFrame();
 				}
 				else
@@ -2825,7 +2714,7 @@ void AActor::ProcessState( FLOAT DeltaSeconds )
 				}
 			}
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_TD
 			// notify the debugger if state code ended prematurely due to this Actor being destroyed
 			if (bDeleteMe && GDebugger != NULL)
 			{
@@ -3233,6 +3122,59 @@ void AActor::ProcessDemoRecFunction( UFunction* Function, void* Parms, FFrame* S
 	GameInfo
 -----------------------------------------------------------------------------*/
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(AGameInfo) == 0x33c);
+#if defined(__clang__)
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Winvalid-offsetof"
+#endif
+static_assert(offsetof(AGameInfo, PauseGameSpeed) == 0x1cc);
+static_assert(offsetof(AGameInfo, FearCostFallOff) == 0x290);
+#if defined(__clang__)
+#pragma clang diagnostic pop
+#endif
+
+UBOOL AGameInfo::IsTdPaused()
+{
+	return WorldInfo->TimeDilation == PauseGameSpeed;
+}
+
+UBOOL AGameInfo::IsPhysXEnhanced() const
+{
+	return GSystemSettings.bPhysXEnhanced;
+}
+
+namespace
+{
+const Native* FindGameInfoNative(const TCHAR* Name)
+{
+	static const struct
+	{
+		const TCHAR* Name;
+		Native Callback;
+	} Table[] = {
+		{ TEXT("intAGameInfoexecIsPhysXEnhanced"), static_cast<Native>(&AGameInfo::execIsPhysXEnhanced) },
+		{ TEXT("intAGameInfoexecSwapPlayerControllers"), static_cast<Native>(&AGameInfo::execSwapPlayerControllers) },
+		{ TEXT("intAGameInfoexecIsTdPaused"), static_cast<Native>(&AGameInfo::execIsTdPaused) },
+		{ TEXT("intAGameInfoexecGetNetworkNumber"), static_cast<Native>(&AGameInfo::execGetNetworkNumber) },
+		{ TEXT("intAGameInfoexecDoNavFearCostFallOff"), static_cast<Native>(&AGameInfo::execDoNavFearCostFallOff) }
+	};
+	for (const auto& Entry : Table)
+	{
+		if (appStrcmp(Name, Entry.Name) == 0)
+			return &Entry.Callback;
+	}
+	return NULL;
+}
+}
+
+void InitializeRetailGameInfoRegistrant(INT& Lookup)
+{
+	AGameInfo::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindGameInfoNative);
+}
+
+#else
 FString AGameInfo::StaticGetRemappedGameClassName(FString const& GameClassName)
 {
 	// look to see if this should be remapped from a shortname to full class name
@@ -3396,6 +3338,8 @@ UBOOL AGameInfo::GetMapCommonPackageName(const FString& InFilename,FString& OutC
 	return FALSE;
 }
 
+#endif
+
 /** Update navigation point fear cost fall off. */
 void AGameInfo::DoNavFearCostFallOff()
 {
@@ -3411,6 +3355,7 @@ void AGameInfo::DoNavFearCostFallOff()
 	bDoFearCostFallOff = (TotalFear > 0);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Check to see if we should start in cinematic mode (e.g. matinee movie capture) */
 UBOOL AGameInfo::ShouldStartInCinematicMode(INT& OutHidePlayer,INT& OutHideHUD,INT& OutDisableMovement,INT& OutDisableTurning,INT& OutDisableInput)
 {
@@ -3430,6 +3375,7 @@ UBOOL AGameInfo::ShouldStartInCinematicMode(INT& OutHidePlayer,INT& OutHideHUD,I
 	}
 	return StartInCinematicMode;
 }
+#endif
 
 //
 // Network
@@ -3451,10 +3397,16 @@ void AGameInfo::SwapPlayerControllers(APlayerController* OldPC, APlayerControlle
 	{
 		// move the Player to the new PC
 		UPlayer* Player = OldPC->Player;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		NewPC->SetPlayer(Player);
+		NewPC->NetPlayerIndex = OldPC->NetPlayerIndex;
+		NewPC->RemoteRole = OldPC->RemoteRole;
+#else
 		NewPC->NetPlayerIndex = OldPC->NetPlayerIndex; //@warning: critical that this is first as SetPlayer() may trigger RPCs
 		NewPC->SetPlayer(Player);
 		NewPC->RemoteRole = OldPC->RemoteRole;
 		NewPC->BestNextHostPeers = OldPC->BestNextHostPeers;
+#endif
 		// send destroy event to old PC immediately if it's local
 		if (Cast<ULocalPlayer>(Player))
 		{
@@ -3469,10 +3421,12 @@ void AGameInfo::SwapPlayerControllers(APlayerController* OldPC, APlayerControlle
 			// by modifying UActorChannel::ReceivedBunch() to account for PendingSwapConnection when it is setting bNetOwner
 		}
 	}
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	else
 	{
 		debugf(NAME_Warning, TEXT("SwapPlayerControllers(): Invalid OldPC, invalid NewPC, or OldPC has no Player!"));
 	}
+#endif
 }
 
 /**
@@ -3539,6 +3493,7 @@ void AGameInfo::ForceClearUnpauseDelegates( AActor* PauseActor )
 	}
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /**
  * Turns standby detection on/off
  *
@@ -3578,6 +3533,9 @@ void AGameInfo::SetBandwidthLimit(FLOAT AsyncIOBandwidthLimit)
 	GSys->AsyncIOBandwidthLimit = AsyncIOBandwidthLimit;
 }
 
+#endif
+
+#if !UE3_RETAIL_TD
 /**
  * If called from within PreLogin, pauses the login process for the currently connecting client (usually to delay login for authentication)
  *
@@ -3713,7 +3671,7 @@ void AGameInfo::RejectLogin(UPlayer* InPlayer, const FString& Error)
 			// Only send a failure message, if Error is not empty
 			if (Error.Len() > 0)
 			{
-				FNetControlMessage<NMT_Failure>::Send(RejectConn, (FString&)Error);
+				RejectConn->SendControlFailure(Error);
 			}
 
 			RejectConn->FlushNet();
@@ -3721,6 +3679,7 @@ void AGameInfo::RejectLogin(UPlayer* InPlayer, const FString& Error)
 		}
 	}
 }
+#endif
 
 void AVolume::execEncompasses( FFrame& Stack, RESULT_DECL )
 {
@@ -3730,6 +3689,7 @@ void AVolume::execEncompasses( FFrame& Stack, RESULT_DECL )
 	*(DWORD*)Result = Encompasses(InActor->Location);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void AVolume::execEncompassesPoint( FFrame& Stack, RESULT_DECL )
 {
 	P_GET_VECTOR(InLocation);
@@ -3737,6 +3697,7 @@ void AVolume::execEncompassesPoint( FFrame& Stack, RESULT_DECL )
 
 	*(DWORD*)Result = Encompasses(InLocation);
 }
+#endif
 
 void AHUD::Draw3DLine(FVector Start, FVector End, FColor LineColor)
 {
@@ -3750,6 +3711,7 @@ void AHUD::Draw2DLine(INT X1,INT Y1,INT X2,INT Y2,FColor LineColor)
 	DrawLine2D(Canvas->Canvas, FVector2D(X1, Y1), FVector2D(X2, Y2), LineColor);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /* DrawActorOverlays()
 draw overlays for actors that were rendered this tick
 */
@@ -3772,6 +3734,34 @@ void AHUD::DrawActorOverlays(FVector ViewPoint, FRotator ViewRotation)
 		}
 	}
 }
+#else
+static_assert(sizeof(AHUD) == 0x444);
+static_assert(offsetof(AHUD, Canvas) == 0x414);
+
+static_assert(offsetof(AHUD, PlayerOwner) == 0x1cc);
+static_assert(offsetof(AHUD, LocalMessages) == 0x20c);
+static_assert(sizeof(FHudLocalizedMessage) == 0x40);
+
+namespace
+{
+const Native* FindHUDNative(const TCHAR* Name)
+{
+	static const Native Draw2DLine = static_cast<Native>(&AHUD::execDraw2DLine);
+	static const Native Draw3DLine = static_cast<Native>(&AHUD::execDraw3DLine);
+	if (appStrcmp(Name, TEXT("intAHUDexecDraw2DLine")) == 0)
+		return &Draw2DLine;
+	if (appStrcmp(Name, TEXT("intAHUDexecDraw3DLine")) == 0)
+		return &Draw3DLine;
+	return NULL;
+}
+}
+
+void InitializeRetailHUDRegistrant(INT& Lookup)
+{
+	AHUD::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindHUDNative);
+}
+#endif
 /** Flush persistent lines */
 void AActor::FlushPersistentDebugLines() const
 {
@@ -3802,30 +3792,70 @@ void AActor::DrawDebugPoint(FVector Position, FLOAT Size, FLinearColor PointColo
 	}
 }
 
-/** Draw a debug box */
+namespace
+{
+template <typename TEmitLine>
+void EmitDebugBox(const FVector& Center,const FVector& Box,TEmitLine EmitLine)
+{
+	EmitLine(Center + FVector( Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X, -Box.Y, Box.Z));
+	EmitLine(Center + FVector( Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X, -Box.Y, Box.Z));
+	EmitLine(Center + FVector(-Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X,  Box.Y, Box.Z));
+	EmitLine(Center + FVector(-Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X,  Box.Y, Box.Z));
+	EmitLine(Center + FVector( Box.X,  Box.Y, -Box.Z), Center + FVector( Box.X, -Box.Y, -Box.Z));
+	EmitLine(Center + FVector( Box.X, -Box.Y, -Box.Z), Center + FVector(-Box.X, -Box.Y, -Box.Z));
+	EmitLine(Center + FVector(-Box.X, -Box.Y, -Box.Z), Center + FVector(-Box.X,  Box.Y, -Box.Z));
+	EmitLine(Center + FVector(-Box.X,  Box.Y, -Box.Z), Center + FVector( Box.X,  Box.Y, -Box.Z));
+	EmitLine(Center + FVector( Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X,  Box.Y, -Box.Z));
+	EmitLine(Center + FVector( Box.X, -Box.Y,  Box.Z), Center + FVector( Box.X, -Box.Y, -Box.Z));
+	EmitLine(Center + FVector(-Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X, -Box.Y, -Box.Z));
+	EmitLine(Center + FVector(-Box.X,  Box.Y,  Box.Z), Center + FVector(-Box.X,  Box.Y, -Box.Z));
+}
+}
+
 void AActor::DrawDebugBox(FVector Center, FVector Box, BYTE R, BYTE G, BYTE B, UBOOL bPersistentLines) const
 {
-	// no debug line drawing on dedicated server
 	if (GWorld->GetNetMode() != NM_DedicatedServer)
 	{
 		ULineBatchComponent* LineBatcher = bPersistentLines ? GWorld->PersistentLineBatcher : GWorld->LineBatcher;
-
-		LineBatcher->DrawLine(Center + FVector( Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X, -Box.Y, Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector( Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X, -Box.Y, Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X,  Box.Y, Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X,  Box.Y, Box.Z), FColor(R, G, B), SDPG_World);
-
-		LineBatcher->DrawLine(Center + FVector( Box.X,  Box.Y, -Box.Z), Center + FVector( Box.X, -Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector( Box.X, -Box.Y, -Box.Z), Center + FVector(-Box.X, -Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X, -Box.Y, -Box.Z), Center + FVector(-Box.X,  Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X,  Box.Y, -Box.Z), Center + FVector( Box.X,  Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-
-		LineBatcher->DrawLine(Center + FVector( Box.X,  Box.Y,  Box.Z), Center + FVector( Box.X,  Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector( Box.X, -Box.Y,  Box.Z), Center + FVector( Box.X, -Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X, -Box.Y,  Box.Z), Center + FVector(-Box.X, -Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
-		LineBatcher->DrawLine(Center + FVector(-Box.X,  Box.Y,  Box.Z), Center + FVector(-Box.X,  Box.Y, -Box.Z), FColor(R, G, B), SDPG_World);
+		const FColor Color(R, G, B);
+		EmitDebugBox(Center, Box, [&](const FVector& Start,const FVector& End)
+		{
+			LineBatcher->DrawLine(Start, End, Color, SDPG_World);
+		});
 	}
 }
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+namespace
+{
+ULineBatchComponent* TimedDebugBatcher(FLOAT TimeToLive)
+{
+	return TimeToLive != 0.f ? GWorld->PersistentLineBatcher : GWorld->LineBatcher;
+}
+
+FLOAT DebugLifeTime(const ULineBatchComponent& Batcher,FLOAT TimeToLive)
+{
+	return TimeToLive > 0.f ? TimeToLive : Batcher.DefaultLifeTime;
+}
+}
+
+void AActor::DrawDebugLineTime(FVector LineStart,FVector LineEnd,BYTE R,BYTE G,BYTE B,FLOAT TimeToLive) const
+{
+	ULineBatchComponent& Batcher = *TimedDebugBatcher(TimeToLive);
+	Batcher.DrawLineWithLifeTime(LineStart,LineEnd,FColor(R,G,B),SDPG_World,0.f,DebugLifeTime(Batcher,TimeToLive));
+}
+
+void AActor::DrawDebugBoxTime(FVector Center,FVector Extent,BYTE R,BYTE G,BYTE B,FLOAT TimeToLive) const
+{
+	ULineBatchComponent& Batcher = *TimedDebugBatcher(TimeToLive);
+	const FColor Color(R,G,B);
+	const FLOAT LifeTime = DebugLifeTime(Batcher,TimeToLive);
+	EmitDebugBox(Center,Extent,[&](const FVector& Start,const FVector& End)
+	{
+		Batcher.DrawLineWithLifeTime(Start,End,Color,SDPG_World,0.f,LifeTime);
+	});
+}
+#endif
 
 /** Draw a debug wire star */
 void AActor::DrawDebugStar(FVector Position,FLOAT Size,BYTE R,BYTE G,BYTE B,UBOOL bPersistentLines) const
@@ -3861,60 +3891,37 @@ void AActor::DrawDebugCoordinateSystem(FVector AxisLoc, FRotator AxisRot, FLOAT 
 }
 
 
-/** Draw a debug sphere */
-void AActor::DrawDebugSphere(FVector Center, FLOAT Radius, INT Segments, BYTE R, BYTE G, BYTE B, UBOOL bPersistentLines) const
+namespace
 {
-	// no debug line drawing on dedicated server
+void EmitDebugSphere(ULineBatchComponent& Batcher,FVector Center,FLOAT Radius,INT Segments,const FColor& Color,FLOAT LifeTime)
+{
+	TArray<ULineBatchComponent::FLine> Lines;
+	const INT SegmentCount = Max(Segments, 4);
+	Lines.Empty(SegmentCount * SegmentCount * 2);
+	UE3::DebugGeometry::EmitSphereEdges(Center, Radius, SegmentCount, [&](const FVector& Start, const FVector& End)
+	{
+		Lines.AddItem(ULineBatchComponent::FLine(Start, End, Color, LifeTime, 0.0f, SDPG_World));
+	});
+	Batcher.DrawLines(Lines);
+}
+}
+
+void AActor::DrawDebugSphere(FVector Center,FLOAT Radius,INT Segments,BYTE R,BYTE G,BYTE B,UBOOL bPersistentLines) const
+{
 	if (GWorld->GetNetMode() != NM_DedicatedServer)
 	{
-		// Need at least 4 segments
-		Segments = Max(Segments, 4);
-
-		FVector Vertex1, Vertex2, Vertex3, Vertex4;
-		const INT AngleInc = 65536 / Segments;
-		INT NumSegmentsY = Segments, Latitude = AngleInc;
-		INT NumSegmentsX, Longitude;
-		FLOAT SinY1 = 0.0f, CosY1 = 1.0f, SinY2, CosY2;
-		FLOAT SinX, CosX;
-		const FColor Color = FColor(R, G, B);
-
-		ULineBatchComponent* LineBatcher = bPersistentLines ? GWorld->PersistentLineBatcher : GWorld->LineBatcher;
-
-		TArray<ULineBatchComponent::FLine> Lines;
-		Lines.Empty(NumSegmentsY * Segments * 2);
-		while( NumSegmentsY-- )
-		{
-			SinY2 = GMath.SinTab(Latitude);
-			CosY2 = GMath.CosTab(Latitude);
-
-			Vertex1 = FVector(SinY1, 0.0f, CosY1) * Radius + Center;
-			Vertex3 = FVector(SinY2, 0.0f, CosY2) * Radius + Center;
-			Longitude = AngleInc;
-
-			NumSegmentsX = Segments;
-			while( NumSegmentsX-- )
-			{
-				SinX = GMath.SinTab(Longitude);
-				CosX = GMath.CosTab(Longitude);
-
-				Vertex2 = FVector((CosX * SinY1), (SinX * SinY1), CosY1) * Radius + Center;
-				Vertex4 = FVector((CosX * SinY2), (SinX * SinY2), CosY2) * Radius + Center;
-
-				Lines.AddItem(ULineBatchComponent::FLine(Vertex1, Vertex2, Color, LineBatcher->DefaultLifeTime, 0.0f, SDPG_World));
-				Lines.AddItem(ULineBatchComponent::FLine(Vertex1, Vertex3, Color, LineBatcher->DefaultLifeTime, 0.0f, SDPG_World));
-
-				Vertex1 = Vertex2;
-				Vertex3 = Vertex4;
-				Longitude += AngleInc;
-			}
-			SinY1 = SinY2;
-			CosY1 = CosY2;
-			Latitude += AngleInc;
-		}
-		LineBatcher->DrawLines(Lines);
+		ULineBatchComponent& Batcher = *(bPersistentLines ? GWorld->PersistentLineBatcher : GWorld->LineBatcher);
+		EmitDebugSphere(Batcher,Center,Radius,Segments,FColor(R,G,B),Batcher.DefaultLifeTime);
 	}
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void AActor::DrawDebugSphereTime(FVector Center,FLOAT Radius,INT Segments,BYTE R,BYTE G,BYTE B,FLOAT TimeToLive) const
+{
+	ULineBatchComponent& Batcher = *(TimeToLive > 0.f ? GWorld->PersistentLineBatcher : GWorld->LineBatcher);
+	EmitDebugSphere(Batcher,Center,Radius,Segments,FColor(R,G,B),DebugLifeTime(Batcher,TimeToLive));
+}
+#endif
 
 /** Draw a debug cylinder */
 void AActor::DrawDebugCylinder(FVector Start, FVector End, FLOAT Radius, INT Segments, BYTE R, BYTE G, BYTE B, UBOOL bPersistentLines) const
@@ -3968,6 +3975,69 @@ void AActor::DrawDebugCylinder(FVector Start, FVector End, FLOAT Radius, INT Seg
 	}
 }
 
+namespace
+{
+FVector DebugConeDirection(FLOAT Theta,FLOAT SinHalfX,FLOAT SinHalfY)
+{
+	const FLOAT SinSqX = SinHalfX * SinHalfX;
+	const FLOAT SinSqY = SinHalfY * SinHalfY;
+	const FLOAT Phi = appAtan2(appSin(Theta)*SinHalfY,appCos(Theta)*SinHalfX);
+	const FLOAT SinPhi = appSin(Phi);
+	const FLOAT CosPhi = appCos(Phi);
+	const FLOAT SinSqPhi = SinPhi * SinPhi;
+	const FLOAT CosSqPhi = CosPhi * CosPhi;
+	const FLOAT RadiusSq = SinSqX * SinSqY / (SinSqX * SinSqPhi + SinSqY * CosSqPhi);
+	const FLOAT Radius = appSqrt(RadiusSq);
+	const FLOAT Height = appSqrt(1.f - RadiusSq);
+	return FVector(1.f - 2.f * RadiusSq,2.f * Height * (Radius * CosPhi),2.f * Height * (Radius * SinPhi));
+}
+}
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void AActor::DrawDebugArc(FVector Origin,FVector Up,FVector Forward,FLOAT Size,INT Degrees,INT ArcDegreesResolution,BYTE R,BYTE G,BYTE B,UBOOL bUseDistanceMarker,UBOOL bPersistentLines) const
+{
+	if (Degrees == 0)
+	{
+		Degrees = 1;
+		ArcDegreesResolution = 1;
+	}
+	ArcDegreesResolution = Max(ArcDegreesResolution,1);
+	const INT PointCount = Max(Abs(Degrees + ArcDegreesResolution) / ArcDegreesResolution,1);
+	// The script parameter named Degrees is in rotator units.
+	constexpr FLOAT RotatorUnitsPerTurn = 65536.f;
+	constexpr FLOAT RadiansPerUnit = 2.f * PI / RotatorUnitsPerTurn;
+	constexpr FLOAT ArcHalfAngle = 0.125f;
+	constexpr FLOAT DistanceMarkerScale = 1.1f;
+	const FLOAT SinHalfAngle = appSin(ArcHalfAngle);
+	const FLOAT AngleRadians = Degrees * RadiansPerUnit;
+	const FLOAT StepRadians = ArcDegreesResolution * RadiansPerUnit;
+	const FLOAT InverseSampleCount = 1.f / (AngleRadians / StepRadians);
+	const FLOAT LastRadians = Abs(Degrees) * RadiansPerUnit;
+
+	Up = Up.SafeNormal();
+	Forward = Forward.SafeNormal();
+	const FVector Side = Degrees > 0 ? Up ^ Forward : Forward ^ Up;
+	const FMatrix ToWorld = FScaleMatrix(FVector(Size)) * FMatrix(Up,Forward,Side,Origin);
+	ULineBatchComponent& Batcher = *(bPersistentLines ? GWorld->PersistentLineBatcher : GWorld->LineBatcher);
+	const FColor Color(R,G,B);
+	FVector Previous = Origin;
+	for (INT Index = 0; Index < PointCount; ++Index)
+	{
+		const FLOAT Theta = Index == PointCount-1 ? LastRadians : Index * InverseSampleCount * AngleRadians;
+		FVector Local = DebugConeDirection(Theta,SinHalfAngle,SinHalfAngle);
+		Local.X = 0.f;
+		const FVector Point = ToWorld.TransformFVector(Local);
+		if (bUseDistanceMarker)
+		{
+			Batcher.DrawLine(Origin,ToWorld.TransformFVector(Local * DistanceMarkerScale),Color,SDPG_World);
+		}
+		Batcher.DrawLine(Point,Previous,Color,SDPG_World);
+		Previous = Point;
+	}
+	Batcher.DrawLine(Origin,Previous,Color,SDPG_World);
+}
+#endif
+
 void AActor::DrawDebugCone(FVector Origin, FVector Direction, FLOAT Length, FLOAT AngleWidth, FLOAT AngleHeight, INT NumSides, FColor DrawColor, UBOOL bPersistentLines) const
 {
 	// no debug line drawing on dedicated server
@@ -3982,33 +4052,11 @@ void AActor::DrawDebugCone(FVector Origin, FVector Direction, FLOAT Length, FLOA
 		const FLOAT SinX_2 = appSin(0.5f * Angle1);
 		const FLOAT SinY_2 = appSin(0.5f * Angle2);
 
-		const FLOAT SinSqX_2 = SinX_2 * SinX_2;
-		const FLOAT SinSqY_2 = SinY_2 * SinY_2;
-
-		const FLOAT TanX_2 = appTan(0.5f * Angle1);
-		const FLOAT TanY_2 = appTan(0.5f * Angle2);
-
 		TArray<FVector> ConeVerts(NumSides);
-
-		for(INT i = 0; i < NumSides; i++)
+		for (INT Index = 0; Index < NumSides; ++Index)
 		{
-			const FLOAT Fraction	= (FLOAT)i/(FLOAT)(NumSides);
-			const FLOAT Thi			= 2.f * PI * Fraction;
-			const FLOAT Phi			= appAtan2(appSin(Thi)*SinY_2, appCos(Thi)*SinX_2);
-			const FLOAT SinPhi		= appSin(Phi);
-			const FLOAT CosPhi		= appCos(Phi);
-			const FLOAT SinSqPhi	= SinPhi*SinPhi;
-			const FLOAT CosSqPhi	= CosPhi*CosPhi;
-
-			const FLOAT RSq			= SinSqX_2*SinSqY_2 / (SinSqX_2*SinSqPhi + SinSqY_2*CosSqPhi);
-			const FLOAT R			= appSqrt(RSq);
-			const FLOAT Sqr			= appSqrt(1-RSq);
-			const FLOAT Alpha		= R*CosPhi;
-			const FLOAT Beta		= R*SinPhi;
-
-			ConeVerts(i).X = (1 - 2*RSq);
-			ConeVerts(i).Y = 2 * Sqr * Alpha;
-			ConeVerts(i).Z = 2 * Sqr * Beta;
+			const FLOAT Fraction = (FLOAT)Index / (FLOAT)NumSides;
+			ConeVerts(Index) = DebugConeDirection(2.f * PI * Fraction,SinX_2,SinY_2);
 		}
 
 		// Calculate transform for cone.
@@ -4071,6 +4119,7 @@ void AActor::DrawDebugString(FVector TextLocation,const FString& Text,class AAct
 	}
 }
 
+#if !UE3_RETAIL_TD
 void AActor::FlushDebugStrings() const
 {
 	// iterate through the controller list
@@ -4084,6 +4133,7 @@ void AActor::FlushDebugStrings() const
 		}
 	}	
 }
+#endif
 
 void AActor::DrawDebugFrustrum(const FMatrix& FrustumToWorld,BYTE R,BYTE G,BYTE B,UBOOL bPersistentLines) const
 {
@@ -4248,12 +4298,14 @@ void AActor::AttachComponent(class UActorComponent* NewComponent)
 		NewComponent->ConditionalAttach(GWorld->Scene,this,LocalToWorld());
 		Components.AddItem(NewComponent);
 
+#if !UE3_RETAIL_TD
 		// Notify the texture streaming system
 		const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(NewComponent);
 		if ( Primitive )
 		{
 			GStreamingManager->NotifyPrimitiveAttached( Primitive, DPT_Spawned );
 		}
+#endif
 	}
 }
 
@@ -4267,12 +4319,14 @@ void AActor::DetachComponent(UActorComponent* ExComponent)
 	{
 		if(Components.RemoveItem(ExComponent) > 0)
 		{
+#if !UE3_RETAIL_TD
 			// Notify the texture streaming system
 			const UPrimitiveComponent* Primitive = ConstCast<UPrimitiveComponent>(ExComponent);
 			if ( Primitive )
 			{
 				GStreamingManager->NotifyPrimitiveDetached( Primitive );
 			}
+#endif
 
 			// If the component passed in was actually in the components array, detach the component from this actor.
 			ExComponent->ConditionalDetach();

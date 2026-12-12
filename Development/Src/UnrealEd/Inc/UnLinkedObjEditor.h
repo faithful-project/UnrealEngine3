@@ -329,7 +329,7 @@ protected:
 class FLinkedObjViewportClient : public FEditorLevelViewportClient
 {
 public:
-	FLinkedObjViewportClient( FLinkedObjEdNotifyInterface* InEdInterface );
+	FLinkedObjViewportClient( FLinkedObjEdNotifyInterface* InEdInterface, wxWindow* InDialogParent = NULL );
 
 	virtual void Draw(FViewport* Viewport,FCanvas* Canvas);
 	virtual UBOOL InputKey(FViewport* Viewport,INT ControllerId,FName Key,EInputEvent Event,FLOAT AmountDepressed = 1.f,UBOOL bGamepad=FALSE);
@@ -420,6 +420,12 @@ public:
 	
 	/** Updates to the latest real time if the viewport real time flag is set. Useful when pausing material expressions*/
 	FLOAT CachedRealTime;
+
+#if UE3_RETAIL_TD
+private:
+	UBOOL bInvertMousePan;
+	wxWindow* DialogParent;
+#endif
 };
 
 /*-----------------------------------------------------------------------------
@@ -439,6 +445,7 @@ public:
 	DECLARE_EVENT_TABLE()
 };
 
+#if !UE3_RETAIL_TD
 /*-----------------------------------------------------------------------------
 	FLinkedObjEdNavigationHistoryData
 -----------------------------------------------------------------------------*/
@@ -818,5 +825,7 @@ private:
 	// Note: The following macro changes the access specifier to protected
 	DECLARE_EVENT_TABLE()
 };
+
+#endif
 
 #endif	// __UNLINKEDOBJEDITOR_H__

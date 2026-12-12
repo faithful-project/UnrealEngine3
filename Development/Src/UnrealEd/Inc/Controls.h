@@ -7,6 +7,8 @@
 #ifndef __CONTROLS_H__
 #define __CONTROLS_H__
 
+#include "Utils.h"
+
 
 
 UBOOL IsChildWindowOf (wxWindow* InChildWindow, wxWindow* InTestParentWindow);
@@ -19,7 +21,7 @@ class WxRect : public wxRect
 {
 public:
 	/** Default constructor */
-	WxRect() : wxRect(x, y, width, height)
+	WxRect() : wxRect()
 	{}
 
 	/** Copy constructor */
@@ -118,8 +120,12 @@ private:
 class WxStatusBar : public wxStatusBar
 {
 public:
+#if UE3_RETAIL_TD
+	WxStatusBar() = default;
+#else
 	WxStatusBar();
 	WxStatusBar( wxWindow* parent, wxWindowID id );
+#endif
 
 	/** 
 	 * Sets the provided string to the status bar field at index 'i'
@@ -139,6 +145,7 @@ public:
 	/** Update the position and size of the status bar */
 	virtual void RefreshPositionAndSize() = 0;
 
+#if !UE3_RETAIL_TD
 	// Standard StatusBar Specific Functions.
 
 	/**
@@ -151,6 +158,7 @@ public:
 	{
 		// Intentionally left empty.
 	}
+#endif
 
 };
 
@@ -336,8 +344,8 @@ class WxTreeCtrl : public wxTreeCtrl
 public:
 	/** Default constructor for use in two-stage dynamic window creation */
 	WxTreeCtrl() :
-	  ContextMenu(NULL),
-	  bInSetFocus(FALSE)
+	  bInSetFocus(FALSE),
+	  ContextMenu(NULL)
 	{
 	}
 
@@ -388,7 +396,9 @@ public:
 	 */
 	virtual void RestoreSelectionExpansionState();
 
+#if !UE3_RETAIL_TD
 	void OnShowContextMenu( wxTreeEvent& Event );
+#endif
 
 protected:
 
@@ -413,6 +423,11 @@ protected:
 	 * @param	ItemData	the data associated with the item that the user right-clicked on
 	 */
 	virtual void ShowPopupMenu( class WxTreeObjectWrapper* ItemData );
+
+#if UE3_RETAIL_TD
+	virtual void OnRightButtonDownCallback( wxMouseEvent& Event );
+	DECLARE_EVENT_TABLE()
+#endif
 
 	/** Context menu associated with this tree control, displayed when the user right clicks on a tree control item. */
 	wxMenu* ContextMenu;
@@ -445,7 +460,7 @@ protected:
 	{
 		wxTreeItemId id = HitTest( wxPoint( In.GetX(), In.GetY() ) );
 
-		if( id > 0 )
+		if( id.IsOk() )
 		{
 			class WxTreeObjectWrapper* ObjectWrapper = (WxTreeObjectWrapper*)GetItemData( id );
 			if( ObjectWrapper )

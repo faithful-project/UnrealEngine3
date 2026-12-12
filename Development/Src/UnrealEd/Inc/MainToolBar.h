@@ -46,6 +46,34 @@ private:
 /**
  * The toolbar that sits at the top of the main editor frame.
  */
+#if UE3_RETAIL_TD
+class WxMainToolBar : public wxToolBar
+{
+public:
+	WxMainToolBar(wxWindow* Parent, wxWindowID Id);
+	void SetCurrentCoordSystem(ECoordSystem CoordSystem);
+	void SetPushViewState(UBOOL bIsPushingView);
+	void EnablePushView(UBOOL bEnabled);
+
+private:
+	void OnTransformButtonRightClick(wxCommandEvent& Event);
+	void OnLightingTools(wxCommandEvent& Event);
+	DECLARE_EVENT_TABLE();
+
+	WxMaskedBitmap NewB, OpenB, SaveB, SaveAllB, UndoB, RedoB, CutB, CopyB, PasteB, SearchB;
+	WxMaskedBitmap FullScreenB, GenericB, KismetB, MouseLockB, ShowWidgetB, TranslateB, RotateB;
+	WxMaskedBitmap ScaleB, ScaleNonUniformB, BrushPolysB, PrefabLockB, DistributionToggleB;
+	WxMaskedBitmap ViewPushStartB, ViewPushStopB;
+	WxMaskedBitmap PublishCookB, SocketsB;
+	WxBitmap BuildGeometryB, BuildLightingB, BuildPathsB, BuildCoverB, BuildAllB;
+	WxBitmap PlayB;
+	WxMenuButton MRUButton;
+	wxMenu PasteSpecialMenu;
+	wxMenu LightingToolsMenu;
+	wxComboBox* CoordSystemCombo;
+	wxToolBarToolBase* ViewPushStartStopButton;
+};
+#else
 class WxMainToolBar : public WxToolBar
 {
 public:
@@ -149,6 +177,7 @@ private:
 public:
 	wxComboBox* CoordSystemCombo;
 };
+#endif
 
 /**
  *	WxLightingQualityToolBarButtonRightClick 

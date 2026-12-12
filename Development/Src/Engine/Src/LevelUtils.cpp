@@ -55,30 +55,6 @@ void FLevelUtils::GetWorlds(TArray<UWorld*>& OutWorlds, UBOOL bIncludeGWorld, UB
 /////////////////////////////////////////////////////////////////////////////////////////
 
 /**
- * Returns the streaming level corresponding to the specified ULevel, or NULL if none exists.
- *
- * @param		Level		The level to query.
- * @return					The level's streaming level, or NULL if none exists.
- */
-ULevelStreaming* FLevelUtils::FindStreamingLevel(ULevel* Level)
-{
-	ULevelStreaming* MatchingLevel = NULL;
-
-	AWorldInfo*	WorldInfo = GWorld->GetWorldInfo();
-	for( INT LevelIndex = 0 ; LevelIndex < WorldInfo->StreamingLevels.Num() ; ++LevelIndex )
-	{
-		ULevelStreaming* CurStreamingLevel = WorldInfo->StreamingLevels( LevelIndex );
-		if( CurStreamingLevel && CurStreamingLevel->LoadedLevel == Level )
-		{
-			MatchingLevel = CurStreamingLevel;
-			break;
-		}
-	}
-
-	return MatchingLevel;
-}
-
-/**
  * Returns the streaming level by package name, or NULL if none exists.
  *
  * @param		PackageName		Name of the package containing the ULevel to query
@@ -216,6 +192,7 @@ UBOOL FLevelUtils::RemoveLevelFromWorld(ULevel* Level)
  */
 UBOOL FLevelUtils::IsLevelLocked(ULevel* Level)
 {
+#if !UE3_RETAIL_TD
 	// Don't permit spawning in read only levels if they are locked
 	if ( GIsEditor && !GIsEditorLoadingMap )
 	{
@@ -237,6 +214,7 @@ UBOOL FLevelUtils::IsLevelLocked(ULevel* Level)
 			}
 		}
 	}
+#endif
 
 	// PIE levels, the persistent level, and transient move levels are usually never locked.
 	if ( Level->IsInPIEPackage() || Level == GWorld->PersistentLevel || Level->GetName() == TEXT("TransLevelMoveBuffer") )
@@ -360,14 +338,19 @@ UBOOL FLevelUtils::IsLevelVisible(ULevelStreaming* StreamingLevel)
  */
 UBOOL FLevelUtils::IsLevelVisible(ULevel* Level)
 {
-	// P-level is specially handled
 	if ( Level == GWorld->PersistentLevel )
 	{
+#if UE3_RETAIL_TD
+		return TRUE;
+#else
 		return !( GWorld->PersistentLevel->GetWorldInfo()->bHiddenEdLevel );
+#endif
 	}
 
-	// Handle streaming level
 	ULevelStreaming* StreamingLevel = FindStreamingLevel( Level );
+#if UE3_RETAIL_TD
+	return IsLevelVisible( StreamingLevel );
+#else
 	if( StreamingLevel )
 	{
 		return IsLevelVisible( StreamingLevel );
@@ -378,8 +361,10 @@ UBOOL FLevelUtils::IsLevelVisible(ULevel* Level)
 	}
 
 	return TRUE;
+#endif
 }
 
+#if !UE3_RETAIL_TD
 /**
 * @return		TRUE if the actor should be considered for layer visibility, FALSE otherwise.
 */
@@ -507,3 +492,4 @@ void FLevelUtils::SetLevelVisibility(ULevelStreaming* StreamingLevel, ULevel* Le
 	GCallbackEvent->Send( CALLBACK_RefreshEditor_LayerBrowser );
 #endif // WITH_EDITORONLY_DATA
 }
+#endif

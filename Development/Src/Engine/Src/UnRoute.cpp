@@ -8,19 +8,29 @@
 #include "EngineAIClasses.h"
 
 IMPLEMENT_CLASS(ADynamicAnchor);
+#if UE3_RETAIL_NATIVE_LOOKUP
+static_assert(sizeof(ADynamicAnchor) == 0x318);
+static_assert(offsetof(ADynamicAnchor, CurrentUser) == 0x314);
+#endif
 
 // path constraints
 IMPLEMENT_CLASS(UPathConstraint);
 IMPLEMENT_CLASS(UPath_TowardGoal);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UPath_TowardPoint);
+#endif
 IMPLEMENT_CLASS(UPath_AlongLine);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UPath_WithinTraversalDist);
 IMPLEMENT_CLASS(UPath_WithinDistanceEnvelope);
 IMPLEMENT_CLASS(UPath_MinDistBetweenSpecsOfType);
 IMPLEMENT_CLASS(UPath_AvoidInEscapableNodes);
+#endif
 IMPLEMENT_CLASS(UPathGoalEvaluator);
 IMPLEMENT_CLASS(UGoal_AtActor);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UGoal_Null);
+#endif
 
 /************************************************************************
    A* functions follow
@@ -107,6 +117,23 @@ UBOOL AddToOpen(ANavigationPoint*& OpenList, ANavigationPoint* NodeToAdd, ANavig
 	return InsertSorted(NodeToAdd,OpenList);
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static UBOOL AddNodeToOpen(ANavigationPoint*& OpenList, ANavigationPoint* NodeToAdd, INT EdgeCost, UReachSpec* EdgeSpec, APawn* Pawn)
+{
+	ANavigationPoint* Predecessor = EdgeSpec->Start;
+	NodeToAdd->visitedWeight = EdgeCost + Predecessor->visitedWeight;
+	NodeToAdd->previousPath = Predecessor;
+	NodeToAdd->bestPathWeight = NodeToAdd->visitedWeight;
+	for (UPathConstraint* Constraint = Pawn->PathConstraintList; Constraint != NULL; Constraint = Constraint->NextConstraint)
+	{
+		if (!Constraint->EvaluatePath(EdgeSpec, Pawn, NodeToAdd->bestPathWeight))
+		{
+			return FALSE;
+		}
+	}
+	return InsertSorted(NodeToAdd, OpenList);
+}
+#else
 UBOOL AddNodeToOpen( ANavigationPoint*& OpenList, ANavigationPoint* NodeToAdd, INT EdgeCost, INT HeuristicCost, UReachSpec* EdgeSpec, APawn* Pawn )
 {
 	ANavigationPoint* Predecessor = EdgeSpec->Start;
@@ -126,6 +153,8 @@ UBOOL AddNodeToOpen( ANavigationPoint*& OpenList, ANavigationPoint* NodeToAdd, I
 	NodeToAdd->bestPathWeight = NodeToAdd->visitedWeight + HeuristicCost;
 	return InsertSorted( NodeToAdd, OpenList );
 }
+
+#endif
 
 // walks the A* previousPath list and adds the path to the routecache (reversing it so the order is start->goal)
 static void SaveResultingPath(ANavigationPoint* Start, ANavigationPoint* Goal, APawn* Pawn)
@@ -184,6 +213,7 @@ FLOAT CallTotal=0.f;
 FConstraintProfileDatum* ProfileDatum = NULL;
 #endif
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 static UBOOL ApplyConstraints(APawn* Pawn, UReachSpec* EdgeSpec, INT& EdgeCost, INT& HeuristicCost)
 {
 #if DO_PATHCONSTRAINT_PROFILING
@@ -220,6 +250,8 @@ static UBOOL ApplyConstraints(APawn* Pawn, UReachSpec* EdgeSpec, INT& EdgeCost, 
 
 	return TRUE;
 }
+
+#endif
 
 static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
  {
@@ -274,9 +306,16 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 	// set a default value if none was specified in the goal evaluator
 	if (MaxPathVisits == 0)
 	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		MaxPathVisits = 768;
+#else
 		MaxPathVisits = UPathGoalEvaluator::StaticClass()->GetDefaultObject<UPathGoalEvaluator>()->MaxPathVisits;
+#endif
 	}
 	INT NumVisits = 0;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UBOOL bReachedGoal = FALSE;
+#endif
 
 #if DO_PATH_PROFILING
 	FLOAT EvaluateGoalTime = 0;
@@ -309,6 +348,9 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 			DEBUGPATHLOG(FString::Printf(TEXT("-! found path to goal from %s"),*CurrentNode->GetName()));
 
 			GoalCheck->GeneratedGoal = PossibleGoal;
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			bReachedGoal = TRUE;
+#endif
 #if DO_PATH_PROFILING
 			UNCLOCK_CYCLES(ThisEvaluateGoalTime);
 			EvaluateGoalTime += ThisEvaluateGoalTime;
@@ -324,9 +366,13 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 		// cap Open list pops at MaxPathVisits (after we check for goal, because if we just popped the goal off we don't want to do this :) )
 		if(	++NumVisits > MaxPathVisits )
 		{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			GoalCheck->GeneratedGoal = CurrentNode;
+#else
 			debugf(NAME_DevPath, TEXT("Path Warning!!! %s Exceeded maximum path visits while trying to path from %s, Returning best guess."), *Pawn->GetName(), *Start->GetName());
 			DEBUGPATHLOG(FString::Printf(TEXT("Path Warning!!! %s Exceeded maximum path visits while trying to path from %s, Returning best guess."), *Pawn->GetName(), *Start->GetName()));
 			GoalCheck->NotifyExceededMaxPathVisits(CurrentNode);
+#endif
 			break;
 		}
 
@@ -338,7 +384,11 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 #endif
 			// if it is a valid connection that the pawn can walk
 			UReachSpec *Spec = CurrentNode->PathList(PathIdx);
-			if( Spec == NULL || Spec->bDisabled || *Spec->End == NULL || Spec->End->ActorIsPendingKill() || !Spec->supports(iRadius,iHeight,moveFlags,iMaxFallSpeed) )
+			if (Spec == NULL ||
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+			Spec->bDisabled ||
+#endif
+			*Spec->End == NULL || Spec->End->ActorIsPendingKill() || !Spec->supports(iRadius,iHeight,moveFlags,iMaxFallSpeed) )
 			{
 				continue;
 			}
@@ -385,6 +435,7 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 				continue;
 			}
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			// apply our path constraints to this edge
 			INT HeuristicCost = 0;
 			if( !ApplyConstraints(Pawn,Spec,InitialCost,HeuristicCost) )
@@ -395,6 +446,7 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 
 			DEBUGPATHLOG(FString::Printf(TEXT("---= final costs: %i (%i) "), InitialCost, HeuristicCost));
 
+#endif
 			UBOOL bIsOnClosed	= CurrentNeighbor->bAlreadyVisited;
 			UBOOL bIsOnOpen		= CurrentNeighbor->prevOrdered != NULL || CurrentNeighbor->nextOrdered != NULL || OpenList == CurrentNeighbor;
 
@@ -422,7 +474,11 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 			}
 
 			// add the new node to the open list
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			if (!AddNodeToOpen(OpenList, CurrentNeighbor, InitialCost, Spec, Pawn))
+#else
 			if( !AddNodeToOpen( OpenList, CurrentNeighbor, InitialCost, HeuristicCost, Spec, Pawn ) )
+#endif
 			{
 				break;
 			}
@@ -440,7 +496,11 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 	DWORD DetermineFinalGoalTime = 0;
 	CLOCK_CYCLES(DetermineFinalGoalTime);
 #endif
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const UBOOL bPathComplete = bReachedGoal || GoalCheck->DetermineFinalGoal(GoalCheck->GeneratedGoal);
+#else
 	UBOOL bPathComplete = GoalCheck->DetermineFinalGoal( GoalCheck->GeneratedGoal );
+#endif
 #if DO_PATH_PROFILING
 	UNCLOCK_CYCLES(DetermineFinalGoalTime);
 #endif
@@ -504,7 +564,11 @@ static UBOOL GenerateConstrainedPath( APawn *Pawn, ANavigationPoint *Start )
 	return bPathComplete;
 }
 
-static UBOOL AStarBestPathTo(APawn *Pawn, ANavigationPoint *Start, ANavigationPoint *Goal, UBOOL bReturnPartial)
+static UBOOL AStarBestPathTo(APawn *Pawn, ANavigationPoint *Start, ANavigationPoint *Goal
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+	, UBOOL bReturnPartial
+#endif
+	)
 {
 //	Pawn->FlushPersistentDebugLines();
 
@@ -534,7 +598,11 @@ static UBOOL AStarBestPathTo(APawn *Pawn, ANavigationPoint *Start, ANavigationPo
 	
 
 	// maximum number of nodes to be popped from the open list before we bail out
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	const INT MaxPathVisits = 768;
+#else
 	const INT MaxPathVisits = 1024;
+#endif
 	INT NumVisits = 0;
 	
 	// ++ Begin A* Loop
@@ -571,7 +639,11 @@ static UBOOL AStarBestPathTo(APawn *Pawn, ANavigationPoint *Start, ANavigationPo
 		{
 			// if it is a valid connection that the pawn can walk
 			UReachSpec *Spec = CurrentNode->PathList(PathIdx);
-			if (Spec == NULL || Spec->bDisabled || *Spec->End == NULL || Spec->End->ActorIsPendingKill() || !Spec->supports(iRadius,iHeight,moveFlags,iMaxFallSpeed))
+			if (Spec == NULL ||
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+				Spec->bDisabled ||
+#endif
+				*Spec->End == NULL || Spec->End->ActorIsPendingKill() || !Spec->supports(iRadius,iHeight,moveFlags,iMaxFallSpeed))
 			{
 				continue;
 			}
@@ -722,6 +794,12 @@ ANavigationPoint* FSortedPathList::FindEndAnchor(APawn *Searcher, AActor *GoalAc
 
 UBOOL APawn::ValidAnchor()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (Anchor == NULL)
+	{
+		return FALSE;
+	}
+#else
 	// if bforcekeepanchor is on and the anchor is NULL, something bad happened..
 	checkSlow(!bForceKeepAnchor || Anchor != NULL);
 
@@ -732,8 +810,7 @@ UBOOL APawn::ValidAnchor()
 #endif
 		bForceKeepAnchor = FALSE;
 	}
-
-	
+#endif
 
 	if( bForceKeepAnchor || 
 		(Anchor && !Anchor->bBlocked 
@@ -769,6 +846,7 @@ static FORCEINLINE UBOOL HasReachSpecForAnchoring(ANavigationPoint* Start, ANavi
 	return (Spec != NULL && Spec->bAddToNavigationOctree);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** utility for FindAnchor() that will verify that the nav point is within maxstepheigt to TestLocation */
 static FORCEINLINE UBOOL NavPointWithinStepHeight( APawn* Pawn, const FVector& TestLocation, ANavigationPoint* NavCandidate)
 {
@@ -787,6 +865,7 @@ static FORCEINLINE UBOOL NavPointWithinStepHeight( APawn* Pawn, const FVector& T
 
 	return Abs<FLOAT>(NavGroundPos.Z-TestGroundPos.Z) < Pawn->MaxStepHeight;
 }
+#endif
 
 /** finds the closest NavigationPoint within MAXPATHDIST that is usable by this pawn and directly reachable to/from TestLocation
 * @param TestActor the Actor to find an anchor for
@@ -812,10 +891,17 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 	for (INT i = 0; i < Objects.Num(); i++)
 	{
 		ANavigationPoint* Nav = Objects(i)->GetOwner<ANavigationPoint>();
-		if (Nav != NULL 
-			&& Nav->IsUsableAnchorFor(this) 
+		if (
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			Velocity.Size2D() <= 310.f &&
+#endif
+			Nav != NULL
+			&& Nav->IsUsableAnchorFor(this)
 			&& (bStartPoint ? !Nav->bDestinationOnly : (!Nav->bSourceOnly && !Nav->bMakeSourceOnly))
-			&& NavPointWithinStepHeight(this,TestLocation,Nav))
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+			&& NavPointWithinStepHeight(this,TestLocation,Nav)
+#endif
+			)
 		{
 			Dist = 0.f;
 			return Nav;
@@ -828,14 +914,28 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 				*Spec->End != NULL && 
 				!Spec->End.Nav()->bSpecialMove &&	// Don't do for special move paths, it breaks special movement code
 				!Spec->End.Nav()->bDestinationOnly && 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 				!Spec->bDisabled &&
+#endif
 				Spec->supports(Radius, Height, MoveFlags, iMaxFallSpeed))
 			{
 				FLOAT StartDistSquared = (Spec->Start->Location - TestLocation).SizeSquared();
 				FLOAT EndDistSquared = (Spec->End->Location - TestLocation).SizeSquared();
-				// choose closer endpoint
-				if (StartDistSquared < EndDistSquared && Spec->Start->IsUsableAnchorFor(this) && HasReachSpecForAnchoring(Spec->End.Nav(), Spec->Start)) // only consider Start if there's a reverse ReachSpec
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				const FLOAT MaxEndpointHeightDifference = 60.f;
+				const UBOOL bStartWithinHeight = Abs(Spec->Start->Location.Z - TestLocation.Z) < MaxEndpointHeightDifference;
+				const UBOOL bEndWithinHeight = Abs(Spec->End->Location.Z - TestLocation.Z) < MaxEndpointHeightDifference;
+#endif
+				// Only consider Start if there is a reverse ReachSpec.
+				if (
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					bStartWithinHeight &&
+#endif
+					StartDistSquared < EndDistSquared && Spec->Start->IsUsableAnchorFor(this) && HasReachSpecForAnchoring(Spec->End.Nav(), Spec->Start))
 				{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					if (StartDistSquared < BestReachSpecPointDistSquared)
+#else
 					// if it's within stepheight, don't do a full test.. otherwise check reachability
 					UBOOL bReachable = NavPointWithinStepHeight(this,TestLocation,Spec->Start);
 					FVector RealLoc = Location;
@@ -847,6 +947,7 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 					}
 
 					if (bReachable && StartDistSquared < BestReachSpecPointDistSquared)
+#endif
 					{
 						if (bStartPoint && Spec->Start->PathList.Num() == 0)
 						{
@@ -864,8 +965,13 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 						}
 					}
 				}
-				else if (EndDistSquared < BestReachSpecPointDistSquared && Spec->End.Nav()->IsUsableAnchorFor(this))
+				else if (
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+					bEndWithinHeight &&
+#endif
+					EndDistSquared < BestReachSpecPointDistSquared && Spec->End.Nav()->IsUsableAnchorFor(this))
 				{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 					// if it's within stepheight, don't do a full test.. otherwise check reachability
 					UBOOL bReachable = NavPointWithinStepHeight(this,TestLocation,Spec->End.Nav());
 					FVector RealLoc = Location;
@@ -877,6 +983,7 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 					}
 
 					if (bReachable)
+#endif
 					{
 						if (bStartPoint && Spec->End.Nav()->PathList.Num() == 0)
 						{
@@ -912,7 +1019,12 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 	for (INT i = 0; i < Objects.Num(); i++)
 	{
 		ANavigationPoint* Nav = Objects(i)->GetOwner<ANavigationPoint>();
-		if (Nav != NULL && Nav->IsUsableAnchorFor(this) && (bStartPoint ? !Nav->bDestinationOnly : (!Nav->bSourceOnly && !Nav->bMakeSourceOnly)))
+		if (Nav != NULL && Nav->IsUsableAnchorFor(this)
+			&& (bStartPoint ? !Nav->bDestinationOnly : (!Nav->bSourceOnly && !Nav->bMakeSourceOnly
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+				&& !Nav->IsA(ACoverSlotMarker::StaticClass())
+#endif
+				)))
 		{
 			TestPoints.AddPath(Nav, appTrunc((TestLocation - Nav->Location).SizeSquared()));
 		}
@@ -947,7 +1059,9 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 						Spec->Start != NULL && 
 						*Spec->End != NULL &&
 						!Spec->End.Nav()->bSpecialMove &&	// Don't do for special move paths, it breaks special movement code
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 						!Spec->bDisabled &&
+#endif
 						Spec->supports( Radius, Height, MoveFlags, iMaxFallSpeed ) )
 					{
 						// make sure we're between the path's endpoints
@@ -959,9 +1073,10 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 							// see if it's reachable
 							if (pointReachable(ClosestPoint, 0))
 							{
-								// If looking for a start anchor...
-								// create a dynamic anchor that we can move from to one of the reachspec ends
+								// Create a dynamic anchor on the reachable point of the spec.
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 								if( bStartPoint )
+#endif
 								{
 									// we need StaticLoadClass() here to verify that the native class's defaults have been loaded, since it probably isn't referenced anywhere
 									StaticLoadClass(ADynamicAnchor::StaticClass(), NULL, TEXT("Engine.DynamicAnchor"), NULL, LOAD_None, NULL);
@@ -972,6 +1087,7 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 										Result = DynamicAnchor;
 									}
 								}
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 								// Otherwise, we can't use a dynamic anchor because they only have paths going away from them
 								// and there is no way to pathfind to them
 								else
@@ -982,6 +1098,7 @@ ANavigationPoint* APawn::FindAnchor(AActor* TestActor, const FVector& TestLocati
 
 									Result = (StartDist < EndDist) ? Spec->Start : Spec->End.Nav();
 								}
+#endif
 							}
 							else
 							{
@@ -1133,24 +1250,31 @@ FLOAT APawn::findPathToward(AActor *goal, FVector GoalLocation, NodeEvaluator No
 			Controller->RouteCache_Empty();
 
 			INT PassedAnchor = 0;
-			if ( ReachedDestination(Location, Anchor->Location, goal) )
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			if (Velocity.Size() <= 350.f)
 			{
-				PassedAnchor = 1;
-				if ( !goal )
+#endif
+				if ( ReachedDestination(Location, Anchor->Location, goal) )
 				{
-					return 0.f;
-				}
-			}
-			else
-			{
-				// if on route (through or past anchor), keep going
-				FVector GoalAnchor = GoalLocation - Anchor->Location;
-				GoalAnchor = GoalAnchor.SafeNormal();
-				FVector ThisAnchor = Location - Anchor->Location;
-				ThisAnchor = ThisAnchor.SafeNormal();
-				if ( (ThisAnchor | GoalAnchor) > 0.9 )
 					PassedAnchor = 1;
+					if ( !goal )
+					{
+						return 0.f;
+					}
+				}
+				else
+				{
+					// if on route (through or past anchor), keep going
+					FVector GoalAnchor = GoalLocation - Anchor->Location;
+					GoalAnchor = GoalAnchor.SafeNormal();
+					FVector ThisAnchor = Location - Anchor->Location;
+					ThisAnchor = ThisAnchor.SafeNormal();
+					if ( (ThisAnchor | GoalAnchor) > 0.9 )
+						PassedAnchor = 1;
+				}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
 			}
+#endif
 
 			if ( PassedAnchor )
 			{
@@ -1237,7 +1361,11 @@ FLOAT APawn::findPathToward(AActor *goal, FVector GoalLocation, NodeEvaluator No
 	switch( PathSearchType )
 	{
 		case PST_NewBestPathTo:
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+			Result = AStarBestPathTo(this, Anchor, EndAnchor);
+#else
 			Result = AStarBestPathTo(this,Anchor,EndAnchor,bReturnPartial);
+#endif
 			break;
 		case PST_Default:   // FALL THRU
 		case PST_Breadth:	// FALL THRU
@@ -1376,6 +1504,10 @@ UBOOL APawn::GeneratePath()
 
 void APawn::ClearConstraints()
 {
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	PathConstraintList = NULL;
+	PathGoalList = NULL;
+#else
 	UPathConstraint* NextConstraint;
 	while (PathConstraintList != NULL)
 	{
@@ -1391,6 +1523,7 @@ void APawn::ClearConstraints()
 		PathGoalList->eventRecycle();
 		PathGoalList = NextGoalEval;
 	}
+#endif
 }
 void APawn::AddPathConstraint( UPathConstraint* Constraint )
 {
@@ -1410,8 +1543,10 @@ void APawn::AddPathConstraint( UPathConstraint* Constraint )
 }
 void APawn::AddGoalEvaluator( UPathGoalEvaluator* Evaluator )
 {
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// ensure this is clear in case this evaluator was cached
 	Evaluator->NextEvaluator = NULL;
+#endif
 
 	if( PathGoalList == NULL )
 	{
@@ -1423,13 +1558,19 @@ void APawn::AddGoalEvaluator( UPathGoalEvaluator* Evaluator )
 		while( Cur->NextEvaluator != NULL )
 		{
 			Cur = Cur->NextEvaluator;
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 			checkSlowish(Evaluator != Cur);
+#endif
 		}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		Cur->NextEvaluator = Evaluator;
+#else
 		checkSlowish(Evaluator != Cur);
 		if(Cur != Evaluator)
 		{
 			Cur->NextEvaluator = Evaluator;
 		}		
+#endif
 	}
 }
 
@@ -1632,7 +1773,11 @@ ANavigationPoint* APawn::BestPathTo(NodeEvaluator NodeEval, ANavigationPoint *st
 			}
 
 			// If path hasn't already been visited and it supports the pawn
-			if ( spec && !spec->bDisabled && *spec->End != NULL && !spec->End.Nav()->bAlreadyVisited && spec->supports(iRadius, iHeight, moveFlags, iMaxFallSpeed) )
+			if (spec &&
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+				!spec->bDisabled &&
+#endif
+				*spec->End != NULL && !spec->End.Nav()->bAlreadyVisited && spec->supports(iRadius, iHeight, moveFlags, iMaxFallSpeed) )
 			{
 				//debug
 				DEBUGPATHONLY(DrawDebugLine(currentnode->Location,spec->End->Location,0,64,0,TRUE);)
@@ -1653,8 +1798,9 @@ ANavigationPoint* APawn::BestPathTo(NodeEvaluator NodeEval, ANavigationPoint *st
 					if ( nextweight <= 0 )
 					{
 						//debug
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 						debugf(TEXT("WARNING!!! - negative weight %d from %s to %s (%s)"), nextweight, *currentnode->GetName(), *endnode->GetName(), *spec->GetName() );
-
+#endif
 						nextweight = 1;
 					}
 
@@ -1945,7 +2091,11 @@ void AController::SetRouteCache(ANavigationPoint *EndPath, FLOAT StartDist, FLOA
 				{
 					for (ANavigationPoint* NextPath = EndPath->nextOrdered; NextPath != NULL && !bAlreadyOnPath; NextPath = NextPath->nextOrdered)
 					{
-						if (Spec->End == NextPath || (Spec->Start == NextPath && Spec->End.Nav() != NULL && Spec->End.Nav()->GetReachSpecTo(Spec->Start) != NULL))
+						if (Spec->End == NextPath
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
+							|| (Spec->Start == NextPath && Spec->End.Nav() != NULL && Spec->End.Nav()->GetReachSpecTo(Spec->Start) != NULL)
+#endif
+							)
 						{
 							bAlreadyOnPath = true;
 							EndPath = NextPath;
@@ -2036,6 +2186,9 @@ void ADynamicAnchor::Initialize(AController* InUser, ANavigationPoint* Point1, A
 	checkSlow(InUser != NULL && InUser->Pawn != NULL && Point1 != NULL && Point2 != NULL && SpecTemplate != NULL);
 
 	CurrentUser = InUser;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	NetworkID = Point1->NetworkID;
+#endif
 	INT NewRadius = appTrunc(InUser->Pawn->CylinderComponent->CollisionRadius);
 	INT NewHeight = appTrunc(InUser->Pawn->CylinderComponent->CollisionHeight);
 	
@@ -2052,6 +2205,9 @@ void ADynamicAnchor::Initialize(AController* InUser, ANavigationPoint* Point1, A
 	SetCollisionSize( Max<FLOAT>(Point1->CylinderComponent->CollisionRadius, Point2->CylinderComponent->CollisionRadius),
 						Max<FLOAT>(Point1->CylinderComponent->CollisionHeight, Point2->CylinderComponent->CollisionHeight) );
 	// add ourselves to the navigation octree so any other Pawns that need an Anchor here can find us instead of creating another
+#if UE3_RETAIL_NATIVE_LOOKUP
+	ANavigationPoint::AddToNavigationOctree();
+#else
 	AddToNavigationOctree();
 
 	// Get base so we can move with pawn if atop an interp actor
@@ -2069,6 +2225,7 @@ void ADynamicAnchor::Initialize(AController* InUser, ANavigationPoint* Point1, A
 		GWorld->SingleLineCheck( Hit, InUser->Pawn, Location - FVector(0,0, 4.f * CylinderComponent->CollisionHeight), Location, TRACE_AllBlocking, CollisionSlice );
 		SetBase(Hit.Actor, Hit.Normal);
 	}
+#endif
 }
 
 void ADynamicAnchor::InitHelper( ANavigationPoint* Start, ANavigationPoint* End, INT NewHeight, INT NewRadius, UReachSpec* SpecTemplate )
@@ -2083,7 +2240,11 @@ void ADynamicAnchor::InitHelper( ANavigationPoint* Start, ANavigationPoint* End,
 
 	NewSpec->Start	  = Start;
 	NewSpec->End	  = End;
+#if UE3_RETAIL_NATIVE_LOOKUP
+	NewSpec->End.Guid = End->NavGuid;
+#else
 	NewSpec->End.Guid = *End->GetGuid();
+#endif
 	NewSpec->Distance = appTrunc((NewSpec->End->Location - NewSpec->Start->Location).Size());
 	NewSpec->bAddToNavigationOctree = FALSE; // unnecessary, since encompassed by ConnectTo
 	NewSpec->bCanCutCorners			= FALSE;
@@ -2094,6 +2255,7 @@ void ADynamicAnchor::InitHelper( ANavigationPoint* Start, ANavigationPoint* End,
 	NewSpec->Start->PathList.AddItem(NewSpec);
 }
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 void ADynamicAnchor::PostScriptDestroyed()
 {
 	// For each reach spec we have
@@ -2116,6 +2278,7 @@ void ADynamicAnchor::PostScriptDestroyed()
 
 	Super::PostScriptDestroyed();
 }
+#endif
 
 void ADynamicAnchor::TickSpecial(FLOAT DeltaSeconds)
 {
@@ -2141,11 +2304,24 @@ void ADynamicAnchor::TickSpecial(FLOAT DeltaSeconds)
 /************************************************************************/
 /* Pathnode path constraints...                                         */
 /************************************************************************/
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL UPathConstraint::EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight)
+#else
 UBOOL UPathConstraint::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost )
+#endif
 {
 	return TRUE;
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL UPath_TowardGoal::EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight)
+{
+	const FVector ToGoal = GoalActor->Location - Spec->End->Location;
+	const FLOAT DirectionFactor = Clamp<FLOAT>(1.f - (Spec->Direction | ToGoal.SafeNormal2D()), 0.1f, 2.f);
+	out_BestPathWeight += appTrunc(ToGoal.Size() * DirectionFactor + Spec->Distance * DirectionFactor);
+	return TRUE;
+}
+#else
 UBOOL UPath_TowardGoal::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost )
 {
 	INT AddedCost = appTrunc((Spec->End->Location - GoalActor->Location).Size());
@@ -2157,6 +2333,9 @@ UBOOL UPath_TowardGoal::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_Pa
 	return TRUE;
 }
 
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL UPath_TowardPoint::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost )
 {
 	INT AddedCost = appTrunc((Spec->End->Location - GoalPoint).Size());
@@ -2167,7 +2346,16 @@ UBOOL UPath_TowardPoint::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_P
 
 	return TRUE;
 }
+#endif
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL UPath_AlongLine::EvaluatePath(UReachSpec* Spec, APawn* Pawn, INT& out_BestPathWeight)
+{
+	const FLOAT DirectionFactor = Clamp<FLOAT>(1.f - (Spec->Direction | Direction), 0.1f, 2.f);
+	out_BestPathWeight += appTrunc(Spec->Distance * DirectionFactor);
+	return TRUE;
+}
+#else
 UBOOL UPath_AlongLine::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost )
 {
 	// scale cost to make paths away from the goal direction more expensive
@@ -2183,6 +2371,9 @@ UBOOL UPath_AlongLine::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_Pat
 }
 
 
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL UPath_WithinTraversalDist::EvaluatePath( UReachSpec* Spec, APawn* Pawn, INT& out_PathCost, INT& out_HeuristicCost )
 {
 	if(out_PathCost + Spec->Start->visitedWeight  > MaxTraversalDist)
@@ -2322,6 +2513,7 @@ UBOOL UPath_AvoidInEscapableNodes::EvaluatePath( UReachSpec* Spec, APawn* Pawn, 
 
 	return FALSE;
 }
+#endif
 
 UBOOL UPathGoalEvaluator::InitialAbortCheck( ANavigationPoint* Start, APawn* Pawn )
 {
@@ -2347,14 +2539,19 @@ UBOOL UPathGoalEvaluator::DetermineFinalGoal( ANavigationPoint*& out_GoalNav )
 	{
 		return NextEvaluator->DetermineFinalGoal( out_GoalNav );
 	}
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	return FALSE;
+#else
 	return GeneratedGoal != NULL;
+#endif
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void UPathGoalEvaluator::NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess )
 {
 	GeneratedGoal = BestGuess;
 }
-
+#endif
 
 UBOOL UGoal_AtActor::InitialAbortCheck( ANavigationPoint* Start, APawn* Pawn )
 {
@@ -2363,7 +2560,9 @@ UBOOL UGoal_AtActor::InitialAbortCheck( ANavigationPoint* Start, APawn* Pawn )
 
 	if( Start == GoalActor )
 	{
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 		debugf(TEXT("Attempt to find path from %s to %s failed because start is the goal"),*Start->GetFullName(),*GoalActor->GetFullName());
+#endif
 
 		return TRUE;
 	}
@@ -2388,6 +2587,12 @@ UBOOL UGoal_AtActor::EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn)
 		return TRUE;
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if ((GoalActor->Location - PossibleGoal->Location).SizeSquared2D() <= GoalDist * GoalDist)
+	{
+		return TRUE;
+	}
+#else
 	// If close enough in height
 	if( Abs(PossibleGoal->Location.Z - GoalActor->Location.Z) < 32.f )
 	{
@@ -2398,6 +2603,8 @@ UBOOL UGoal_AtActor::EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn)
 			return TRUE;
 		}
 	}
+
+#endif
 
 	// If keeping track of partial paths and node is not the start
 	if( bKeepPartial && PossibleGoal->bestPathWeight > 0 )
@@ -2416,6 +2623,17 @@ UBOOL UGoal_AtActor::EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn)
 	return FALSE;
 }
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+UBOOL UGoal_AtActor::DetermineFinalGoal(ANavigationPoint*& out_GoalNav)
+{
+	if (bKeepPartial && GeneratedGoal != NULL)
+	{
+		out_GoalNav = GeneratedGoal;
+		return TRUE;
+	}
+	return Super::DetermineFinalGoal(out_GoalNav);
+}
+#else
 void UGoal_AtActor::NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess )
 {
 	// only save off goal if we want to allow partial paths
@@ -2425,6 +2643,9 @@ void UGoal_AtActor::NotifyExceededMaxPathVisits( ANavigationPoint* BestGuess )
 	}
 }
 
+#endif
+
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 UBOOL UGoal_Null::EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn)
 {
 	if( PossibleGoal->bestPathWeight > 0 )
@@ -2442,3 +2663,16 @@ UBOOL UGoal_Null::EvaluateGoal(ANavigationPoint*& PossibleGoal, APawn* Pawn)
 
 	return FALSE;
 }
+#endif
+
+#if UE3_RETAIL_TD
+namespace UE3::RetailEngine
+{
+UClass* StaticClassDynamicAnchor() { return ADynamicAnchor::StaticClass(); }
+UClass* StaticClassPathConstraint() { return UPathConstraint::StaticClass(); }
+UClass* StaticClassPath_TowardGoal() { return UPath_TowardGoal::StaticClass(); }
+UClass* StaticClassPath_AlongLine() { return UPath_AlongLine::StaticClass(); }
+UClass* StaticClassPathGoalEvaluator() { return UPathGoalEvaluator::StaticClass(); }
+UClass* StaticClassGoal_AtActor() { return UGoal_AtActor::StaticClass(); }
+}
+#endif

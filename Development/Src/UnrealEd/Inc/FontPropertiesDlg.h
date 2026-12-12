@@ -8,6 +8,11 @@
 #include "TrackableWindow.h"
 
 class UTextureFactory;
+#if UE3_RETAIL_TD
+class WxPropertyWindow;
+#else
+class WxPropertyWindowHost;
+#endif
 
 /**
  * This dialog shows the properties for a font, its texture pages, and allows
@@ -106,11 +111,19 @@ private:
 	/**
 	 * The property window that displays the font properties
 	 */
+#if UE3_RETAIL_TD
+	WxPropertyWindow* FontPropertyWindow;
+#else
 	WxPropertyWindowHost* FontPropertyWindow;
+#endif
 	/**
 	 * The property window that displays the properties for the currently selected font texture
 	 */
+#if UE3_RETAIL_TD
+	WxPropertyWindow* TexturePropertyWindow;
+#else
 	WxPropertyWindowHost* TexturePropertyWindow;
+#endif
 	/**
 	 * The last path exported to or from
 	 */

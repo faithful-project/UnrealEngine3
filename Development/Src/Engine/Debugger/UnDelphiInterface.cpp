@@ -263,7 +263,7 @@ void DelphiInterface::UpdateClassTree()
 	ClassTree.Empty();
 	for (TObjectIterator<UClass> It; It; ++It)
 	{
-		UClass* ParentClass = Cast<UClass>(It->SuperStruct);
+		UClass* ParentClass = It->GetSuperClass();
 		if (ParentClass != NULL)
 		{
 			ClassTree.Add(ParentClass, *It);
@@ -337,7 +337,7 @@ void DelphiInterface::BindToDll()
 	DelphiBuildHierarchy		= (DelphiVoidVoid)			GetProcAddress( hInterface, "BuildHierarchy" );
 	DelphiClearHierarchy		= (DelphiVoidVoid)			GetProcAddress( hInterface, "ClearHierarchy" );
 	DelphiBuildHierarchy		= (DelphiVoidVoid)			GetProcAddress( hInterface, "BuildHierarchy" );
-	DelphiSetCallback			= (DelphiVoidVoidPtr)		GetProcAddress( hInterface, "SetCallback" );
+	DelphiSetCallback			= (DelphiSetCallbackProc)		GetProcAddress( hInterface, "SetCallback" );
 	DelphiAddBreakpoint			= (DelphiVoidCharInt)		GetProcAddress( hInterface, "AddBreakpoint" );
 	DelphiRemoveBreakpoint		= (DelphiVoidCharInt)		GetProcAddress( hInterface, "RemoveBreakpoint" );
 	DelphiEditorGotoLine		= (DelphiVoidIntInt)		GetProcAddress( hInterface, "EditorGotoLine" );

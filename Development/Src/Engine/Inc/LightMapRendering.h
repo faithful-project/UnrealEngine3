@@ -314,12 +314,65 @@ public:
 		{
 			LightMapTexturesParameter.Bind(ParameterMap,TEXT("LightMapTextures"),TRUE);
 			LightMapScaleParameter.Bind(ParameterMap,TEXT("LightMapScale"),TRUE);
+#if UE3_RETAIL_NATIVE_LOOKUP
+			LightMapResolutionParameter.Bind(ParameterMap,TEXT("LightMapResolution"),TRUE);
+			BSplineTextureParameter.Bind(ParameterMap,TEXT("BSplineTexture"),TRUE);
+#endif
 		}
 		void SetLightMapTextures(
 			FShader* PixelShader,
 			const UTexture2D* const * LightMapTextures,
-			UINT NumLightmapTextures) const
+			UINT NumLightmapTextures
+#if UE3_RETAIL_NATIVE_LOOKUP
+			, const FMaterialRenderProxy* MaterialRenderProxy
+#endif
+			) const
 		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			static const FString TraceLightMap = []() {
+				FString Selection;
+				Parse(appCmdLine(), TEXT("RetailTraceLightmap="), Selection, FALSE);
+				return Selection;
+			}();
+			FVector4 LightMapResolutions[NUM_DIRECTIONAL_LIGHTMAP_COEF];
+			for(UINT CoefficientIndex = 0;CoefficientIndex < NumLightmapTextures;CoefficientIndex++)
+			{
+				const UTexture2D* Texture = LightMapTextures[CoefficientIndex];
+				const FTexture* Resource = Texture->Resource;
+				const UBOOL bInitialized = Resource->IsInitialized();
+				if (TraceLightMap.Len())
+				{
+					const FString Path = Texture->GetPathName();
+					if (Path.InStr(*TraceLightMap, FALSE, TRUE) != INDEX_NONE)
+					{
+						const TCHAR* Reason = !LightMapTexturesParameter.IsBound() ? TEXT("unbound") :
+							bInitialized ? TEXT("authored") : TEXT("white-uninitialized");
+						const FString Line = FString::Printf(TEXT("RetailTraceLightmap: %s material=%s policy=%s slot=%u size=%dx%d selected=%s"),
+							*Path, *MaterialRenderProxy->GetMaterial()->GetFriendlyName(),
+							NumLightmapTextures == NUM_DIRECTIONAL_LIGHTMAP_COEF ? TEXT("directional") : TEXT("simple"),
+							CoefficientIndex, Texture->SizeX, Texture->SizeY, Reason);
+						static TSet<FString> Seen;
+						if (!Seen.Contains(Line))
+						{
+							Seen.Add(Line);
+							debugf(TEXT("%s"), *Line);
+						}
+					}
+				}
+				SetTextureParameter(PixelShader->GetPixelShader(),LightMapTexturesParameter,
+					bInitialized ? Resource : GWhiteTexture,CoefficientIndex);
+				const FLOAT SizeX = Texture->SizeX;
+				const FLOAT SizeY = Texture->SizeY;
+				LightMapResolutions[CoefficientIndex] = FVector4(SizeX,SizeY,1.0f / SizeX,1.0f / SizeY);
+			}
+			SetPixelShaderValues(PixelShader->GetPixelShader(),LightMapResolutionParameter,LightMapResolutions,NumLightmapTextures);
+			if (BSplineTextureParameter.IsBound())
+			{
+				SetTextureParameter(PixelShader->GetPixelShader(),BSplineTextureParameter,
+					TStaticSamplerState<SF_Bilinear,AM_Clamp,AM_Clamp,AM_Clamp>::GetRHI(),
+					GSceneRenderTargets.GetBicubicLightMapTexture());
+			}
+#else
 #if WITH_MOBILE_RHI
 			if( GUsingMobileRHI )
 			{
@@ -383,6 +436,7 @@ public:
 					}
 				}
 			}
+#endif
 		}
 		void SetLightMapScale(FShader* PixelShader,const FLightMapInteraction& LightMapInteraction) const
 		{
@@ -392,6 +446,10 @@ public:
 		{
 			Ar << LightMapTexturesParameter;
 			Ar << LightMapScaleParameter;
+#if UE3_RETAIL_NATIVE_LOOKUP
+			Ar << LightMapResolutionParameter;
+			Ar << BSplineTextureParameter;
+#endif
 			
 			// set parameter names for platforms that need them
 			LightMapScaleParameter.SetShaderParamName(TEXT("LightMapScale"));
@@ -399,6 +457,10 @@ public:
 	private:
 		FShaderResourceParameter LightMapTexturesParameter;
 		FShaderParameter LightMapScaleParameter;
+#if UE3_RETAIL_NATIVE_LOOKUP
+		FShaderParameter LightMapResolutionParameter;
+		FShaderResourceParameter BSplineTextureParameter;
+#endif
 	};
 
 	class VertexParametersType
@@ -406,7 +468,7 @@ public:
 	public:
 		void Bind(const FShaderParameterMap& ParameterMap)
 		{
-			LightmapCoordinateScaleBiasParameter.Bind(ParameterMap,TEXT("LightmapCoordinateScaleBias"),TRUE);
+			LightmapCoordinateScaleBiasParameter.Bind(ParameterMap,GetCoordinateScaleBiasName(),TRUE);
 		}
 		void SetCoordinateTransform(FShader* VertexShader,const FVector2D& LightmapCoordinateScale,const FVector2D& LightmapCoordinateBias) const
 		{
@@ -422,9 +484,18 @@ public:
 			Ar << LightmapCoordinateScaleBiasParameter;
 
 			// set parameter names for platforms that need them
-			LightmapCoordinateScaleBiasParameter.SetShaderParamName(TEXT("LightmapCoordinateScaleBias"));
+			LightmapCoordinateScaleBiasParameter.SetShaderParamName(GetCoordinateScaleBiasName());
 		}
 	private:
+		static const TCHAR* GetCoordinateScaleBiasName()
+		{
+#if UE3_RETAIL_NATIVE_LOOKUP
+			return TEXT("ShadowCoordinateScaleBias");
+#else
+			return TEXT("LightmapCoordinateScaleBias");
+#endif
+		}
+
 		FShaderParameter LightmapCoordinateScaleBiasParameter;
 	};
 
@@ -470,12 +541,69 @@ public:
 	}
 };
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+template<UINT NumLightMapCoefficients>
+class TRetailBakedLightMapTexturePolicy : public FLightMapTexturePolicy
+{
+public:
+	explicit TRetailBakedLightMapTexturePolicy(const FLightMapInteraction& Interaction)
+	{
+		for (UINT CoefficientIndex = 0;CoefficientIndex < NumLightMapCoefficients;CoefficientIndex++)
+		{
+			Textures[CoefficientIndex] = Interaction.GetTexture(CoefficientIndex);
+		}
+	}
+
+	void Set(
+		const VertexParametersType* VertexShaderParameters,
+		const PixelParametersType* PixelShaderParameters,
+		FShader* VertexShader,
+		FShader* PixelShader,
+		const FVertexFactory* VertexFactory,
+		const FMaterialRenderProxy* MaterialRenderProxy,
+		const FSceneView* View
+		) const
+	{
+		VertexFactory->Set();
+		if (PixelShaderParameters)
+		{
+			PixelShaderParameters->SetLightMapTextures(PixelShader,Textures,NumLightMapCoefficients,MaterialRenderProxy);
+		}
+	}
+
+	friend INT Compare(const TRetailBakedLightMapTexturePolicy& A,const TRetailBakedLightMapTexturePolicy& B)
+	{
+		for (UINT CoefficientIndex = 0;CoefficientIndex < NumLightMapCoefficients;CoefficientIndex++)
+		{
+			COMPAREDRAWINGPOLICYMEMBERS(Textures[CoefficientIndex]);
+		}
+		return 0;
+	}
+
+	friend UBOOL operator==(const TRetailBakedLightMapTexturePolicy& A,const TRetailBakedLightMapTexturePolicy& B)
+	{
+		return Compare(A,B) == 0;
+	}
+
+private:
+	const UTexture2D* Textures[NumLightMapCoefficients];
+};
+#endif
+
 /**
  * Policy for directional texture lightmaps, where lighting is stored along each of the lightmap bases.
  */
-class FDirectionalLightMapTexturePolicy : public FLightMapTexturePolicy
+class FDirectionalLightMapTexturePolicy :
+#if UE3_RETAIL_NATIVE_LOOKUP
+	public TRetailBakedLightMapTexturePolicy<NUM_DIRECTIONAL_LIGHTMAP_COEF>
+#else
+	public FLightMapTexturePolicy
+#endif
 {
 public:
+#if UE3_RETAIL_NATIVE_LOOKUP
+	using TRetailBakedLightMapTexturePolicy<NUM_DIRECTIONAL_LIGHTMAP_COEF>::TRetailBakedLightMapTexturePolicy;
+#endif
 
 	static UBOOL ShouldCache(EShaderPlatform Platform,const FMaterial* Material,const FVertexFactoryType* VertexFactoryType,UBOOL bEnableSkyLight=FALSE)
 	{
@@ -496,6 +624,7 @@ public:
 		OutEnvironment.Definitions.Set(TEXT("NUM_LIGHTMAP_COEFFICIENTS"),*FString::Printf(TEXT("%u"),NUM_DIRECTIONAL_LIGHTMAP_COEF));
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	void Set(
 		const VertexParametersType* VertexShaderParameters,
 		const PixelParametersType* PixelShaderParameters,
@@ -548,14 +677,23 @@ public:
 	{
 		return 0;
 	}
+#endif
 };
 
 /**
  * Policy for simple texture lightmaps, where lighting is only stored along the surface normal.
  */
-class FSimpleLightMapTexturePolicy : public FLightMapTexturePolicy
+class FSimpleLightMapTexturePolicy :
+#if UE3_RETAIL_NATIVE_LOOKUP
+	public TRetailBakedLightMapTexturePolicy<NUM_SIMPLE_LIGHTMAP_COEF>
+#else
+	public FLightMapTexturePolicy
+#endif
 {
 public:
+#if UE3_RETAIL_NATIVE_LOOKUP
+	using TRetailBakedLightMapTexturePolicy<NUM_SIMPLE_LIGHTMAP_COEF>::TRetailBakedLightMapTexturePolicy;
+#endif
 
 	static UBOOL ShouldCache(EShaderPlatform Platform,const FMaterial* Material,const FVertexFactoryType* VertexFactoryType,UBOOL bEnableSkyLight=FALSE)
 	{
@@ -570,6 +708,7 @@ public:
 		OutEnvironment.Definitions.Set(TEXT("NUM_LIGHTMAP_COEFFICIENTS"),*FString::Printf(TEXT("%u"),NUM_SIMPLE_LIGHTMAP_COEF));
 	}
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 	/** Initialization constructor. */
 	FSimpleLightMapTexturePolicy()
 	{}
@@ -622,6 +761,7 @@ public:
 	{
 		return 0;
 	}
+#endif
 };
 
 /**
@@ -1584,6 +1724,7 @@ public:
 	}
 };
 
+#if !UE3_RETAIL_TD
 /** A light map policy that combines a vertex shadow mapped dynamic light with directional vertex lightmaps. */
 class FShadowedDynamicLightDirectionalVertexLightMapPolicy : public TCombinedShadowedDynamicLightLightMapPolicy<FVertexShadowedDynamicLightLightMapPolicy, FDirectionalVertexLightMapPolicy>
 {
@@ -1635,7 +1776,9 @@ public:
 			   (TCombinedShadowedDynamicLightLightMapPolicy<FVertexShadowedDynamicLightLightMapPolicy, FDirectionalVertexLightMapPolicy>&)B;
 	}	
 };
+#endif
 
+#if !UE3_RETAIL_NATIVE_LOOKUP
 /** A light map policy that combines a texture shadow mapped dynamic light with directional texture lightmaps. */
 class FShadowedDynamicLightDirectionalLightMapTexturePolicy : public TCombinedShadowedDynamicLightLightMapPolicy<FTextureShadowedDynamicLightLightMapPolicy, FDirectionalLightMapTexturePolicy>
 {
@@ -1687,5 +1830,6 @@ public:
 			   (TCombinedShadowedDynamicLightLightMapPolicy<FTextureDistanceFieldShadowedDynamicLightLightMapPolicy, FDirectionalLightMapTexturePolicy>&)B;
 	}
 };
+#endif
 
 #endif // __LIGHTMAPRENDERING_H__

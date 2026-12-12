@@ -75,7 +75,7 @@ UBOOL GWindowActive = FALSE;
 RECT GMouseLockClientRect = { 0,0,0,0 };
 
 #if WITH_IME
-#if defined(_MSC_VER) && !UE3_RETAIL_TD
+#if defined(_MSC_VER) && !defined(UE3_RETAIL_TD)
 #pragma comment(lib, "Imm32.lib")
 #endif
 
@@ -206,7 +206,7 @@ FWindowsViewport::FWindowsViewport(UWindowsClient* InClient,FViewportClient* InV
 		appMemzero(KeyStates, sizeof(KeyStates));
 	}
 
-#if !FINAL_RELEASE && !UE3_RETAIL_TD
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_TD)
 	// Used to fake mobile input support
 	bFakeMobileTouches = FALSE;
 
@@ -605,7 +605,7 @@ void FWindowsViewport::Resize(UINT NewSizeX,UINT NewSizeY,UBOOL NewFullscreen,IN
 		UpdateRenderDevice( NewSizeX, NewSizeY, NewFullscreen, bSaveResolutionSettings );
 	}
 
-#if !UE3_RETAIL_TD
+#if !defined(UE3_RETAIL_TD)
 	extern void UpdateMobileInputZoneLayout();
 	UpdateMobileInputZoneLayout();
 #endif
@@ -909,7 +909,7 @@ UBOOL FWindowsViewport::UpdateMouseCursor( UBOOL bSetCursor )
 	{
 		return FALSE;
 	}
-#if !UE3_RETAIL_TD
+#if !defined(UE3_RETAIL_TD)
 	if (!IsFakeMobileTouchesEnabled())
 #endif
 	{
@@ -1000,7 +1000,7 @@ UBOOL FWindowsViewport::UpdateMouseCursor( UBOOL bSetCursor )
 			::SetCursor( NewCursor );
 		}
 	}
-#if !UE3_RETAIL_TD
+#if !defined(UE3_RETAIL_TD)
 	else
 	{
 		HCURSOR NewCursor = ::LoadCursor(NULL, IDC_ARROW);
@@ -2289,7 +2289,7 @@ void FWindowsViewport::ProcessDeferredMessage(const FDeferredMessage& DeferredMe
 			OnMouseButtonDown( DeferredMessage.Message, wParam );
 			//has to be done after OnMouseButtonDown so the state is correct
 			UpdateMouseCursor(TRUE);
-#if !FINAL_RELEASE && !UE3_RETAIL_TD
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_TD)
 			if (bFakeMobileTouches)
 			{
 				FVector2D Location;
@@ -2344,7 +2344,7 @@ void FWindowsViewport::ProcessDeferredMessage(const FDeferredMessage& DeferredMe
 			}
 			OnMouseButtonUp( DeferredMessage.Message, wParam );
 
-#if !FINAL_RELEASE && !UE3_RETAIL_TD
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_TD)
 			if (bFakeMobileTouches)
 			{
 				// Get a pointer to the input system
@@ -2430,7 +2430,7 @@ void FWindowsViewport::Tick(FLOAT DeltaTime)
 	// Update the mouse lock every frame.
 	UpdateMouseLock();
 
-#if !FINAL_RELEASE && !UE3_RETAIL_TD	
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_TD)	
 	if (bFakeMobileTouches && bIsFakingMobileTouch)
 	{
 		FVector2D Location;
@@ -2549,7 +2549,7 @@ void FWindowsViewport::OnMouseButtonDoubleClick( UINT Message, WPARAM wParam )
 
 void FWindowsViewport::OnMouseButtonDown( UINT Message, WPARAM wParam )
 {
-#if !FINAL_RELEASE && !UE3_RETAIL_TD
+#if !FINAL_RELEASE && !defined(UE3_RETAIL_TD)
 	// We don't want to process touches if we are faking mobile stuff
 	if (bFakeMobileTouches && HasFocus())
 	{

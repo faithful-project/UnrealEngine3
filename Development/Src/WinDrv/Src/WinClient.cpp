@@ -645,7 +645,7 @@ void UWindowsClient::ProcessInput( FLOAT DeltaTime )
 		if ( GUseNewMouseInput )
 		{
 			if ( FocusViewportClient && FocusViewportClient->WantsPollingMouseMovement()
-#if !UE3_RETAIL_TD
+#if !defined(UE3_RETAIL_TD)
 				 && ( FocusViewport == NULL || !FocusViewport->IsFakeMobileTouchesEnabled() )
 #endif
 			)

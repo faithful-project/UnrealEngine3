@@ -24,6 +24,68 @@ class UPostProcessChain;
 //	EShowFlags
 //
 
+#if UE3_RETAIL_TD
+
+#define SHOW_MissingCollision            EShowFlags(E_ForceInit, 0)
+#define SHOW_Decals                      EShowFlags(E_ForceInit, 1)
+#define SHOW_DecalInfo                   EShowFlags(E_ForceInit, 2)
+#define SHOW_LightRadius                 EShowFlags(E_ForceInit, 3)
+#define SHOW_AudioRadius                 EShowFlags(E_ForceInit, 4)
+#define SHOW_DynamicShadows              EShowFlags(E_ForceInit, 5)
+#define SHOW_PostProcess                 EShowFlags(E_ForceInit, 6)
+#define SHOW_BSPSplit                    EShowFlags(E_ForceInit, 7)
+#define SHOW_SceneCaptureUpdates         EShowFlags(E_ForceInit, 8)
+#define SHOW_Sprites                     EShowFlags(E_ForceInit, 9)
+#define SHOW_LevelColoration             EShowFlags(E_ForceInit, 10)
+#define SHOW_Wireframe                   EShowFlags(E_ForceInit, 11)
+#define SHOW_Lighting                    EShowFlags(E_ForceInit, 12)
+#define SHOW_Materials                   EShowFlags(E_ForceInit, 13)
+#define SHOW_LightComplexity             EShowFlags(E_ForceInit, 14)
+#define SHOW_Brushes                     EShowFlags(E_ForceInit, 15)
+#define SHOW_CollisionNonZeroExtent      EShowFlags(E_ForceInit, 16)
+#define SHOW_CollisionZeroExtent         EShowFlags(E_ForceInit, 17)
+#define SHOW_CollisionRigidBody          EShowFlags(E_ForceInit, 18)
+#define SHOW_PropertyColoration          EShowFlags(E_ForceInit, 19)
+#define SHOW_TextureDensity              EShowFlags(E_ForceInit, 21)
+#define SHOW_TerrainCollision            EShowFlags(E_ForceInit, 22)
+#define SHOW_ShaderComplexity            EShowFlags(E_ForceInit, 23)
+#define SHOW_SpeedTrees                  EShowFlags(E_ForceInit, 24)
+#define SHOW_LensFlares                  EShowFlags(E_ForceInit, 25)
+#define SHOW_MotionBlur                  EShowFlags(E_ForceInit, 28)
+#define SHOW_Editor                      EShowFlags(E_ForceInit, 32)
+#define SHOW_Game                        EShowFlags(E_ForceInit, 33)
+#define SHOW_Collision                   EShowFlags(E_ForceInit, 34)
+#define SHOW_Grid                        EShowFlags(E_ForceInit, 35)
+#define SHOW_Selection                   EShowFlags(E_ForceInit, 36)
+#define SHOW_Bounds                      EShowFlags(E_ForceInit, 37)
+#define SHOW_StaticMeshes                EShowFlags(E_ForceInit, 38)
+#define SHOW_Terrain                     EShowFlags(E_ForceInit, 39)
+#define SHOW_BSP                         EShowFlags(E_ForceInit, 40)
+#define SHOW_SkeletalMeshes              EShowFlags(E_ForceInit, 41)
+#define SHOW_Constraints                 EShowFlags(E_ForceInit, 42)
+#define SHOW_Fog                         EShowFlags(E_ForceInit, 43)
+#define SHOW_Foliage                     EShowFlags(E_ForceInit, 44)
+#define SHOW_BSPTriangles                EShowFlags(E_ForceInit, 45)
+#define SHOW_Paths                       EShowFlags(E_ForceInit, 46)
+#define SHOW_MeshEdges                   EShowFlags(E_ForceInit, 47)
+#define SHOW_LargeVertices               EShowFlags(E_ForceInit, 48)
+#define SHOW_UnlitTranslucency           EShowFlags(E_ForceInit, 49)
+#define SHOW_Portals                     EShowFlags(E_ForceInit, 50)
+#define SHOW_HitProxies                  EShowFlags(E_ForceInit, 51)
+#define SHOW_ShadowFrustums              EShowFlags(E_ForceInit, 52)
+#define SHOW_ModeWidgets                 EShowFlags(E_ForceInit, 53)
+#define SHOW_KismetRefs                  EShowFlags(E_ForceInit, 54)
+#define SHOW_Volumes                     EShowFlags(E_ForceInit, 55)
+#define SHOW_CamFrustums                 EShowFlags(E_ForceInit, 56)
+#define SHOW_NavigationNodes             EShowFlags(E_ForceInit, 57)
+#define SHOW_Particles                   EShowFlags(E_ForceInit, 58)
+#define SHOW_LightInfluences             EShowFlags(E_ForceInit, 59)
+#define SHOW_BuilderBrush                EShowFlags(E_ForceInit, 60)
+#define SHOW_TerrainPatches              EShowFlags(E_ForceInit, 61)
+#define SHOW_Cover                       EShowFlags(E_ForceInit, 62)
+#define SHOW_ActorTags                   EShowFlags(E_ForceInit, 63)
+
+#else
 #if CONSOLE && FINAL_RELEASE
 
 #define MAKE_SHOW_FLAG(BitNum)                           (1<<(BitNum-1))
@@ -128,6 +190,8 @@ class UPostProcessChain;
 
 // more flags can be added to the end, the number can go up to 127 (see MAKE_SHOW_FLAG)
 
+#endif
+
 
 /*
  * The following code declares combined EShowFlag constants.
@@ -140,7 +204,9 @@ extern EShowFlags SHOW_DefaultGame;
 extern EShowFlags SHOW_DefaultEditor;
 
 // The show flags which only editor views can use.
+#if !UE3_RETAIL_TD
 extern EShowFlags SHOW_EditorOnly_Mask;
+#endif
 
 /**
  * View modes, predefined configurations of a subset of the show flags.
@@ -163,9 +229,13 @@ extern EShowFlags SHOW_ViewMode_ShaderComplexity;
 // Colored according to world-space texture density.
 extern EShowFlags SHOW_ViewMode_TextureDensity;
 // Colored according to world-space LightMap texture density.
+#if !UE3_RETAIL_TD
 extern EShowFlags SHOW_ViewMode_LightMapDensity;
+#endif
 // Colored according to light count - showing lightmap texel density on texture mapped objects.
+#if !UE3_RETAIL_TD
 extern EShowFlags SHOW_ViewMode_LitLightmapDensity;
+#endif
 
 // -----------------------------------------------------------------------------
 
@@ -341,17 +411,14 @@ enum ELightMapInteractionType
 	LMIT_Texture,
 };
 
-/** The number of coefficients that are stored for each light sample. */ 
-static const INT NUM_STORED_LIGHTMAP_COEF = 3;
-
-/** The number of directional coefficients which the lightmap stores for each light sample. */ 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+static const INT NUM_DIRECTIONAL_LIGHTMAP_COEF = 3;
+#else
 static const INT NUM_DIRECTIONAL_LIGHTMAP_COEF = 2;
-
-/** The number of simple coefficients which the lightmap stores for each light sample. */ 
+#endif
 static const INT NUM_SIMPLE_LIGHTMAP_COEF = 1;
-
-/** The index at which simple coefficients are stored in any array containing all NUM_STORED_LIGHTMAP_COEF coefficients. */ 
-static const INT SIMPLE_LIGHTMAP_COEF_INDEX = 2;
+static const INT NUM_STORED_LIGHTMAP_COEF = NUM_DIRECTIONAL_LIGHTMAP_COEF + NUM_SIMPLE_LIGHTMAP_COEF;
+static const INT SIMPLE_LIGHTMAP_COEF_INDEX = NUM_DIRECTIONAL_LIGHTMAP_COEF;
 
 /** Compile out simple lightmaps to save memory */
 #define ALLOW_SIMPLE_LIGHTMAPS (!CONSOLE || (MOBILE))
@@ -388,12 +455,18 @@ public:
 		FLightMapInteraction Result;
 		Result.Type = LMIT_Texture;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bUseDirectionalLightMaps = bAllowDirectionalLightMaps;
+#else
 		UBOOL bUseDirectionalLightMaps = GSystemSettings.bAllowDirectionalLightMaps;
+#endif
 
 #if ALLOW_SIMPLE_LIGHTMAPS && ALLOW_DIRECTIONAL_LIGHTMAPS
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// however, if simple and directional are allowed, then we must use the value passed in,
 		// and then cache the number as well
 		bUseDirectionalLightMaps = bUseDirectionalLightMaps && bAllowDirectionalLightMaps;
+#endif
 
 		Result.bAllowDirectionalLightMaps = bUseDirectionalLightMaps;
 		if (bAllowDirectionalLightMaps)
@@ -418,8 +491,12 @@ public:
 #endif
 		}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		else
+#else
 		// NOTE: In PC editor we cache both Simple and Directional textures as we may need to dynamically switch between them
 		if( GIsEditor || !bUseDirectionalLightMaps )
+#endif
 		{
 #if ALLOW_SIMPLE_LIGHTMAPS
 			Result.SimpleTextures[0] = InTextures[SIMPLE_LIGHTMAP_COEF_INDEX];
@@ -437,12 +514,18 @@ public:
 		Result.Type = LMIT_Vertex;
 		Result.VertexBuffer = InVertexBuffer;
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		const UBOOL bUseDirectionalLightMaps = bAllowDirectionalLightMaps;
+#else
 		UBOOL bUseDirectionalLightMaps = GSystemSettings.bAllowDirectionalLightMaps;
+#endif
 
 #if ALLOW_SIMPLE_LIGHTMAPS && ALLOW_DIRECTIONAL_LIGHTMAPS
+#if !UE3_RETAIL_NATIVE_LOOKUP
 		// however, if simple and directional are allowed, then we must use the value passed in,
 		// and then cache the number as well
 		bUseDirectionalLightMaps = bUseDirectionalLightMaps && bAllowDirectionalLightMaps;
+#endif
 
 		Result.bAllowDirectionalLightMaps = bAllowDirectionalLightMaps;
 		if (bAllowDirectionalLightMaps)
@@ -466,8 +549,12 @@ public:
 #endif
 		}
 
+#if UE3_RETAIL_NATIVE_LOOKUP
+		else
+#else
 		// NOTE: In PC editor we cache both Simple and Directional textures as we may need to dynamically switch between them
 		if( GIsEditor || !bUseDirectionalLightMaps )
+#endif
 		{
 #if ALLOW_SIMPLE_LIGHTMAPS
 			Result.SimpleCoefficientScales[0] = InCoefficientScales[SIMPLE_LIGHTMAP_COEF_INDEX];
@@ -479,6 +566,10 @@ public:
 
 	/** Default constructor. */
 	FLightMapInteraction():
+#if UE3_RETAIL_NATIVE_LOOKUP && ALLOW_SIMPLE_LIGHTMAPS && ALLOW_DIRECTIONAL_LIGHTMAPS
+		bAllowDirectionalLightMaps(FALSE),
+		NumLightmapCoefficients(0),
+#endif
 		Type(LMIT_None)
 	{}
 
@@ -526,7 +617,7 @@ public:
 	UINT GetNumLightmapCoefficients() const
 	{
 #if ALLOW_SIMPLE_LIGHTMAPS && ALLOW_DIRECTIONAL_LIGHTMAPS
-#if !CONSOLE && !FINAL_RELEASE		// This is to allow for dynamic switching between simple and directional light maps in the PC editor
+#if !UE3_RETAIL_NATIVE_LOOKUP && !CONSOLE && !FINAL_RELEASE		// This is to allow for dynamic switching between simple and directional light maps in the PC editor
 		if( !AllowsDirectionalLightmaps() )
 		{
 			return NUM_SIMPLE_LIGHTMAP_COEF;
@@ -547,7 +638,7 @@ public:
 	{
 #if ALLOW_SIMPLE_LIGHTMAPS && ALLOW_DIRECTIONAL_LIGHTMAPS
 		return bAllowDirectionalLightMaps
-#if !CONSOLE && !FINAL_RELEASE	// This is to allow for dynamic switching between simple and directional light maps in the PC editor
+#if !UE3_RETAIL_NATIVE_LOOKUP && !CONSOLE && !FINAL_RELEASE	// This is to allow for dynamic switching between simple and directional light maps in the PC editor
 			 && !GUseSimpleLightmapsForMobileEmulation
 #endif
 			;
@@ -732,6 +823,7 @@ struct FMeshBatch
 		return MaterialRenderProxy && MaterialRenderProxy->GetMaterial()->IsDistorted();
 	}
 
+#if !UE3_RETAIL_TD
 	FORCEINLINE UBOOL HasSubsurfaceScattering() const
 	{
 		return MaterialRenderProxy && MaterialRenderProxy->GetMaterial()->HasSubsurfaceScattering();
@@ -752,6 +844,7 @@ struct FMeshBatch
 		return MaterialRenderProxy && MaterialRenderProxy->GetMaterial()->RenderLitTranslucencyDepthPostpass();
 	}
 	
+#endif
 	//@return TRUE if the mesh element is used for decal rendering
 	FORCEINLINE UBOOL IsDecal() const
 	{
@@ -944,15 +1037,23 @@ struct FPrimitiveViewRelevance
 	BITFIELD bStaticButFadingRelevance : 1;
 	/** The primitive is casting a shadow. */
 	BITFIELD bShadowRelevance : 1;
+#if UE3_RETAIL_TD
+	BITFIELD bDecalRelevance : 1;
+#else
 	/** The primitive's static decal elements are rendered for the view. */
 	BITFIELD bDecalStaticRelevance : 1;
 	/** The primitive's dynamic decal elements are rendered for the view. */
 	BITFIELD bDecalDynamicRelevance : 1;	
 
+#endif
+
 	/** The primitive has one or more UnrealEd background DPG elements. */
 	BITFIELD bUnrealEdBackgroundDPG : 1;
 	/** The primitive has one or more world DPG elements. */
 	BITFIELD bWorldDPG : 1;
+#if UE3_RETAIL_TD
+	BITFIELD bIntermediateDPG : 1;
+#endif
 	/** The primitive has one or more foreground DPG elements. */
 	BITFIELD bForegroundDPG : 1;
 	/** The primitive has one or more UnrealEd DPG elements. */
@@ -1005,10 +1106,17 @@ struct FPrimitiveViewRelevance
 		bDynamicRelevance(FALSE),
 		bStaticButFadingRelevance(FALSE),
 		bShadowRelevance(FALSE),
+#if UE3_RETAIL_TD
+		bDecalRelevance(FALSE),
+#else
 		bDecalStaticRelevance(FALSE),
 		bDecalDynamicRelevance(FALSE),
+#endif
 		bUnrealEdBackgroundDPG(FALSE),
 		bWorldDPG(FALSE),
+#if UE3_RETAIL_TD
+		bIntermediateDPG(FALSE),
+#endif
 		bForegroundDPG(FALSE),
 		bUnrealEdForegroundDPG(FALSE),
 		bOpaqueRelevance(TRUE),
@@ -1036,10 +1144,17 @@ struct FPrimitiveViewRelevance
 		bStaticRelevance |= B.bStaticRelevance != 0;
 		bDynamicRelevance |= B.bDynamicRelevance != 0;
 		bShadowRelevance |= B.bShadowRelevance != 0;
+#if UE3_RETAIL_TD
+		bDecalRelevance |= B.bDecalRelevance != 0;
+#else
 		bDecalStaticRelevance |= B.bDecalStaticRelevance != 0;
 		bDecalDynamicRelevance |= B.bDecalDynamicRelevance != 0;
+#endif
 		bUnrealEdBackgroundDPG |= B.bUnrealEdBackgroundDPG != 0;
 		bWorldDPG |= B.bWorldDPG != 0;
+#if UE3_RETAIL_TD
+		bIntermediateDPG |= B.bIntermediateDPG != 0;
+#endif
 		bForegroundDPG |= B.bForegroundDPG != 0;
 		bUnrealEdForegroundDPG |= B.bUnrealEdForegroundDPG != 0;
 		bOpaqueRelevance |= B.bOpaqueRelevance != 0;
@@ -1077,6 +1192,9 @@ struct FPrimitiveViewRelevance
 		{
 		case SDPG_UnrealEdBackground:	bUnrealEdBackgroundDPG = bValue; break;
 		case SDPG_World:				bWorldDPG = bValue; break;
+#if UE3_RETAIL_TD
+		case SDPG_Intermediate:			bIntermediateDPG = bValue; break;
+#endif
 		case SDPG_Foreground:			bForegroundDPG = bValue; break;
 		case SDPG_UnrealEdForeground:	bUnrealEdForegroundDPG = bValue; break;
 		}
@@ -1089,6 +1207,9 @@ struct FPrimitiveViewRelevance
 		{
 		case SDPG_UnrealEdBackground:	return bUnrealEdBackgroundDPG;
 		case SDPG_World:				return bWorldDPG;
+#if UE3_RETAIL_TD
+		case SDPG_Intermediate:			return bIntermediateDPG;
+#endif
 		case SDPG_Foreground:			return bForegroundDPG;
 		case SDPG_UnrealEdForeground:	return bUnrealEdForegroundDPG;
 		default:						return FALSE;
@@ -1104,7 +1225,11 @@ struct FPrimitiveViewRelevance
 	/** @return True if the primitive has decals which are relevant to the view. */
 	UBOOL IsDecalRelevant() const
 	{
+#if UE3_RETAIL_TD
+		return bDecalRelevance;
+#else
 		return (bDecalStaticRelevance | bDecalDynamicRelevance) != 0;
+#endif
 	}
 };
 
@@ -1112,6 +1237,52 @@ struct FPrimitiveViewRelevance
  * View relevance information about a material or set of materials.
  * This is mirrored in PrimitiveComponent.uc
  */
+#if UE3_RETAIL_TD
+class FMaterialViewRelevance
+{
+public:
+	BITFIELD bOpaque : 1;
+	BITFIELD bTranslucency : 1;
+	BITFIELD bDistortion : 1;
+	BITFIELD bLit : 1;
+	BITFIELD bUsesSceneColor : 1;
+
+	FMaterialViewRelevance()
+		: bOpaque(FALSE)
+		, bTranslucency(FALSE)
+		, bDistortion(FALSE)
+		, bLit(FALSE)
+		, bUsesSceneColor(FALSE)
+	{}
+
+	FMaterialViewRelevance& operator|=(const FMaterialViewRelevance& Other)
+	{
+		bOpaque |= Other.bOpaque;
+		bTranslucency |= Other.bTranslucency;
+		bDistortion |= Other.bDistortion;
+		bLit |= Other.bLit;
+		bUsesSceneColor |= Other.bUsesSceneColor;
+		return *this;
+	}
+
+	friend FMaterialViewRelevance operator|(const FMaterialViewRelevance& A, const FMaterialViewRelevance& B)
+	{
+		FMaterialViewRelevance Result(A);
+		Result |= B;
+		return Result;
+	}
+
+	void SetPrimitiveViewRelevance(FPrimitiveViewRelevance& Out) const
+	{
+		Out.bOpaqueRelevance = bOpaque;
+		Out.bTranslucentRelevance = bTranslucency;
+		Out.bDistortionRelevance = bDistortion;
+		Out.bLightingRelevance = bLit;
+		Out.bUsesSceneColor = bUsesSceneColor;
+	}
+};
+static_assert(sizeof(FMaterialViewRelevance) == sizeof(DWORD), "Retail material view relevance word");
+#else
 class FMaterialViewRelevance
 {
 public:
@@ -1196,10 +1367,19 @@ public:
 		OutViewRelevance.bSeparateTranslucencyRelevance = bSeparateTranslucency;
 	}
 };
+#endif
 
 /**
  *	Helper structure for storing motion blur information for a primitive
  */
+#if UE3_RETAIL_TD
+struct FMotionBlurInfo
+{
+	UPrimitiveComponent* Component;
+	FPrimitiveSceneInfo* PrimitiveSceneInfo;
+	FMatrix PreviousLocalToWorld;
+};
+#else
 struct FMotionBlurInfo
 {
 	FMotionBlurInfo()
@@ -1288,6 +1468,7 @@ private:
 	/** To prevent double updates and ending up with the wrong matrix */
 	UINT PrimitiveUpdateFrameNumber;
 };
+#endif
 
 /** Class which allocates channels of a texture for lights based on priority. */
 class FLightChannelAllocator
@@ -1363,8 +1544,10 @@ public:
 	 * @param Primitive - primitive component to update
 	 */
 	virtual void UpdatePrimitiveTransform(UPrimitiveComponent* Primitive) = 0;
+#if !UE3_RETAIL_TD
 	/** Updates the AffectingDominantLight property of a primitive. */
 	virtual void UpdatePrimitiveAffectingDominantLight(UPrimitiveComponent* Primitive, ULightComponent* NewAffectingDominantLight) {}
+#endif
 	/** 
 	 * Adds a new light component to the scene
 	 * 
@@ -1472,6 +1655,7 @@ public:
 	 * @param VolumeComponent - fog primitive to remove
 	 */
 	virtual void RemoveFogVolume(const UPrimitiveComponent* MeshComponent) = 0;
+#if !UE3_RETAIL_TD
 	/** Adds an image based reflection component to the scene. */
 	virtual void AddImageReflection(const UActorComponent* Component, UTexture2D* InReflectionTexture, FLOAT ReflectionScale, const FLinearColor& InReflectionColor, UBOOL bInTwoSided, UBOOL bEnabled) {}
 	/** Updates an image based reflection's transform. */
@@ -1490,6 +1674,8 @@ public:
 	virtual void BeginPreventIRReallocation() {}
 	/** Restores the scene's default state where it will reallocate the image reflection texture array as needed. */
 	virtual void EndPreventIRReallocation() {}
+#endif
+
 	/**
 	 * Adds a wind source component to the scene.
 	 * @param WindComponent - The component to add.
@@ -1509,6 +1695,7 @@ public:
 	/** Accesses wind parameters.  XYZ will contain wind direction * Strength, W contains wind speed. */
 	virtual FVector4 GetWindParameters(const FVector& Position) const = 0;
 
+#if !UE3_RETAIL_TD
 	/**
 	 * Creates a unique radial blur proxy for the given component and adds it to the scene.
 	 *
@@ -1521,6 +1708,7 @@ public:
 	 * @param RadialBlurComponent - component being added to the scene
 	 */
 	virtual void RemoveRadialBlur(class URadialBlurComponent* RadialBlurComponent) = 0;
+#endif
 
 	/**
 	 * Release this scene and remove it from the rendering thread
@@ -1611,6 +1799,64 @@ protected:
  * @param bInRequiresHitProxies- Indicates that hit proxies should be rendered in the scene.
  */
 extern FSceneInterface* AllocateScene(UWorld* World, UBOOL bAlwaysAllowAudioPlayback, UBOOL bInRequiresHitProxies);
+
+#if UE3_RETAIL_TD
+class FCanvasScene : public FSceneInterface
+{
+public:
+	FCanvasScene();
+	virtual ~FCanvasScene() {}
+
+	INT GetPrimitiveCount() const;
+	void ClearComponents();
+	void AddView(FSceneViewFamily& Family, const FVector2D& Origin, const FVector2D& Size,
+		FViewport* Viewport, UBOOL bLiteMirror, UBOOL bUseNearFrustumPlane);
+	void SetViewOrigin(const FVector& InOrigin) { ViewOrigin = InOrigin; }
+	void SetFOV(FLOAT InFOV) { FOV = InFOV; }
+
+	virtual void AddPrimitive(UPrimitiveComponent* Primitive);
+	virtual void RemovePrimitive(UPrimitiveComponent* Primitive, UBOOL bWillReattach);
+	virtual void UpdatePrimitiveTransform(UPrimitiveComponent* Primitive);
+	virtual void AddLight(ULightComponent* Light);
+	virtual void RemoveLight(ULightComponent* Light);
+	virtual void UpdateLightTransform(ULightComponent* Light);
+	virtual void UpdateLightColorAndBrightness(ULightComponent* Light);
+	virtual void AddSceneCapture(USceneCaptureComponent*) {}
+	virtual void RemoveSceneCapture(USceneCaptureComponent*) {}
+	virtual void AddFluidSurface(UFluidSurfaceComponent*) {}
+	virtual void RemoveFluidSurface(UFluidSurfaceComponent*) {}
+	virtual const TArray<UFluidSurfaceComponent*>* GetFluidSurfaces() { return NULL; }
+	virtual void AddHeightFog(UHeightFogComponent*) {}
+	virtual void RemoveHeightFog(UHeightFogComponent*) {}
+	virtual void AddExponentialHeightFog(UExponentialHeightFogComponent*) {}
+	virtual void RemoveExponentialHeightFog(UExponentialHeightFogComponent*) {}
+	virtual void AddFogVolume(const UPrimitiveComponent*) {}
+	virtual void AddFogVolume(const UFogVolumeDensityComponent*, const UPrimitiveComponent*) {}
+	virtual void RemoveFogVolume(const UPrimitiveComponent*) {}
+	virtual void AddWindSource(UWindDirectionalSourceComponent*) {}
+	virtual void RemoveWindSource(UWindDirectionalSourceComponent*) {}
+	virtual const TArray<FWindSourceSceneProxy*>& GetWindSources_RenderThread() const;
+	virtual FVector4 GetWindParameters(const FVector& Position) const;
+#if !UE3_RETAIL_TD
+	virtual void AddRadialBlur(URadialBlurComponent*) {}
+	virtual void RemoveRadialBlur(URadialBlurComponent*) {}
+#endif
+	virtual void Release();
+	virtual void GetRelevantLights(UPrimitiveComponent* Primitive, TArray<const ULightComponent*>* RelevantLights) const;
+	virtual UBOOL AllowAudioPlayback();
+	virtual UBOOL RequiresHitProxies() const;
+	virtual UWorld* GetWorld() const;
+	virtual FScene* GetRenderScene();
+
+private:
+	FSceneInterface* RenderScene;
+	TArray<UPrimitiveComponent*> Primitives;
+	TArray<ULightComponent*> Lights;
+	FVector ViewOrigin;
+	FLOAT FOV;
+};
+#endif
+
 
 /**
  * An interface to an actor visibility state for a single frame of a view.
@@ -1719,12 +1965,14 @@ public:
 	/** The view-specific post process settings. */
 	const struct FPostProcessSettings* PostProcessSettings;
 
+#if !UE3_RETAIL_TD
 	/** 
 	 * Stores post process scene proxies for use instead of creating them via the post process chain.
 	 *
 	 * @note	This array is needed by scene capture objects which create their proxies on the game thread.
 	 */
 	TArray<class FPostProcessSceneProxy*> PostProcessSceneProxies;
+#endif
 
 	/** An interaction which draws the view's interaction elements. */
 	FViewElementDrawer* Drawer;
@@ -1780,7 +2028,11 @@ public:
 	FVector4 SpecularOverrideParameter;
 
 	/** The primitives which are hidden for this view. */
+#if UE3_RETAIL_TD
+	TArray<FPrimitiveSceneInfo*> HiddenPrimitives;
+#else
 	TSet<UPrimitiveComponent*> HiddenPrimitives;
+#endif
 
 	/** Per-frame random 2D offset for screen door dissolves */
 	FVector2D ScreenDoorRandomOffset;
@@ -1873,6 +2125,36 @@ public:
 	FVector4 DBATempVariables;
 #endif
  
+#if UE3_RETAIL_TD
+	FLOAT MaxViewDistanceSquaredOverride;
+	UBOOL bLiteMirror;
+
+	FSceneView(
+		const FSceneViewFamily* InFamily,
+		FSceneViewStateInterface* InState,
+		INT InParentViewIndex,
+		const FSceneViewFamily* InParentViewFamily,
+		FSynchronizedActorVisibilityHistory* InActorVisibilityHistory,
+		const AActor* InViewActor,
+		const UPostProcessChain* InPostProcessChain,
+		const FPostProcessSettings* InPostProcessSettings,
+		FViewElementDrawer* InDrawer,
+		FLOAT InX,
+		FLOAT InY,
+		FLOAT InSizeX,
+		FLOAT InSizeY,
+		const FMatrix& InViewMatrix,
+		const FMatrix& InProjectionMatrix,
+		const FLinearColor& InBackgroundColor,
+		const FLinearColor& InOverlayColor,
+		const FLinearColor& InColorScale,
+		const TArray<FPrimitiveSceneInfo*>& InHiddenPrimitives,
+		FLOAT InLODDistanceFactor = 1.0f,
+		FLOAT InMaxViewDistanceSquaredOverride = 0.0f,
+		UBOOL bInLiteMirror = FALSE,
+		UBOOL bUseNearFrustumPlane = FALSE
+		);
+#else
 	/** Initialization constructor. */
 	FSceneView(
 		const FSceneViewFamily* InFamily,
@@ -1942,6 +2224,8 @@ public:
 #endif
 		);
 
+#endif
+
 	/** Transforms a point from world-space to the view's screen-space. */
 	FVector4 WorldToScreen(const FVector& WorldPoint) const;
 
@@ -2004,12 +2288,13 @@ public:
 		return DepthAdd / (EncodedW - DepthMul);
 	}
 
+#if !UE3_RETAIL_TD
 private:
-
-#if !CONSOLE
+	#if !CONSOLE
 	void Initialize(UBOOL InUseFauxOrthoViewPos);
-#else
+	#else
 	void Initialize();
+	#endif
 #endif
 	
 };
@@ -2018,6 +2303,9 @@ private:
 /**
  * A set of views into a scene which only have different view transforms and owner actors.
  */
+#if UE3_RETAIL_TD
+#pragma pack(push,4)
+#endif
 class FSceneViewFamily
 {
 public:
@@ -2043,11 +2331,16 @@ public:
 	/** The current real time. */
 	FLOAT CurrentRealTime;
 
+#if UE3_RETAIL_TD
+	TArray<TArray<FString> >* DynamicShadowStats;
+	UBOOL bAllowMotionBlur;
+#else
 	/** Indicates whether the view family is updated in realtime. */
 	UBOOL bRealtimeUpdate;
 
 	/** Indicates whether ambient occlusion is allowed on any views in this view family. */
 	UBOOL bAllowAmbientOcclusion;
+#endif
 
 	/** Used to defer the back buffer clearing to just before the back buffer is drawn to */
 	UBOOL bDeferClear;
@@ -2058,16 +2351,18 @@ public:
 	/** if TRUE then results of scene rendering are copied/resolved to the RenderTarget. */
 	UBOOL bResolveScene;
 
+#if !UE3_RETAIL_TD
 	/** If TRUE, then the opacity channel will be written out to the destination alpha */
 	UBOOL bWriteOpacityToAlpha;
 
 	/** If TRUE, then the renderer will be forced to write its results to the RenderTarget */
 	UBOOL bScreenCaptureRenderTarget;
+#endif
 
 	/** Gamma correction used when rendering this family. Default is 1.0 */
 	FLOAT GammaCorrection;
 
-#if !CONSOLE
+#if !CONSOLE && !UE3_RETAIL_TD
 	/** Indicates whether, of not, the base attachment volume should be drawn. */
 	UBOOL bDrawBaseInfo;
 #endif
@@ -2080,14 +2375,20 @@ public:
 		FLOAT InCurrentWorldTime,
 		FLOAT InDeltaWorldTime,
 		FLOAT InCurrentRealTime,
+#if UE3_RETAIL_TD
+		TArray<TArray<FString> >* InDynamicShadowStats,
+#else
 		UBOOL InbRealtimeUpdate,
-		UBOOL InbAllowAmbientOcclusion,
+#endif
+		UBOOL InbAllowViewEffect,
 		UBOOL InbDeferClear,
 		UBOOL InbClearScene,
 		UBOOL InbResolveScene,
-		FLOAT InGammaCorrection,
- 		UBOOL InbWriteOpacityToAlpha,
-		UBOOL InbScreenCaptureRenderTarget
+		FLOAT InGammaCorrection
+#if !UE3_RETAIL_TD
+		, UBOOL InbWriteOpacityToAlpha
+		, UBOOL InbScreenCaptureRenderTarget
+#endif
 		);
 
 	inline UBOOL ShouldPostProcess() const
@@ -2103,6 +2404,10 @@ public:
 
 	UBOOL ShouldDrawShadows() const;
 };
+
+#if UE3_RETAIL_TD
+#pragma pack(pop)
+#endif
 
 /**
  * Call from the game thread to send a message to the rendering thread to being rendering this view family.
@@ -2129,14 +2434,21 @@ public:
 		FLOAT InCurrentWorldTime,
 		FLOAT InDeltaWorldTime,
 		FLOAT InCurrentRealTime,
+#if UE3_RETAIL_TD
+		TArray<TArray<FString> >* InDynamicShadowStats=NULL,
+#else
 		UBOOL InbRealtimeUpdate=FALSE,
-		UBOOL InbAllowAmbientOcclusion=FALSE,
+#endif
+		UBOOL InbAllowViewEffect=FALSE,
 		UBOOL InbDeferClear=FALSE,
 		UBOOL InbClearScene=TRUE,
 		UBOOL InbResolveScene=TRUE,
-		FLOAT InGammaCorrection=1.0f,
-		UBOOL InbWriteOpacityToAlpha=FALSE,
-		UBOOL InbScreenCaptureRenderTarget=FALSE)
+		FLOAT InGammaCorrection=1.0f
+#if !UE3_RETAIL_TD
+		, UBOOL InbWriteOpacityToAlpha=FALSE
+		, UBOOL InbScreenCaptureRenderTarget=FALSE
+#endif
+		)
 		:	FSceneViewFamily(
 		InRenderTarget,
 		InScene,
@@ -2144,14 +2456,20 @@ public:
 		InCurrentWorldTime,
 		InDeltaWorldTime,
 		InCurrentRealTime,
+#if UE3_RETAIL_TD
+		InDynamicShadowStats,
+#else
 		InbRealtimeUpdate,
-		InbAllowAmbientOcclusion,
+#endif
+		InbAllowViewEffect,
 		InbDeferClear,
 		InbClearScene,
 		InbResolveScene,
-		InGammaCorrection,
-		InbWriteOpacityToAlpha,
-		InbScreenCaptureRenderTarget
+		InGammaCorrection
+#if !UE3_RETAIL_TD
+		, InbWriteOpacityToAlpha
+		, InbScreenCaptureRenderTarget
+#endif
 		)
 	{}
 	/** Destructor. */

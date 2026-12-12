@@ -8,6 +8,30 @@ Copyright 1998-2013 Epic Games, Inc. All Rights Reserved.
 #ifndef __UNCOMPILEHELPER_H__
 #define __UNCOMPILEHELPER_H__
 
+class FScriptInterfaceIterator
+{
+public:
+	explicit FScriptInterfaceIterator(const UClass& Class) : Iterator(Class.Interfaces) {}
+	explicit operator bool() const { return static_cast<bool>(Iterator); }
+	void operator++() { ++Iterator; }
+	UClass* GetClass() const
+	{
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+		return Iterator.Key();
+#else
+		return Iterator->Class;
+#endif
+	}
+
+private:
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	UClass::FImplementedInterfaceMap::TConstIterator Iterator;
+#else
+	TArray<FImplementedInterface>::TConstIterator Iterator;
+#endif
+};
+
+
 extern class FCompilerMetadataManager*	GScriptHelper;
 
 /*-----------------------------------------------------------------------------
@@ -595,7 +619,7 @@ public:
 				case CPT_Byte:				return FString::Printf(TEXT("%u"), Byte);
 				case CPT_Int:				return FString::Printf(TEXT("%i"), Int);
 				// Don't use GTrue/GFalse here because they can be localized
-				case CPT_Bool:				return FString::Printf(TEXT("%s"), Bool ? *(FName::GetEntry(NAME_TRUE)->GetNameString()) : *(FName::GetEntry(NAME_FALSE)->GetNameString()));
+				case CPT_Bool:				return FName(Bool ? NAME_TRUE : NAME_FALSE).GetNameString();
 				case CPT_Float:				return FString::Printf(TEXT("%f"), Float);
 				case CPT_Name:				return FString::Printf(TEXT("%s"), *(*(FName*)NameBytes).ToString());
 				case CPT_String:			return String;
@@ -673,6 +697,10 @@ public:
 	UBOOL Matches( const TCHAR* Str ) const
 	{
 		return (TokenType==TOKEN_Identifier || TokenType==TOKEN_Symbol) && appStricmp(Identifier,Str)==0;
+	}
+	UBOOL MatchesIdentifier(const TCHAR* Spelling) const
+	{
+		return TokenType == TOKEN_Identifier && appStricmp(Identifier, Spelling) == 0;
 	}
 	UBOOL Matches( const FName& Name ) const
 	{
@@ -891,7 +919,9 @@ public:
 	}
 	UBOOL GetConstObject( UClass* DesiredClass, UObject*& Ob ) const
 	{
-		if( TokenType==TOKEN_Const && Type==CPT_ObjectReference && (DesiredClass==NULL || PropertyClass->IsChildOf(DesiredClass)) )
+		// An untyped None constant is valid for any object class.
+		if ( TokenType == TOKEN_Const && Type == CPT_ObjectReference
+			&& (DesiredClass == NULL || PropertyClass == NULL || PropertyClass->IsChildOf(DesiredClass)) )
 		{
 			Ob = Object;
 			return 1;

@@ -4,21 +4,60 @@
 =============================================================================*/
 
 #include "EnginePrivate.h"
-#include "EngineSequenceClasses.h"
+#include "EngineSequenceClassesProfile.h"
 #include "EngineInterpolationClasses.h"
 #include "EngineAnimClasses.h"
-#include "EngineCameraClasses.h"
-#include "EngineAudioDeviceClasses.h"
+#include "EngineCameraClassesProfile.h"
+#include "EngineAudioDeviceClassesProfile.h"
+
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+#include "UnCoreNative.h"
+
+static_assert(sizeof(ACamera) == 0x574);
+static_assert(sizeof(ACameraActor) == 0x490);
+static_assert(sizeof(ADynamicCameraActor) == 0x490);
+static_assert(sizeof(FViewTargetTransitionParams) == 0x0c);
+static_assert(sizeof(UCameraMode) == 0x3c);
+static_assert(sizeof(UCameraModifier) == 0x44);
+static_assert(offsetof(UCameraModifier, CameraOwner) == 0x40);
+#endif
 
 IMPLEMENT_CLASS(ACamera);
 IMPLEMENT_CLASS(ACameraActor);
 IMPLEMENT_CLASS(ADynamicCameraActor);
+IMPLEMENT_CLASS(UCameraModifier);
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 IMPLEMENT_CLASS(UCameraAnim);
 IMPLEMENT_CLASS(UCameraAnimInst);
-
-IMPLEMENT_CLASS(UCameraModifier);
 IMPLEMENT_CLASS(UCameraModifier_CameraShake);
 IMPLEMENT_CLASS(UCameraShake);
+#else
+IMPLEMENT_CLASS(UCameraMode);
+
+namespace
+{
+	const Native* FindCameraNative(const TCHAR* Name)
+	{
+		if (appStrcmp(Name, TEXT("intACameraexecSetViewTarget")) == 0)
+		{
+			static const Native NativeSetViewTarget = static_cast<Native>(&ACamera::execSetViewTarget);
+			return &NativeSetViewTarget;
+		}
+		if (appStrcmp(Name, TEXT("intACameraexecCheckViewTarget")) == 0)
+		{
+			static const Native NativeCheckViewTarget = static_cast<Native>(&ACamera::execCheckViewTarget);
+			return &NativeCheckViewTarget;
+		}
+		return nullptr;
+	}
+}
+
+void InitializeRetailCameraRegistrant(INT& Lookup)
+{
+	ACamera::StaticClass();
+	RegisterRetailNativeLookupProvider(Lookup, FindCameraNative);
+}
+#endif
 
 
 
@@ -45,6 +84,22 @@ void ACamera::SetViewTarget(class AActor* NewTarget, struct FViewTargetTransitio
 		CheckViewTarget(PendingViewTarget);
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (NewTarget != ViewTarget.Target)
+	{
+		if (TransitionParams.BlendTime > 0.f)
+		{
+			BlendParams = TransitionParams;
+			BlendTimeToGo = TransitionParams.BlendTime;
+			AssignViewTarget(NewTarget, PendingViewTarget, TransitionParams);
+			CheckViewTarget(PendingViewTarget);
+			return;
+		}
+		AssignViewTarget(NewTarget, ViewTarget);
+		CheckViewTarget(ViewTarget);
+	}
+	PendingViewTarget.Target = NULL;
+#else
 	// If we're already transitioning to this new target, don't interrupt.
 	if( PendingViewTarget.Target != NULL && NewTarget == PendingViewTarget.Target )
 	{
@@ -95,6 +150,7 @@ void ACamera::SetViewTarget(class AActor* NewTarget, struct FViewTargetTransitio
 		}
 		PendingViewTarget.Target = NULL;
 	}
+#endif
 }
 
 
@@ -124,7 +180,11 @@ void ACamera::AssignViewTarget(AActor* NewTarget, FTViewTarget& VT, struct FView
 		OldViewTarget->eventEndViewTarget(PCOwner);
 	}
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+	if (!PCOwner->IsLocalPlayerController() && GWorld->GetNetMode() != NM_Client)
+#else
 	if (!PCOwner->IsLocalPlayerController() && WorldInfo->NetMode != NM_Client)
+#endif
 	{
 		PCOwner->eventClientSetViewTarget(VT.Target, TransitionParams);
 	}
@@ -243,6 +303,11 @@ UBOOL ACamera::PlayerControlled()
 }
 
 
+#if defined(UE3_RETAIL_NATIVE_LOOKUP)
+void ACamera::ModifyPostProcessSettings(FPostProcessSettings&) const
+{
+}
+#else
 void ACamera::ApplyCameraModifiers(FLOAT DeltaTime, FTPOV& OutPOV)
 {
 	// Loop through each camera modifier
@@ -278,7 +343,9 @@ void ACamera::ApplyCameraModifiers(FLOAT DeltaTime, FTPOV& OutPOV)
 			// evaluate the animation at the new time
 			AnimInst->AdvanceAnim(DeltaTime, FALSE);
 
+#if !UE3_RETAIL_TD
 			if (!PCOwner->bBlockCameraAnimsFromOverridingPostProcess)
+#endif
 			{
 				// store PP settings in the inst for later application
 				AnimInst->LastPPSettings = AnimCameraActor->CamOverridePostProcess;
@@ -291,7 +358,7 @@ void ACamera::ApplyCameraModifiers(FLOAT DeltaTime, FTPOV& OutPOV)
 				ApplyAnimToCamera(AnimCameraActor, AnimInst, OutPOV);
 			}
 
-#if !FINAL_RELEASE
+#if !FINAL_RELEASE && !UE3_RETAIL_NATIVE_LOOKUP
 			if (PCOwner->bDebugCameraAnims)
 			{
 				WorldInfo->AddOnScreenDebugMessage((QWORD)AnimInst, 1.0f, FColor(255,255,255), FString::Printf(TEXT("%s: CurrentBlendWeight: %f CurTime: %f"), *AnimInst->CamAnim->GetName(), AnimInst->CurrentBlendWeight, AnimInst->CurTime));
@@ -844,6 +911,8 @@ UBOOL UCameraModifier_CameraShake::ModifyCamera(class ACamera* Camera,FLOAT Delt
 }
 
 
+#endif
+
 /*------------------------------------------------------------------------------
 	ACameraActor
 ------------------------------------------------------------------------------*/
@@ -856,9 +925,11 @@ void ACameraActor::Spawned()
 {
 	Super::Spawned();
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 	// Since camera actors contain only override post-process settings, disable all of 
 	// them by default. The user can opt in only the settings they want to override. 
 	CamOverridePostProcess.DisableAllOverrides();
+#endif
 
 	if(MeshComp)
 	{
@@ -900,6 +971,7 @@ void ACameraActor::PostEditChangeProperty(FPropertyChangedEvent& PropertyChanged
 	Super::PostEditChangeProperty(PropertyChangedEvent);
 }
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 void ACameraActor::PostLoad()
 {
 	// update to new variable setup
@@ -912,6 +984,7 @@ void ACameraActor::PostLoad()
 
 	Super::PostLoad();
 }
+#endif
 
 #if WITH_EDITOR
 void ACameraActor::CheckForErrors()
@@ -930,6 +1003,7 @@ void ACameraActor::CheckForErrors()
 	UCameraAnimInst
 ------------------------------------------------------------------------------*/
 
+#if !defined(UE3_RETAIL_NATIVE_LOOKUP)
 /** Advances animation by DeltaTime.  Changes are applied to the group's actor. */
 void UCameraAnimInst::AdvanceAnim(FLOAT DeltaTime, UBOOL bJump)
 {
@@ -1321,3 +1395,5 @@ INT UCameraAnim::GetResourceSize()
 
 	return ResourceSize;
 }
+
+#endif
