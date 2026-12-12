@@ -1461,9 +1461,7 @@ AWorldInfo* UEngine::GetCurrentWorldInfo()
  */
 FString UEngine::GetBuildDate( void )
 {
-#if defined(UE3_RETAIL_NATIVE_LOOKUP)
-	FString BuildDate = ANSI_TO_TCHAR(UE3_RETAIL_BUILD_DATE);
-#elif defined(UE3_EDITOR_BUILD_DATE)
+#if defined(UE3_EDITOR_BUILD_DATE)
 	FString BuildDate = ANSI_TO_TCHAR(UE3_EDITOR_BUILD_DATE);
 #else
 	FString BuildDate = ANSI_TO_TCHAR(__DATE__);
