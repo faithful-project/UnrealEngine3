@@ -4004,14 +4004,7 @@ void FEngineLoop::Exit()
 #endif
 
 #if !CONSOLE
-	// Save the local shader cache if it has changed. This avoids loss of shader compilation work due to crashing.
-	// GEMINI_TODO: Revisit whether this is worth thet slowdown in material editing once the engine has stabilized.
-#if UE3_RETAIL_TD
-	FString PlacedSectionManifest;
-	// The map reference preflight is read-only, including the launcher's shutdown.
-	if (!GIsUCC || !Parse(appCmdLine(), TEXT("PlacedSections="), PlacedSectionManifest, FALSE))
-#endif
-		SaveLocalShaderCaches();
+	SaveLocalShaderCaches();
 #endif
 
 	// Output benchmarking data.
