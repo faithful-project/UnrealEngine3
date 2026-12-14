@@ -491,7 +491,11 @@ struct FT3DArchetypeDefaults::FState
 				if (Defined && Defined->Contains(FDefinedProperty{P, Index})) continue;
 				BYTE* Dest = (BYTE*)Object + P->Offset + Index * P->ElementSize;
 				BYTE* From = (BYTE*)Template + P->Offset + Index * P->ElementSize;
-				if (!P->Identical(Dest, From))
+				if (P->Identical(Dest, From))
+					continue;
+				if (P->ArrayDim == 1)
+					P->CopyCompleteValue(Dest, From, Object, Object, Graph);
+				else
 					P->CopySingleValue(Dest, From, Object, Object, Graph);
 			}
 		}
