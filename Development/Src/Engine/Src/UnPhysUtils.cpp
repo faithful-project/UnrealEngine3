@@ -122,7 +122,7 @@ UBOOL KModelToHulls(FKAggregateGeom* outGeom, UModel* inModel, UBOOL deleteConta
 
 	const INT NumHullsAtStart = outGeom->ConvexElems.Num();
 	
-	if( inModel )
+	if( inModel && inModel->Nodes.Num() )
 	{
 		TArray<FPlane>	planes;
 		bSuccess = ModelToHullsWorker(outGeom, inModel, 0, inModel->RootOutside, planes);
