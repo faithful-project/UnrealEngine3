@@ -1389,7 +1389,7 @@ static FName NAME_InitMorphNodes = FName(TEXT("InitAnimTree_InitMorphNodes"));
 void USkeletalMeshComponent::InitAnimTree(UBOOL bForceReInit)
 {
 #if defined(UE3_RETAIL_NATIVE_LOOKUP)
-	if ((!bForceReInit && bAnimTreeInitialised) || !Animations)
+	if (!Animations || (!bForceReInit && bAnimTreeInitialised && Animations->SkelComponent == this))
 	{
 		return;
 	}
